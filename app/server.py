@@ -1,0 +1,1254 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import subprocess
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .audio_fx import (
+    FFPROBE_EXE,
+    delete_custom_fx_preset,
+    ensure_reverb_ir,
+    ensure_vinyl_loop,
+    extract_existing_metadata_and_cover,
+    extract_waveform_peaks,
+    load_custom_fx_presets,
+    probe_duration,
+    render_local_fx_export,
+    save_custom_fx_preset,
+)
+from .converter_engine import (
+    COOKIES_TXT_FILE,
+    HISTORY_FILE,
+    ROOT_DIR,
+    append_history,
+    load_history,
+    load_settings,
+    manager,
+    prepare_cover_jpeg,
+    remove_history_by_path,
+    resolve_direct_audio_stream_sync,
+    sanitize_filename,
+    save_settings,
+)
+from .metadata_engine import (
+    HEADERS,
+    analyze_any_url,
+    detect_platform,
+    search_youtube,
+)
+from .stem_engine import (
+    export_custom_stem_mix_sync,
+    get_active_compute_device,
+    stem_manager,
+)
+
+STATIC_DIR = ROOT_DIR / "static"
+STAGED_DIR = ROOT_DIR / ".runtime" / "staged_inputs"
+STEMS_CACHE_DIR = ROOT_DIR / ".runtime" / "stems_cache"
+PLAYER_TRACKS_FILE = ROOT_DIR / ".runtime" / "player_tracks.json"
+PLAYER_EXCLUDED_FILE = ROOT_DIR / ".runtime" / "player_excluded.json"
+
+AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".opus", ".ogg", ".aac", ".wma"}
+VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
+MEDIA_EXTS = AUDIO_EXTS | VIDEO_EXTS
+
+_COVER_MEM_CACHE: dict[str, bytes] = {}
+
+
+def _broadcast_stem_update(stem_job: dict[str, Any]) -> None:
+    if not manager._loop:
+        return
+    msg = {"type": "stem_update", "job": stem_job}
+    for q in list(manager.subscribers):
+        manager._loop.call_soon_threadsafe(q.put_nowait, msg)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    loop = asyncio.get_running_loop()
+    manager.set_loop(loop)
+    stem_manager.set_broadcaster(_broadcast_stem_update)
+    load_settings()
+    STAGED_DIR.mkdir(parents=True, exist_ok=True)
+    # Clean temporary AI stems cache & staged drag-drop files from previous sessions
+    for tmp_dir in (STEMS_CACHE_DIR, STAGED_DIR):
+        if tmp_dir.exists():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+    yield
+
+
+app = FastAPI(title="Aura Studio Converter Pro", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def allow_private_network_cors(request: Request, call_next):
+    if request.method == "OPTIONS" and request.headers.get("access-control-request-private-network") == "true":
+        return Response(
+            status_code=204,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "*",
+                "Access-Control-Allow-Headers": "*",
+                "Access-Control-Allow-Private-Network": "true",
+            },
+        )
+    response = await call_next(request)
+    response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
+
+class AnalyzeRequest(BaseModel):
+    query: str
+
+
+class DownloadRequest(BaseModel):
+    platform: str = "youtube"
+    source_url: str
+    mode: str = "audio"
+    format: str = "mp3"
+    quality: str = "192"
+    sample_rate: str = "auto"
+    channels: str = "2"
+    fps_limit: str = "60"
+    video_audio_bitrate: str = "256"
+    h264_compat: bool = False
+    embed_metadata: bool = True
+    save_artwork_file: bool = False
+    square_cover: bool = True
+    embed_lyrics: bool = True
+    save_lrc_file: Optional[bool] = None
+    loudnorm: Optional[bool] = None
+    subtitles_mode: Optional[str] = None
+    cookies_browser: Optional[str] = None
+    subfolder_mode: Optional[str] = None
+    filename_template: Optional[str] = None
+    generate_m3u: Optional[bool] = None
+    is_collection_item: bool = False
+    audio_fx: Optional[dict[str, Any]] = None
+    output_dir: Optional[str] = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class BatchDownloadRequest(BaseModel):
+    items: list[DownloadRequest]
+
+
+class RevealRequest(BaseModel):
+    path: str
+
+
+class SettingsUpdateRequest(BaseModel):
+    output_dir: Optional[str] = None
+    save_artwork_file: Optional[bool] = None
+    embed_lyrics: Optional[bool] = None
+    save_lrc_file: Optional[bool] = None
+    square_cover_for_audio: Optional[bool] = None
+    default_mode: Optional[str] = None
+    default_audio_format: Optional[str] = None
+    default_audio_quality: Optional[str] = None
+    default_video_format: Optional[str] = None
+    default_video_quality: Optional[str] = None
+    sample_rate: Optional[str] = None
+    channels: Optional[str] = None
+    fps_limit: Optional[str] = None
+    video_audio_bitrate: Optional[str] = None
+    loudnorm: Optional[bool] = None
+    subfolder_mode: Optional[str] = None
+    filename_template: Optional[str] = None
+    generate_m3u: Optional[bool] = None
+    cookies_browser: Optional[str] = None
+    subtitles_mode: Optional[str] = None
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "settings": load_settings(),
+        "ai_device": get_active_compute_device(),
+    }
+
+
+@app.post("/api/analyze")
+async def api_analyze(req: AnalyzeRequest) -> dict[str, Any]:
+    raw = (req.query or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Introdu un link sau numele unei melodii.")
+
+    # Check if user pasted a direct local file path
+    if not raw.startswith(("http://", "https://", "spotify:")):
+        maybe_local = Path(raw.strip('"'))
+        if maybe_local.exists() and maybe_local.is_file():
+            info = await asyncio.to_thread(_inspect_local_file_for_studio, maybe_local)
+            return {"type": "media", "data": info}
+
+    platform = detect_platform(raw)
+    cookies_browser = load_settings().get("cookies_browser") or "none"
+    try:
+        if platform == "search":
+            results = await search_youtube(raw, limit=10)
+            return {"type": "search", "query": raw, "results": results}
+        info = await analyze_any_url(raw, cookies_browser=cookies_browser)
+        return {"type": "media", "data": info}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/search")
+async def api_search(q: str = Query(..., min_length=1)) -> dict[str, Any]:
+    results = await search_youtube(q, limit=10)
+    return {"results": results}
+
+
+# ---------- LIVE ONLINE PREVIEW STREAM (FOR REAL-TIME WEBAUDIO FX BEFORE DOWNLOAD) ----------
+@app.get("/api/preview-stream")
+async def api_preview_stream(
+    request: Request,
+    url: str = Query(...),
+    platform: str = Query("youtube"),
+    artist: str = Query(""),
+    title: str = Query(""),
+    duration: int = Query(0),
+    isrc: str = Query(""),
+):
+    """
+    Proxies the direct audio stream of ANY online song/video (YouTube, Spotify, SoundCloud,
+    TikTok, Apple Music, Deezer, etc.) with Range support and CORS headers so the browser's
+    WebAudio FX graph can apply live Slowed+Reverb, 8D, Underwater, Pitch, Bass & EQ!
+    """
+    try:
+        direct_url, upstream_headers = await asyncio.to_thread(
+            resolve_direct_audio_stream_sync,
+            url,
+            platform,
+            artist,
+            title,
+            duration,
+            isrc,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    fwd_headers = dict(upstream_headers)
+    if "range" in request.headers:
+        fwd_headers["Range"] = request.headers["range"]
+
+    client = httpx.AsyncClient(follow_redirects=True, timeout=30.0)
+    req_up = client.build_request("GET", direct_url, headers=fwd_headers)
+    resp_up = await client.send(req_up, stream=True)
+
+    if resp_up.status_code >= 400:
+        await resp_up.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=502, detail="Stream-ul de previzualizare nu este disponibil momentan.")
+
+    out_headers = {"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"}
+    for h_name in ("content-length", "content-range", "content-type"):
+        if h_name in resp_up.headers:
+            out_headers[h_name] = resp_up.headers[h_name]
+
+    async def _iter_body():
+        try:
+            async for chunk in resp_up.aiter_bytes(65536):
+                yield chunk
+        finally:
+            await resp_up.aclose()
+            await client.aclose()
+
+    return StreamingResponse(
+        _iter_body(),
+        status_code=resp_up.status_code,
+        media_type=resp_up.headers.get("content-type", "audio/mp4"),
+        headers=out_headers,
+    )
+
+
+# ---------- LOCAL FILE CONVERTER & DRAG-AND-DROP STAGING ----------
+def _probe_video_resolution(fp: Path) -> list[dict[str, Any]]:
+    if fp.suffix.lower() not in VIDEO_EXTS:
+        return []
+    try:
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        pr = subprocess.run(
+            [
+                str(FFPROBE_EXE),
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height,r_frame_rate,codec_name",
+                "-of",
+                "json",
+                str(fp),
+            ],
+            capture_output=True,
+            text=True,
+            creationflags=creationflags,
+            timeout=8,
+        )
+        streams = (json.loads(pr.stdout or "{}").get("streams")) or []
+        if not streams:
+            return []
+        st = streams[0]
+        h = int(st.get("height") or 0)
+        if h < 144:
+            return []
+        r_fps = st.get("r_frame_rate") or "30/1"
+        num, den = (r_fps.split("/") + ["1"])[:2]
+        fps = int(round(float(num) / max(1.0, float(den))))
+        vcodec = st.get("codec_name") or "h264"
+        heights = [x for x in (2160, 1440, 1080, 720, 480, 360) if x <= h]
+        if h not in heights:
+            heights.insert(0, h)
+        return [
+            {
+                "height": hv,
+                "label": f"{hv}p",
+                "fps": fps,
+                "hdr": False,
+                "vcodec": vcodec,
+                "has_h264": True,
+                "filesize_mb": None,
+            }
+            for hv in heights
+        ]
+    except Exception:
+        return []
+
+
+def _inspect_local_file_for_studio(fp: Path) -> dict[str, Any]:
+    meta, cover_bytes = extract_existing_metadata_and_cover(fp)
+    dur = int(round(probe_duration(fp)))
+    v_quals = _probe_video_resolution(fp)
+    is_video = fp.suffix.lower() in VIDEO_EXTS and len(v_quals) > 0
+    cover_url = f"/api/local/cover?path={fp}" if cover_bytes else ""
+    if cover_bytes:
+        _COVER_MEM_CACHE[str(fp)] = cover_bytes
+
+    return {
+        "platform": "local",
+        "content_type": "video" if is_video else "track",
+        "id": fp.name,
+        "source_url": str(fp),
+        "local_path": str(fp),
+        "title": meta.get("title") or fp.stem,
+        "artist": meta.get("artist") or "Fișier Local",
+        "album_artist": meta.get("artist") or "",
+        "album": meta.get("album") or "",
+        "year": meta.get("year") or "",
+        "release_date": meta.get("year") or "",
+        "genre": meta.get("genre") or "",
+        "track_number": "",
+        "disc_number": "1",
+        "bpm": "",
+        "isrc": "",
+        "explicit": False,
+        "duration": dur,
+        "thumbnail": cover_url,
+        "cover_square": cover_url,
+        "cover_wide": cover_url,
+        "preview_url": f"/api/stream?path={fp}",
+        "lyrics_plain": meta.get("lyrics_plain") or "",
+        "lyrics_synced": meta.get("lyrics_synced") or "",
+        "video_qualities": v_quals,
+        "subtitles": [],
+        "audio_only": not is_video,
+        "music_enriched": bool(cover_bytes),
+        "tracks": [],
+    }
+
+
+@app.post("/api/local/stage-upload")
+async def api_local_stage_upload(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    """Accepts Drag & Drop files from WebView / Browser, stages them locally, and inspects metadata."""
+    STAGED_DIR.mkdir(parents=True, exist_ok=True)
+    staged_items = []
+    for uf in files:
+        safe_name = sanitize_filename(Path(uf.filename or "local_media").stem) + Path(uf.filename or ".mp3").suffix.lower()
+        dest = STAGED_DIR / safe_name
+        with open(dest, "wb") as out_f:
+            while True:
+                chunk = await uf.read(1024 * 256)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+        info = await asyncio.to_thread(_inspect_local_file_for_studio, dest)
+        wf = await asyncio.to_thread(extract_waveform_peaks, dest, 180)
+        info["peaks"] = wf["peaks"]
+        staged_items.append(info)
+    return {"items": staged_items}
+
+
+@app.post("/api/local/pick-for-studio")
+async def api_local_pick_for_studio() -> dict[str, Any]:
+    def _pick() -> str:
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+            "$d.Title = 'Alege un fișier audio sau video local pentru conversie / editare tag-uri'; "
+            "$d.Filter = 'Fișiere Media (*.mp3;*.wav;*.flac;*.m4a;*.opus;*.ogg;*.mp4;*.mkv;*.webm;*.mov;*.avi)|*.mp3;*.wav;*.flac;*.m4a;*.opus;*.ogg;*.mp4;*.mkv;*.webm;*.mov;*.avi|Toate fișierele (*.*)|*.*'; "
+            "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
+            "if ($d.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            creationflags=creationflags,
+        )
+        return (res.stdout or "").strip()
+
+    chosen = await asyncio.to_thread(_pick)
+    if not chosen or not Path(chosen).exists():
+        return {"item": None}
+    info = await asyncio.to_thread(_inspect_local_file_for_studio, Path(chosen))
+    return {"item": info}
+
+
+@app.get("/api/local/cover")
+async def api_local_cover(path: str = Query(...)):
+    fp = Path(path)
+    key = str(fp)
+    if key in _COVER_MEM_CACHE:
+        return Response(content=_COVER_MEM_CACHE[key], media_type="image/jpeg")
+    if not fp.exists() or not fp.is_file():
+        raise HTTPException(status_code=404, detail="Copertă indisponibilă")
+    _, cov = await asyncio.to_thread(extract_existing_metadata_and_cover, fp)
+    if not cov:
+        raise HTTPException(status_code=404, detail="Fără copertă încorporată")
+    if len(_COVER_MEM_CACHE) > 200:
+        _COVER_MEM_CACHE.clear()
+    _COVER_MEM_CACHE[key] = cov
+    return Response(content=cov, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})
+
+
+# ---------- DOWNLOADS & QUEUE CONTROL ----------
+@app.post("/api/download")
+async def api_download(req: DownloadRequest) -> dict[str, Any]:
+    job = manager.create_job(req.model_dump())
+    return {"job": job}
+
+
+@app.post("/api/download-batch")
+async def api_download_batch(req: BatchDownloadRequest) -> dict[str, Any]:
+    created = [manager.create_job(item.model_dump()) for item in req.items]
+    return {"jobs": created}
+
+
+@app.get("/api/jobs")
+async def api_jobs() -> dict[str, Any]:
+    jobs = sorted(
+        [manager._safe_job_payload(j) for j in manager.jobs.values()],
+        key=lambda x: x["created_at"],
+        reverse=True,
+    )
+    return {"jobs": jobs}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def api_cancel_job(job_id: str) -> dict[str, Any]:
+    job = await manager.cancel_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job-ul nu a fost găsit.")
+    return {"job": job}
+
+
+@app.post("/api/jobs/{job_id}/retry")
+async def api_retry_job(job_id: str) -> dict[str, Any]:
+    job = await manager.retry_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job-ul nu a putut fi reîncercat.")
+    return {"job": job}
+
+
+@app.delete("/api/jobs")
+async def api_clear_jobs() -> dict[str, Any]:
+    manager.jobs = {
+        jid: j
+        for jid, j in manager.jobs.items()
+        if j["status"] not in ("completed", "error", "cancelled")
+    }
+    return {"ok": True}
+
+
+@app.get("/api/history")
+async def api_history() -> dict[str, Any]:
+    items = load_history()
+    for it in items:
+        fp = it.get("file_path")
+        it["exists"] = bool(fp and Path(fp).exists())
+        if it["exists"] and Path(fp).suffix.lower() in VIDEO_EXTS:
+            it["is_video"] = True
+    return {"history": items}
+
+
+@app.delete("/api/history")
+async def api_clear_history() -> dict[str, Any]:
+    if HISTORY_FILE.exists():
+        HISTORY_FILE.unlink()
+    return {"ok": True}
+
+
+@app.get("/api/settings")
+async def api_get_settings() -> dict[str, Any]:
+    s = load_settings()
+    s["has_cookies_file"] = bool(COOKIES_TXT_FILE.exists() and COOKIES_TXT_FILE.stat().st_size > 20)
+    return s
+
+
+@app.post("/api/auth/instagram-login")
+async def api_instagram_login() -> dict[str, Any]:
+    """
+    Opens a native WebView2 window inside Aura Studio Pro where the user logs into Instagram.
+    Once `sessionid` cookie is detected, writes Netscape `.runtime/cookies.txt` and closes the popup.
+    """
+    def _run_webview_login() -> bool:
+        try:
+            import webview
+            if not webview.windows:
+                return False
+        except Exception:
+            return False
+
+        login_win = webview.create_window(
+            "Conectare Instagram — Aura Studio Pro",
+            url="https://www.instagram.com/accounts/login/",
+            width=460,
+            height=680,
+            resizable=True,
+            background_color="#080a0f",
+        )
+        closed_flag = {"done": False}
+        login_win.events.closed += lambda: closed_flag.update({"done": True})
+
+        deadline = time.time() + 180.0
+        saved_ok = False
+        while time.time() < deadline and not closed_flag["done"]:
+            time.sleep(1.1)
+            if closed_flag["done"]:
+                break
+            try:
+                raw_cookies = login_win.get_cookies() or []
+                has_session = False
+                lines = ["# Netscape HTTP Cookie File", "# Generated by Aura Studio Pro", ""]
+                exp_ts = int(time.time()) + 86400 * 365
+                for sc in raw_cookies:
+                    for name, morsel in sc.items():
+                        val = morsel.value or ""
+                        if name == "sessionid" and len(val) > 6:
+                            has_session = True
+                        dom = morsel["domain"] or ".instagram.com"
+                        if "instagram.com" in dom and not dom.startswith("."):
+                            dom = "." + dom
+                        inc_sub = "TRUE" if dom.startswith(".") else "FALSE"
+                        path_v = morsel["path"] or "/"
+                        sec_v = "TRUE" if morsel["secure"] else "FALSE"
+                        lines.append(f"{dom}\t{inc_sub}\t{path_v}\t{sec_v}\t{exp_ts}\t{name}\t{val}")
+
+                if has_session:
+                    COOKIES_TXT_FILE.parent.mkdir(parents=True, exist_ok=True)
+                    existing_other: list[str] = []
+                    if COOKIES_TXT_FILE.exists():
+                        existing_other = [
+                            ln for ln in COOKIES_TXT_FILE.read_text(encoding="utf-8", errors="ignore").splitlines()
+                            if ln and not ln.startswith("#") and "instagram.com" not in ln
+                        ]
+                    COOKIES_TXT_FILE.write_text("\n".join(lines + existing_other) + "\n", encoding="utf-8")
+                    saved_ok = True
+                    try:
+                        login_win.destroy()
+                    except Exception:
+                        pass
+                    break
+            except Exception:
+                continue
+
+        return saved_ok
+
+    connected = await asyncio.to_thread(_run_webview_login)
+    return {
+        "connected": connected,
+        "has_cookies_file": bool(COOKIES_TXT_FILE.exists() and COOKIES_TXT_FILE.stat().st_size > 20),
+    }
+
+
+@app.post("/api/auth/import-cookies")
+async def api_import_cookies_file() -> dict[str, Any]:
+    def _pick_txt() -> str:
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+            "$d.Title = 'Alege fișierul cookies.txt (format Netscape)'; "
+            "$d.Filter = 'Cookies Netscape (*.txt)|*.txt|Toate fișierele (*.*)|*.*'; "
+            "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
+            "if ($d.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            creationflags=creationflags,
+        )
+        return (res.stdout or "").strip()
+
+    chosen = await asyncio.to_thread(_pick_txt)
+    if chosen and Path(chosen).exists():
+        COOKIES_TXT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(shutil.copy2, Path(chosen), COOKIES_TXT_FILE)
+    return {
+        "imported": bool(chosen),
+        "has_cookies_file": bool(COOKIES_TXT_FILE.exists() and COOKIES_TXT_FILE.stat().st_size > 20),
+    }
+
+
+@app.delete("/api/auth/cookies")
+async def api_clear_cookies_file() -> dict[str, Any]:
+    if COOKIES_TXT_FILE.exists():
+        COOKIES_TXT_FILE.unlink(missing_ok=True)
+    save_settings({"cookies_browser": "none"})
+    return {"ok": True, "has_cookies_file": False}
+
+
+@app.post("/api/settings")
+async def api_update_settings(req: SettingsUpdateRequest) -> dict[str, Any]:
+    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    return save_settings(updates)
+
+
+@app.post("/api/pick-folder")
+async def api_pick_folder() -> dict[str, Any]:
+    current = load_settings()["output_dir"]
+
+    def _open_dialog() -> str:
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "$f.Description = 'Alege folderul unde se vor salva melodiile și videoclipurile'; "
+            f"$f.SelectedPath = '{current.replace(chr(39), chr(39)*2)}'; "
+            "$f.ShowNewFolderButton = $true; "
+            "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
+            "if ($f.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            creationflags=creationflags,
+        )
+        return (res.stdout or "").strip()
+
+    chosen = await asyncio.to_thread(_open_dialog)
+    if chosen:
+        updated = save_settings({"output_dir": chosen})
+        return {"chosen": chosen, "settings": updated}
+    return {"chosen": "", "settings": load_settings()}
+
+
+@app.post("/api/reveal")
+async def api_reveal(req: RevealRequest) -> dict[str, Any]:
+    target = Path(req.path)
+    if target.exists():
+        if target.is_file():
+            subprocess.Popen(["explorer.exe", f"/select,{str(target)}"])
+        else:
+            subprocess.Popen(["explorer.exe", str(target)])
+        return {"ok": True}
+    parent = target.parent
+    if parent.exists():
+        subprocess.Popen(["explorer.exe", str(parent)])
+        return {"ok": True}
+    raise HTTPException(status_code=404, detail="Fișierul sau folderul nu mai există.")
+
+
+@app.get("/api/stream")
+async def api_stream_local_file(path: str = Query(...)):
+    target = Path(path).resolve()
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Fișierul nu a fost găsit.")
+    return FileResponse(str(target))
+
+
+@app.get("/api/proxy-image")
+async def api_proxy_image(url: str = Query(...)):
+    if url.startswith("/api/"):
+        # Local cover route passthrough
+        q = url.split("path=", 1)[-1] if "path=" in url else ""
+        if q:
+            from urllib.parse import unquote
+            return await api_local_cover(unquote(q))
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="URL invalid")
+    try:
+        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True) as client:
+            resp = await client.get(url, timeout=10.0)
+            if resp.status_code != 200:
+                raise HTTPException(status_code=404, detail="Imagine indisponibilă")
+            ctype = resp.headers.get("content-type", "image/jpeg")
+            return Response(
+                content=resp.content,
+                media_type=ctype,
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+class SaveArtworkRequest(BaseModel):
+    url: str
+    title: str = "Artwork"
+    square: bool = False
+
+
+@app.post("/api/save-artwork")
+async def api_save_artwork(req: SaveArtworkRequest) -> dict[str, Any]:
+    out_dir = Path(load_settings()["output_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True) as client:
+        resp = await client.get(req.url, timeout=10.0)
+        if resp.status_code != 200:
+            raise HTTPException(status_code=404, detail="Artwork indisponibil.")
+        jpeg = await asyncio.to_thread(prepare_cover_jpeg, resp.content, req.square)
+        fname = sanitize_filename(f"{req.title} (Artwork HD)") + ".jpg"
+        dest = out_dir / fname
+        dest.write_bytes(jpeg)
+        return {"ok": True, "path": str(dest), "file_name": fname}
+
+
+# ---------- STUDIO EFECTE & CUSTOM PRESETS ----------
+class FxExportItem(BaseModel):
+    path: str
+    custom_name: str = ""
+    format: str = "mp3"
+    quality: str = "320"
+    fx: dict[str, Any] = Field(default_factory=dict)
+    add_to_library: bool = True
+
+
+class FxExportRequest(BaseModel):
+    items: list[FxExportItem]
+
+
+class CustomPresetRequest(BaseModel):
+    name: str
+    fx: dict[str, Any]
+
+
+@app.get("/api/fx/reverb-ir")
+async def api_fx_reverb_ir():
+    ir_file = await asyncio.to_thread(ensure_reverb_ir)
+    return FileResponse(str(ir_file), media_type="audio/wav")
+
+
+@app.get("/api/fx/vinyl-loop")
+async def api_fx_vinyl_loop():
+    vin_file = await asyncio.to_thread(ensure_vinyl_loop)
+    return FileResponse(str(vin_file), media_type="audio/wav")
+
+
+@app.get("/api/fx/presets")
+async def api_fx_get_presets() -> dict[str, Any]:
+    return {"presets": load_custom_fx_presets()}
+
+
+@app.post("/api/fx/presets")
+async def api_fx_save_preset(req: CustomPresetRequest) -> dict[str, Any]:
+    presets = save_custom_fx_preset(req.name, req.fx)
+    return {"presets": presets}
+
+
+@app.delete("/api/fx/presets/{preset_id}")
+async def api_fx_delete_preset(preset_id: str) -> dict[str, Any]:
+    presets = delete_custom_fx_preset(preset_id)
+    return {"presets": presets}
+
+
+@app.get("/api/fx/inspect")
+async def api_fx_inspect(path: str = Query(...)) -> dict[str, Any]:
+    fp = Path(path).resolve()
+    if not fp.exists() or not fp.is_file():
+        raise HTTPException(status_code=404, detail="Fișierul nu a fost găsit.")
+    wf = await asyncio.to_thread(extract_waveform_peaks, fp, 190)
+    meta, cov = await asyncio.to_thread(extract_existing_metadata_and_cover, fp)
+    if cov:
+        _COVER_MEM_CACHE[str(fp)] = cov
+    return {
+        "path": str(fp),
+        "file_name": fp.name,
+        "title": meta.get("title") or fp.stem,
+        "artist": meta.get("artist") or "",
+        "album": meta.get("album") or "",
+        "cover_url": f"/api/local/cover?path={fp}" if cov else "",
+        "lyrics_synced": meta.get("lyrics_synced") or "",
+        "lyrics_plain": meta.get("lyrics_plain") or "",
+        "duration": wf["duration"],
+        "peaks": wf["peaks"],
+    }
+
+
+@app.post("/api/fx/pick-files")
+async def api_fx_pick_files() -> dict[str, Any]:
+    def _pick() -> list[str]:
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+            "$d.Title = 'Alege melodii sau fișiere audio/video'; "
+            "$d.Filter = 'Fișiere Media (*.mp3;*.wav;*.flac;*.m4a;*.opus;*.ogg;*.mp4;*.mkv;*.webm)|*.mp3;*.wav;*.flac;*.m4a;*.opus;*.ogg;*.mp4;*.mkv;*.webm|Toate fișierele (*.*)|*.*'; "
+            "$d.Multiselect = $true; "
+            "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
+            "if ($d.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileNames | ForEach-Object { Write-Output $_ } }"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            creationflags=creationflags,
+        )
+        return [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+
+    paths = await asyncio.to_thread(_pick)
+    tracks = []
+    for p in paths:
+        fp = Path(p)
+        if fp.exists() and fp.is_file():
+            wf = await asyncio.to_thread(extract_waveform_peaks, fp, 190)
+            meta, cov = await asyncio.to_thread(extract_existing_metadata_and_cover, fp)
+            if cov:
+                _COVER_MEM_CACHE[str(fp)] = cov
+            tracks.append(
+                {
+                    "path": str(fp),
+                    "file_name": fp.name,
+                    "title": meta.get("title") or fp.stem,
+                    "artist": meta.get("artist") or "",
+                    "cover_url": f"/api/local/cover?path={fp}" if cov else "",
+                    "duration": wf["duration"],
+                    "peaks": wf["peaks"],
+                }
+            )
+    return {"tracks": tracks}
+
+
+@app.post("/api/fx/export")
+async def api_fx_export(req: FxExportRequest) -> dict[str, Any]:
+    out_dir = Path(load_settings()["output_dir"])
+    exported = []
+    for item in req.items:
+        src = Path(item.path)
+        if not src.exists():
+            raise HTTPException(status_code=404, detail=f"Fișier inexistent: {item.path}")
+        result = await asyncio.to_thread(
+            render_local_fx_export,
+            src,
+            out_dir,
+            item.format,
+            item.quality,
+            item.fx,
+            item.custom_name,
+        )
+        if item.add_to_library:
+            append_history(
+                {
+                    "id": f"fx_{int(time.time()*1000)}",
+                    "title": result["title"],
+                    "artist": result["artist"],
+                    "album": "Studio Efecte",
+                    "platform": "fx",
+                    "mode": "audio",
+                    "format": result["format"],
+                    "quality": result["quality"],
+                    "thumbnail": f"/api/local/cover?path={result['file_path']}",
+                    "file_path": result["file_path"],
+                    "file_name": result["file_name"],
+                    "artwork_file_path": "",
+                    "file_size_mb": result["file_size_mb"],
+                    "timestamp": time.time(),
+                }
+            )
+        exported.append(result)
+    return {"exported": exported}
+
+
+# ---------- AI STEM SPLITTER ENDPOINTS ----------
+class StemSeparateRequest(BaseModel):
+    path: str
+    mode: str = "2stems"  # "2stems" (Voce + Instrumental) or "4stems" (Voce + Tobe + Bass + Other)
+    output_format: str = "wav"
+
+
+class StemExportMixRequest(BaseModel):
+    stems: list[dict[str, Any]]
+    base_title: str = "Aura Stem Mix"
+    format: str = "mp3"
+    quality: str = "320"
+    fx: Optional[dict[str, Any]] = None
+    source_path: str = ""
+    add_to_library: bool = True
+
+
+@app.post("/api/stems/separate")
+async def api_stems_separate(req: StemSeparateRequest) -> dict[str, Any]:
+    fp = Path(req.path)
+    if not fp.exists() or not fp.is_file():
+        raise HTTPException(status_code=404, detail="Fișierul sursă pentru separare AI nu există.")
+    job = stem_manager.start_job(fp, mode=req.mode, output_format=req.output_format)
+    return {"job": job}
+
+
+@app.get("/api/stems/jobs")
+async def api_stems_jobs() -> dict[str, Any]:
+    jobs = sorted(stem_manager.jobs.values(), key=lambda x: x["created_at"], reverse=True)
+    return {"jobs": jobs, "device": get_active_compute_device()}
+
+
+@app.post("/api/stems/jobs/{job_id}/cancel")
+async def api_stems_cancel(job_id: str) -> dict[str, Any]:
+    job = stem_manager.cancel_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job inexistent.")
+    return {"job": job}
+
+
+@app.post("/api/stems/export-mix")
+async def api_stems_export_mix(req: StemExportMixRequest) -> dict[str, Any]:
+    out_dir = Path(load_settings()["output_dir"])
+    res = await asyncio.to_thread(
+        export_custom_stem_mix_sync,
+        req.stems,
+        out_dir,
+        req.base_title,
+        req.format,
+        req.quality,
+        req.fx,
+        req.source_path,
+    )
+    if req.add_to_library:
+        append_history(
+            {
+                "id": f"stemmix_{int(time.time()*1000)}",
+                "title": req.base_title,
+                "artist": "AI Stem Studio",
+                "album": "Stems",
+                "platform": "stems",
+                "mode": "audio",
+                "format": req.format.upper(),
+                "quality": req.quality,
+                "thumbnail": f"/api/local/cover?path={res['file_path']}",
+                "file_path": res["file_path"],
+                "file_name": res["file_name"],
+                "artwork_file_path": "",
+                "file_size_mb": res["file_size_mb"],
+                "timestamp": time.time(),
+            }
+        )
+    return {"exported": res}
+
+
+class SaveSingleStemRequest(BaseModel):
+    stem_path: str
+    add_to_library: bool = True
+
+
+@app.post("/api/stems/save-single")
+async def api_stems_save_single(req: SaveSingleStemRequest) -> dict[str, Any]:
+    src = Path(req.stem_path)
+    if not src.exists() or not src.is_file():
+        raise HTTPException(status_code=404, detail="Fișierul canalului nu mai există.")
+    out_dir = Path(load_settings()["output_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dest = out_dir / src.name
+    c = 2
+    while dest.exists():
+        dest = out_dir / f"{src.stem} ({c}){src.suffix}"
+        c += 1
+    await asyncio.to_thread(shutil.copy2, src, dest)
+    sz_mb = round(dest.stat().st_size / (1024 * 1024), 2)
+    if req.add_to_library:
+        meta, _ = await asyncio.to_thread(extract_existing_metadata_and_cover, dest)
+        append_history(
+            {
+                "id": f"stem_{int(time.time()*1000)}",
+                "title": meta.get("title") or dest.stem,
+                "artist": meta.get("artist") or "AI Stems",
+                "album": "AI Stems",
+                "platform": "stems",
+                "mode": "audio",
+                "format": dest.suffix.lstrip(".").upper(),
+                "quality": "Lossless" if dest.suffix.lower() in (".wav", ".flac") else "320",
+                "thumbnail": f"/api/local/cover?path={dest}",
+                "file_path": str(dest),
+                "file_name": dest.name,
+                "artwork_file_path": "",
+                "file_size_mb": sz_mb,
+                "timestamp": time.time(),
+            }
+        )
+    return {"file_path": str(dest), "file_name": dest.name}
+
+
+# ---------- IN-APP MUSIC PLAYER LIBRARY, CLEANUP & FOLDER IMPORT ----------
+def _load_json_list(file_p: Path) -> list[str]:
+    if file_p.exists():
+        try:
+            arr = json.loads(file_p.read_text(encoding="utf-8"))
+            if isinstance(arr, list):
+                return [str(x) for x in arr]
+        except Exception:
+            pass
+    return []
+
+
+def _save_json_list(file_p: Path, paths: list[str]) -> None:
+    file_p.parent.mkdir(parents=True, exist_ok=True)
+    unique = list(dict.fromkeys(paths))
+    file_p.write_text(json.dumps(unique, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _load_extra_player_paths() -> list[str]:
+    return _load_json_list(PLAYER_TRACKS_FILE)
+
+
+def _save_extra_player_paths(paths: list[str]) -> None:
+    _save_json_list(PLAYER_TRACKS_FILE, paths)
+
+
+def _load_excluded_player_paths() -> set[str]:
+    return {str(Path(x)).lower() for x in _load_json_list(PLAYER_EXCLUDED_FILE)}
+
+
+def _add_excluded_player_path(path_str: str) -> None:
+    cur = _load_json_list(PLAYER_EXCLUDED_FILE)
+    cur.append(str(Path(path_str)))
+    _save_json_list(PLAYER_EXCLUDED_FILE, cur)
+
+
+class RemoveTrackRequest(BaseModel):
+    path: str
+    delete_file: bool = False
+
+
+@app.post("/api/library/remove")
+async def api_library_remove(req: RemoveTrackRequest) -> dict[str, Any]:
+    fp = Path(req.path)
+    norm_target = str(fp).lower()
+    remove_history_by_path(str(fp))
+
+    extra = [p for p in _load_extra_player_paths() if str(Path(p)).lower() != norm_target]
+    _save_extra_player_paths(extra)
+    _add_excluded_player_path(str(fp))
+    _COVER_MEM_CACHE.pop(str(fp), None)
+
+    if req.delete_file and fp.exists() and fp.is_file():
+        try:
+            fp.unlink(missing_ok=True)
+            lrc = fp.with_suffix(".lrc")
+            if lrc.exists():
+                lrc.unlink(missing_ok=True)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Fișierul este în uz sau nu poate fi șters: {exc}")
+
+    tracks = await asyncio.to_thread(_build_player_library_sync)
+    return {"ok": True, "tracks": tracks, "history": load_history()}
+
+
+@app.post("/api/player/clear")
+async def api_player_clear() -> dict[str, Any]:
+    current_tracks = await asyncio.to_thread(_build_player_library_sync)
+    excl = _load_json_list(PLAYER_EXCLUDED_FILE)
+    for t in current_tracks:
+        excl.append(t["path"])
+    _save_json_list(PLAYER_EXCLUDED_FILE, excl)
+    _save_extra_player_paths([])
+    return {"ok": True, "tracks": []}
+
+
+def _build_player_library_sync() -> list[dict[str, Any]]:
+    settings = load_settings()
+    out_dir = Path(settings["output_dir"])
+    history_items = load_history()
+    history_map = {it.get("file_path"): it for it in history_items if it.get("file_path")}
+    excluded = _load_excluded_player_paths()
+
+    candidate_paths: list[Path] = []
+    seen: set[str] = set()
+
+    def _try_add(p: Path, ignore_excluded: bool = False) -> None:
+        norm_k = str(p).lower()
+        if norm_k in seen:
+            return
+        if not ignore_excluded and norm_k in excluded:
+            return
+        if not p.exists() or not p.is_file() or p.name.startswith(".tmp_"):
+            return
+        # Never auto-import Stems subfolders or runtime cache
+        parts_low = {pt.lower() for pt in p.parts}
+        if "stems" in parts_low or "stems_cache" in parts_low or "staged_inputs" in parts_low:
+            return
+        if p.suffix.lower() not in MEDIA_EXTS:
+            return
+        seen.add(norm_k)
+        candidate_paths.append(p)
+
+    # 1. Valid history items
+    for fp_str in history_map:
+        _try_add(Path(fp_str))
+
+    # 2. Direct downloads inside output_dir (skip Stems)
+    if out_dir.exists():
+        all_local = sorted(
+            [p for p in out_dir.rglob("*") if p.is_file() and p.suffix.lower() in MEDIA_EXTS],
+            key=lambda x: x.stat().st_mtime,
+            reverse=True,
+        )
+        for p in all_local[:250]:
+            _try_add(p)
+
+    # 3. User-imported external music files/folders
+    for ext_str in _load_extra_player_paths():
+        _try_add(Path(ext_str), ignore_excluded=True)
+
+    tracks: list[dict[str, Any]] = []
+    for p in candidate_paths[:400]:
+        h_entry = history_map.get(str(p)) or {}
+        meta, cov = extract_existing_metadata_and_cover(p)
+        if cov and str(p) not in _COVER_MEM_CACHE and len(_COVER_MEM_CACHE) < 250:
+            _COVER_MEM_CACHE[str(p)] = cov
+
+        title = meta.get("title") or h_entry.get("title") or p.stem
+        artist = meta.get("artist") or h_entry.get("artist") or ""
+        album = meta.get("album") or h_entry.get("album") or (p.parent.name if p.parent != out_dir else "")
+        dur = int(h_entry.get("duration") or 0) or int(round(probe_duration(p)))
+        cover_url = (
+            f"/api/local/cover?path={p}"
+            if cov
+            else (h_entry.get("thumbnail") or "")
+        )
+        tracks.append(
+            {
+                "path": str(p),
+                "file_name": p.name,
+                "title": title,
+                "artist": artist,
+                "album": album,
+                "duration": dur,
+                "format": p.suffix.lstrip(".").upper(),
+                "is_video": p.suffix.lower() in VIDEO_EXTS,
+                "cover_url": cover_url,
+                "has_lyrics": bool(meta.get("lyrics_synced") or meta.get("lyrics_plain")),
+                "lyrics_synced": meta.get("lyrics_synced") or "",
+                "lyrics_plain": meta.get("lyrics_plain") or "",
+                "file_size_mb": round(p.stat().st_size / (1024 * 1024), 2),
+                "mtime": p.stat().st_mtime,
+            }
+        )
+    return tracks
+
+
+@app.get("/api/player/library")
+async def api_player_library() -> dict[str, Any]:
+    tracks = await asyncio.to_thread(_build_player_library_sync)
+    return {"tracks": tracks}
+
+
+@app.post("/api/player/add-files")
+async def api_player_add_files() -> dict[str, Any]:
+    res = await api_fx_pick_files()
+    picked = [t["path"] for t in (res.get("tracks") or [])]
+    if picked:
+        cur = _load_extra_player_paths()
+        _save_extra_player_paths(picked + cur)
+    tracks = await asyncio.to_thread(_build_player_library_sync)
+    return {"added": len(picked), "tracks": tracks}
+
+
+@app.post("/api/player/add-folder")
+async def api_player_add_folder() -> dict[str, Any]:
+    def _pick_dir() -> str:
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "$f.Description = 'Alege un folder cu muzică din PC pentru Aura Music Player'; "
+            "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
+            "if ($f.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            creationflags=creationflags,
+        )
+        return (res.stdout or "").strip()
+
+    chosen = await asyncio.to_thread(_pick_dir)
+    added = 0
+    if chosen and Path(chosen).exists():
+        found = [
+            str(p)
+            for p in Path(chosen).rglob("*")
+            if p.is_file() and p.suffix.lower() in MEDIA_EXTS
+        ]
+        if found:
+            added = len(found)
+            cur = _load_extra_player_paths()
+            _save_extra_player_paths(found + cur)
+    tracks = await asyncio.to_thread(_build_player_library_sync)
+    return {"added": added, "folder": chosen, "tracks": tracks}
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await ws.accept()
+    q = manager.subscribe()
+    try:
+        snapshot = sorted(
+            [manager._safe_job_payload(j) for j in manager.jobs.values()],
+            key=lambda x: x["created_at"],
+            reverse=True,
+        )
+        stem_snap = sorted(stem_manager.jobs.values(), key=lambda x: x["created_at"], reverse=True)
+        await ws.send_json({"type": "snapshot", "jobs": snapshot, "stem_jobs": stem_snap})
+        while True:
+            msg = await q.get()
+            if isinstance(msg, dict) and msg.get("type") == "stem_update":
+                await ws.send_json(msg)
+            else:
+                await ws.send_json({"type": "job_update", "job": msg})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        manager.unsubscribe(q)
+
+
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")

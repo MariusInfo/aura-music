@@ -1,0 +1,1219 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AURA STUDIO PRO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="auroraCanvas"></canvas>
+  <canvas id="fxCanvas"></canvas>
+
+  <!-- Global Drag & Drop Overlay -->
+  <div class="dropzone-overlay" id="globalDropOverlay" hidden>
+    <div class="dz-card">
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+      <h2>Eliberează fișierele în Aura Studio</h2>
+      <p id="dropOverlayHint">Se vor încărca direct în modulul activ</p>
+    </div>
+  </div>
+
+  <div class="desktop-app">
+    <!-- Clean Pro Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-box">
+        <div class="prism-logo">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <div>
+          <div class="brand-name">AURA <em>STUDIO</em></div>
+          <div class="brand-edition">PRO DESKTOP</div>
+        </div>
+      </div>
+
+      <nav class="side-nav">
+        <button type="button" class="nav-item active" data-view="studio" id="navStudio">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+            <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+            <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+          </svg>
+          <span>Convertor</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="player" id="navPlayer">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/>
+          </svg>
+          <span>Music Player</span>
+          <span class="playing-eq-dot" id="navPlayingDot" hidden></span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="fx" id="navFx">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M2 12h3l3-8 4 16 3-8h7"/>
+          </svg>
+          <span>Studio Efecte</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="stems" id="navStems">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+          </svg>
+          <span>Separare Voce AI</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="search" id="navSearch">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <span>Căutare</span>
+          <span class="nav-pill subtle" id="navSearchCount" hidden>0</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="queue" id="navQueue">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/>
+          </svg>
+          <span>Descărcări</span>
+          <span class="nav-pill" id="navQueueCount" hidden>0</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="library" id="navLibrary">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+          </svg>
+          <span>Bibliotecă</span>
+          <span class="nav-pill subtle" id="navLibCount" hidden>0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="preset-readout">
+          <div class="pr-head">
+            <span class="led-dot"></span>
+            <span>PROFIL ACTIV</span>
+          </div>
+          <div class="pr-val" id="sidebarQualityReadout">MP3 • 192 kbps</div>
+          <div class="pr-sub" id="sidebarSubReadout">Audio Stereo • Artwork HD</div>
+        </div>
+
+        <div class="folder-card">
+          <div class="fc-label">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+            <span>Folder Salvare</span>
+          </div>
+          <div class="fc-path" id="folderPathText" title="">downloads</div>
+          <div class="fc-btns">
+            <button type="button" class="mini-btn" id="btnChangeFolder">Schimbă</button>
+            <button type="button" class="mini-btn ghost" id="btnOpenFolder">Deschide</button>
+          </div>
+        </div>
+
+        <button type="button" class="sidebar-settings-btn" id="btnOpenSettings">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>Setări Avansate</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="workspace" id="mainWorkspace">
+      <!-- Context-Aware Omnibar (Visible ONLY in Convertor & Căutare) -->
+      <header class="command-header" id="commandHeader">
+        <form class="omnibar" id="analyzeForm" autocomplete="off">
+          <div class="platform-badge" id="platformBadge" data-platform="idle"></div>
+
+          <input
+            type="text"
+            id="urlInput"
+            placeholder="Lipește link (YouTube, Spotify, SoundCloud, TikTok, Instagram, Apple Music, Deezer) sau caută..."
+            spellcheck="false"
+          />
+
+          <button type="button" class="icon-btn" id="btnClearInput" hidden title="Șterge">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+
+          <button type="button" class="bar-btn subtle" id="btnPickLocalStudio" title="Convertește sau editează un fișier local din PC">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+            <span>Fișier Local</span>
+          </button>
+
+          <button type="button" class="bar-btn subtle" id="btnPaste">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="2" width="6" height="4" rx="1"/>
+              <path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/>
+            </svg>
+            <span>Lipește</span>
+          </button>
+
+          <button type="submit" class="bar-btn primary" id="btnAnalyze">
+            <span>Încarcă</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+              <path d="M5 12h14M13 5l7 7-7 7"/>
+            </svg>
+          </button>
+
+          <div class="laser-loader" id="scanBeam"></div>
+        </form>
+
+        <div class="error-strip" id="errorBanner" hidden>
+          <span id="errorText"></span>
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+            <button type="button" class="bar-btn primary" id="btnErrorConnectIg" hidden>Conectează Instagram</button>
+            <button type="button" class="icon-btn" id="btnDismissError">✕</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- ==================== VIEW 1: STUDIO CONVERTOR ==================== -->
+      <section class="view-pane active" id="viewStudio">
+        <div class="studio-bento">
+          <!-- LEFT CARD: Media Stage -->
+          <div class="bento-card media-bento">
+            <!-- Loading State -->
+            <div class="media-loading" id="loadingStage" hidden>
+              <div class="pulse-ring-loader"><span></span><span></span></div>
+              <h3 id="loadingTitle">Se analizează sursa media...</h3>
+              <p id="loadingStatusText">Extragere stream-uri, copertă HD, artist, album și versuri</p>
+            </div>
+
+            <!-- Standby State -->
+            <div class="standby-deck" id="standbyStage">
+              <div class="turntable-visual">
+                <div class="sound-rings"><span></span><span></span><span></span></div>
+                <div class="standby-vinyl">
+                  <div class="sv-grooves"></div>
+                  <div class="sv-core">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+                    </svg>
+                  </div>
+                </div>
+              </div>
+
+              <div class="standby-copy">
+                <div class="standby-badges">
+                  <span class="s-pill">YouTube</span>
+                  <span class="s-pill">Spotify</span>
+                  <span class="s-pill">SoundCloud</span>
+                  <span class="s-pill">TikTok • Reels</span>
+                  <span class="s-pill">Apple Music • Deezer</span>
+                </div>
+                <h2>Pregătit pentru Conversie</h2>
+                <p>Lipește un link sus sau trage un fișier din PC în fereastră pentru conversie, editare metadate și preview cu efecte în timp real.</p>
+                <div class="standby-cta-row">
+                  <button type="button" class="glass-cta" id="btnStandbyPaste">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <rect x="9" y="2" width="6" height="4" rx="1"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/>
+                    </svg>
+                    <span>Lipește din Clipboard</span>
+                  </button>
+                  <button type="button" class="glass-cta secondary" id="btnStandbyLocal">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                    </svg>
+                    <span>Alege Fișier Local</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Single Track / Video Loaded -->
+            <div class="loaded-media" id="singleMediaStage" hidden>
+              <div class="hero-media-top">
+                <div class="tilt-wrap" id="tiltStage">
+                  <div class="vinyl-disc" id="vinylDisc">
+                    <div class="vinyl-grooves"></div>
+                    <div class="vinyl-label">
+                      <img id="vinylLabelImg" src="" alt="" />
+                      <span class="vinyl-hole"></span>
+                    </div>
+                  </div>
+
+                  <div class="artwork-frame is-square" id="artworkFrame">
+                    <img id="artworkImg" src="" alt="Artwork" />
+                    <div class="artwork-glare" id="artworkGlare"></div>
+                    <div class="art-badges">
+                      <span class="art-pill" id="durationBadge">0:00</span>
+                      <span class="art-pill highlight" id="sourcePlatformPill">STUDIO</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="hero-summary">
+                  <div class="badge-cluster" id="mediaBadgesRow"></div>
+                  <h2 class="track-big-title" id="displayTitle">Titlu Melodie</h2>
+                  <div class="track-big-artist" id="displayArtist">Artist</div>
+
+                  <div class="cover-actions">
+                    <button type="button" class="chip-btn primary-soft" id="btnPreviewTrack">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      <span>Preview Live</span>
+                    </button>
+                    <button type="button" class="chip-btn" id="btnToggleAspect">
+                      <span id="aspectBtnLabel">Artwork 1:1</span>
+                    </button>
+                    <button type="button" class="chip-btn" id="btnSaveCoverOnly">Salvează Coperta</button>
+                    <button type="button" class="chip-btn" id="btnViewLyrics" hidden>Versuri</button>
+                    <button type="button" class="chip-btn" id="btnSendLocalToStems" hidden>Separă Vocea AI</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Editable Metadata -->
+              <div class="tags-editor-box">
+                <div class="te-header">
+                  <span>Metadate & Tag-uri Încorporate</span>
+                  <span class="te-sub" id="isrcBadgeText">ID3v2.3 + Cover HD</span>
+                </div>
+
+                <div class="te-grid">
+                  <div class="inp-cell">
+                    <label for="metaTitle">Titlu</label>
+                    <input type="text" id="metaTitle" placeholder="Titlu" />
+                  </div>
+                  <div class="inp-cell">
+                    <label for="metaArtist">Artist / Creator</label>
+                    <input type="text" id="metaArtist" placeholder="Artist" />
+                  </div>
+                  <div class="inp-cell">
+                    <label for="metaAlbum">Album</label>
+                    <input type="text" id="metaAlbum" placeholder="Album" />
+                  </div>
+                  <div class="inp-cell small-row">
+                    <div>
+                      <label for="metaYear">An</label>
+                      <input type="text" id="metaYear" placeholder="2026" />
+                    </div>
+                    <div>
+                      <label for="metaGenre">Gen</label>
+                      <input type="text" id="metaGenre" placeholder="Music" />
+                    </div>
+                    <div>
+                      <label for="metaTrackNo">Nr.</label>
+                      <input type="text" id="metaTrackNo" placeholder="1" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Playlist / Album Loaded -->
+            <div class="collection-media" id="collectionStage" hidden>
+              <div class="col-head-card">
+                <img id="colCoverImg" src="" alt="" />
+                <div class="col-head-meta">
+                  <div class="badge-cluster" id="colBadges"></div>
+                  <h2 id="colTitle">Album / Playlist</h2>
+                  <p id="colSubtitle">0 piese</p>
+                </div>
+              </div>
+
+              <div class="col-bar">
+                <div class="col-btns">
+                  <button type="button" class="mini-btn" id="btnSelectAllTracks">Selectează Tot</button>
+                  <button type="button" class="mini-btn ghost" id="btnDeselectAllTracks">Nimic</button>
+                </div>
+                <input type="text" id="colFilterInput" placeholder="Filtrează piese..." />
+              </div>
+
+              <div class="col-tracks-scroll" id="collectionTracklist"></div>
+            </div>
+          </div>
+
+          <!-- RIGHT CARD: Quality, Format & Live FX Controller -->
+          <div class="bento-card quality-bento">
+            <div class="qb-top">
+              <div>
+                <div class="qb-eyebrow">CONFIGURARE CONVERSIE</div>
+                <h3 class="qb-heading">Format & Calitate</h3>
+              </div>
+              <div class="est-size-pill" id="estSizeBadge">~4.8 MB</div>
+            </div>
+
+            <div class="fidelity-meter">
+              <div class="fm-labels">
+                <span id="fidelityTierLabel">Claritate Înaltă</span>
+                <span class="mono-spec" id="fidelitySpecText">MP3 • 192 kbps</span>
+              </div>
+              <div class="fm-bars" id="fidelityBars">
+                <span></span><span></span><span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span><span></span>
+                <span></span><span></span>
+              </div>
+            </div>
+
+            <div class="mode-switch" id="modeSwitcher" data-mode="audio">
+              <div class="mode-pill-glider"></div>
+              <button type="button" class="m-btn active" id="tabModeAudio">Audio</button>
+              <button type="button" class="m-btn" id="tabModeVideo">Video</button>
+            </div>
+
+            <div class="ctrl-section">
+              <div class="ctrl-title">
+                <span>Format</span>
+                <small id="formatDescHint">MP3 compatibil oriunde</small>
+              </div>
+              <div class="fmt-row" id="formatPills"></div>
+            </div>
+
+            <div class="ctrl-section">
+              <div class="ctrl-title">
+                <span id="qualitySectionTitle">Calitate (Bitrate)</span>
+                <small id="qualitySourceHint">Alege nivelul dorit</small>
+              </div>
+              <div class="manual-quality-grid" id="qualityGrid"></div>
+            </div>
+
+            <div class="ctrl-section fine-tune-box">
+              <div class="fine-row" id="audioFineRow">
+                <div class="sel-box">
+                  <label for="selSampleRate">Frecvență</label>
+                  <select id="selSampleRate">
+                    <option value="auto">Auto (Original)</option>
+                    <option value="44100">44.1 kHz (CD)</option>
+                    <option value="48000">48 kHz (Studio)</option>
+                    <option value="32000">32 kHz (Compact)</option>
+                  </select>
+                </div>
+                <div class="sel-box">
+                  <label for="selChannels">Canale</label>
+                  <select id="selChannels">
+                    <option value="2">Stereo (2.0)</option>
+                    <option value="1">Mono (1.0)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="fine-row" id="videoFineRow" hidden>
+                <div class="sel-box">
+                  <label for="selFpsLimit">Limită FPS</label>
+                  <select id="selFpsLimit">
+                    <option value="60">Până la 60 FPS</option>
+                    <option value="30">Maxim 30 FPS</option>
+                  </select>
+                </div>
+                <div class="sel-box">
+                  <label for="selVideoAudioBr">Audio în Video</label>
+                  <select id="selVideoAudioBr">
+                    <option value="320">320 kbps</option>
+                    <option value="256" selected>256 kbps</option>
+                    <option value="192">192 kbps</option>
+                    <option value="128">128 kbps</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="sel-box" id="wrapVideoSubs" hidden>
+                <label for="selSubtitlesMode">Subtitrări Video</label>
+                <select id="selSubtitlesMode">
+                  <option value="none">Fără subtitrări</option>
+                  <option value="embed_ro_en">Încorporează RO + EN</option>
+                  <option value="embed_en">Încorporează EN</option>
+                  <option value="srt_ro_en">Salvează .SRT separat</option>
+                </select>
+              </div>
+
+              <div class="toggles-grid">
+                <label class="sw-item">
+                  <input type="checkbox" id="chkEmbedMeta" checked />
+                  <span class="sw-slider"></span>
+                  <span>Artwork & Tag-uri</span>
+                </label>
+                <label class="sw-item">
+                  <input type="checkbox" id="chkLoudnorm" />
+                  <span class="sw-slider"></span>
+                  <span>Normalizare (-14 LUFS)</span>
+                </label>
+                <label class="sw-item" id="wrapEmbedLyrics">
+                  <input type="checkbox" id="chkEmbedLyrics" checked />
+                  <span class="sw-slider"></span>
+                  <span>Versuri încorporate</span>
+                </label>
+                <label class="sw-item">
+                  <input type="checkbox" id="chkSaveArtworkFile" />
+                  <span class="sw-slider"></span>
+                  <span>Poza .jpg separat</span>
+                </label>
+                <label class="sw-item" id="wrapH264Compat" hidden>
+                  <input type="checkbox" id="chkH264Compat" />
+                  <span class="sw-slider"></span>
+                  <span>Compatibilitate H.264</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Direct-Download FX + Live Preview -->
+            <div class="ctrl-section dl-fx-box">
+              <div class="dl-fx-head">
+                <span class="dl-fx-title">Efecte Audio & Preview Live</span>
+                <div class="dl-fx-head-btns">
+                  <button type="button" class="fx-preview-pill" id="btnDlFxLivePreview">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    <span id="dlPreviewBtnText">Preview cu Efecte</span>
+                  </button>
+                  <button type="button" class="fx-expand-btn" id="btnToggleDlFxSliders">Reglaje ▾</button>
+                </div>
+              </div>
+
+              <div class="dl-fx-presets" id="dlFxPresetsRow">
+                <button type="button" class="fx-preset-chip active" data-dlpreset="none">Original</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="slowed_reverb">Slowed+Reverb</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="super_slowed">Super Slowed</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="nightcore">Nightcore</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="audio_8d">8D Audio</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="underwater">Underwater</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="lofi_vinyl">Lo-Fi Vinyl</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="bass_boost">Bass Boost</button>
+              </div>
+
+              <div class="dl-fx-sliders" id="dlFxSlidersWrap" hidden>
+                <div class="mini-fx-row">
+                  <label>Speed <b id="dlFxSpeedVal">1.00x</b></label>
+                  <input type="range" class="pro-range" id="dlFxSpeed" min="0.5" max="2.0" step="0.01" value="1.0" />
+                </div>
+                <div class="mini-fx-row">
+                  <label>Reverb <b id="dlFxReverbVal">0%</b></label>
+                  <input type="range" class="pro-range" id="dlFxReverb" min="0" max="100" step="1" value="0" />
+                </div>
+                <div class="mini-fx-row">
+                  <label class="inline-pitch-lbl">
+                    <span>Pitch</span>
+                    <input type="checkbox" id="dlFxPitchOn" />
+                    <b id="dlFxPitchVal">OFF</b>
+                  </label>
+                  <input type="range" class="pro-range" id="dlFxPitch" min="-12" max="12" step="0.5" value="0" disabled />
+                </div>
+                <div class="mini-fx-row">
+                  <label>Bass <b id="dlFxBassVal">+0%</b></label>
+                  <input type="range" class="pro-range" id="dlFxBass" min="0" max="100" step="1" value="0" />
+                </div>
+                <div class="mini-fx-row">
+                  <label>8D Pan <b id="dlFx8dVal">0%</b></label>
+                  <input type="range" class="pro-range" id="dlFx8d" min="0" max="100" step="1" value="0" />
+                </div>
+                <div class="mini-fx-row">
+                  <label>Underwater <b id="dlFxMuffledVal">0%</b></label>
+                  <input type="range" class="pro-range" id="dlFxMuffled" min="0" max="100" step="1" value="0" />
+                </div>
+                <div class="mini-fx-row">
+                  <label>Lo-Fi Vinyl <b id="dlFxVinylVal">0%</b></label>
+                  <input type="range" class="pro-range" id="dlFxVinyl" min="0" max="100" step="1" value="0" />
+                </div>
+                <div class="mini-fx-row">
+                  <label>Volum <b id="dlFxVolVal">100%</b></label>
+                  <input type="range" class="pro-range" id="dlFxVol" min="20" max="200" step="1" value="100" />
+                </div>
+              </div>
+            </div>
+
+            <div class="cta-zone">
+              <button type="button" class="master-download-btn" id="btnStartDownload">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+                  <path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/>
+                </svg>
+                <span id="ctaMainLabel">Descarcă la MP3 • 192 kbps</span>
+              </button>
+
+              <div class="inline-job-strip" id="inlineJobStrip" hidden>
+                <div class="ijs-top">
+                  <span class="ijs-title" id="ijsTitle">Se convertește...</span>
+                  <div class="ijs-right-meta">
+                    <span class="ijs-stats" id="ijsStats">0%</span>
+                    <button type="button" class="mini-cancel-btn" id="ijsCancelBtn" hidden>Anulează</button>
+                  </div>
+                </div>
+                <div class="ijs-bar"><div class="ijs-fill" id="ijsFill"></div></div>
+                <div class="ijs-actions" id="ijsActions" hidden>
+                  <button type="button" class="chip-btn primary-soft" id="ijsPlayBtn">Redă în Player</button>
+                  <button type="button" class="chip-btn" id="ijsOpenFxBtn">Studio Efecte</button>
+                  <button type="button" class="chip-btn" id="ijsOpenStemsBtn">Separare AI</button>
+                  <button type="button" class="chip-btn" id="ijsRevealBtn">Folder</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW PLAYER: UNIFIED IN-APP MUSIC PLAYER ==================== -->
+      <section class="view-pane" id="viewPlayer" hidden>
+        <div class="music-player-bento">
+          <!-- Left: Clean Now-Playing Stage & Transport -->
+          <div class="bento-card mp-stage-card">
+            <div class="mp-stage-top">
+              <div class="mp-mode-tabs">
+                <button type="button" class="mp-tab active" data-mptab="visual" id="mpTabVisual">Acum Redă</button>
+                <button type="button" class="mp-tab" data-mptab="lyrics" id="mpTabLyrics">Versuri</button>
+                <button type="button" class="mp-tab" data-mptab="fx" id="mpTabFx">Efecte Live</button>
+              </div>
+              <button type="button" class="fx-ab-pill" id="btnPlayerBypassFx" title="Comută între sunetul Original și Efecte">DSP: Original</button>
+            </div>
+
+            <!-- Subpane 1: Artwork + Spectrum -->
+            <div class="mp-subpane" id="mpPaneVisual">
+              <div class="mp-hero-visual">
+                <div class="mp-cover-deck" id="mpCoverDeck">
+                  <div class="mp-vinyl" id="mpVinylDisc">
+                    <div class="vinyl-grooves"></div>
+                    <div class="vinyl-label">
+                      <img id="mpVinylImg" src="" alt="" />
+                      <span class="vinyl-hole"></span>
+                    </div>
+                  </div>
+                  <div class="mp-cover-box">
+                    <img id="mpBigCover" src="" alt="" />
+                  </div>
+                </div>
+
+                <div class="mp-video-wrap" id="mpVideoWrap" hidden>
+                  <video id="mpVideoElement" controls playsinline></video>
+                </div>
+
+                <div class="mp-now-meta">
+                  <span class="mp-now-badge" id="mpNowFormatBadge">AURA PLAYER</span>
+                  <h2 id="mpNowTitle">Nicio melodie selectată</h2>
+                  <p id="mpNowArtist">Alege o piesă din dreapta sau adaugă un folder cu muzică din PC</p>
+                </div>
+              </div>
+
+              <div class="mp-visualizer-box">
+                <canvas id="mpBigSpectrumCanvas" width="680" height="64"></canvas>
+              </div>
+            </div>
+
+            <!-- Subpane 2: Synced Lyrics -->
+            <div class="mp-subpane" id="mpPaneLyrics" hidden>
+              <div class="mp-karaoke-box" id="mpKaraokeContainer">
+                <div class="mp-lyrics-empty">Selectează o melodie cu versuri încorporate pentru afișarea sincronizată.</div>
+              </div>
+            </div>
+
+            <!-- Subpane 3: Live FX Rack -->
+            <div class="mp-subpane" id="mpPaneFx" hidden>
+              <div class="mp-fx-rack">
+                <div class="mp-fx-head">Efecte aplicate în timp real la ascultare (nu modifică fișierul pe disc)</div>
+                <div class="dl-fx-presets" id="mpFxPresetsRow">
+                  <button type="button" class="fx-preset-chip active" data-mppreset="none">Original</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="slowed_reverb">Slowed+Reverb</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="super_slowed">Super Slowed</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="nightcore">Nightcore</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="audio_8d">8D Audio</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="underwater">Underwater</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="lofi_vinyl">Lo-Fi Vinyl</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="bass_boost">Bass Boost</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="vocal_clarity">Vocal Clarity</button>
+                </div>
+
+                <div class="mp-fx-sliders-grid">
+                  <div class="mini-fx-row">
+                    <label>Speed <b id="mpFxSpeedVal">1.00x</b></label>
+                    <input type="range" class="pro-range" id="mpFxSpeed" min="0.5" max="2.0" step="0.01" value="1.0" />
+                  </div>
+                  <div class="mini-fx-row">
+                    <label>Reverb <b id="mpFxReverbVal">0%</b></label>
+                    <input type="range" class="pro-range" id="mpFxReverb" min="0" max="100" step="1" value="0" />
+                  </div>
+                  <div class="mini-fx-row">
+                    <label class="inline-pitch-lbl">
+                      <span>Pitch</span>
+                      <input type="checkbox" id="mpFxPitchOn" />
+                      <b id="mpFxPitchVal">OFF</b>
+                    </label>
+                    <input type="range" class="pro-range" id="mpFxPitch" min="-12" max="12" step="0.5" value="0" disabled />
+                  </div>
+                  <div class="mini-fx-row">
+                    <label>Bass Boost <b id="mpFxBassVal">+0%</b></label>
+                    <input type="range" class="pro-range" id="mpFxBass" min="0" max="100" step="1" value="0" />
+                  </div>
+                  <div class="mini-fx-row">
+                    <label>8D Pan <b id="mpFx8dVal">0%</b></label>
+                    <input type="range" class="pro-range" id="mpFx8d" min="0" max="100" step="1" value="0" />
+                  </div>
+                  <div class="mini-fx-row">
+                    <label>Underwater <b id="mpFxMuffledVal">0%</b></label>
+                    <input type="range" class="pro-range" id="mpFxMuffled" min="0" max="100" step="1" value="0" />
+                  </div>
+                  <div class="mini-fx-row">
+                    <label>Lo-Fi Vinyl <b id="mpFxVinylVal">0%</b></label>
+                    <input type="range" class="pro-range" id="mpFxVinyl" min="0" max="100" step="1" value="0" />
+                  </div>
+                  <div class="mini-fx-row">
+                    <label>Preamp <b id="mpFxVolVal">100%</b></label>
+                    <input type="range" class="pro-range" id="mpFxVol" min="20" max="200" step="1" value="100" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Single Clean Pro Transport Deck -->
+            <div class="mp-transport-deck">
+              <div class="mp-seek-row">
+                <span class="dp-time" id="mpCurTime">0:00</span>
+                <input type="range" class="pro-range" id="mpSeekSlider" min="0" max="100" step="0.1" value="0" />
+                <span class="dp-time align-right" id="mpDurTime">0:00</span>
+              </div>
+
+              <div class="mp-controls-bar">
+                <div class="mp-left-spacer"></div>
+
+                <div class="mp-buttons-row">
+                  <button type="button" class="mp-ctrl-btn" id="btnMpShuffle" title="Shuffle">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/>
+                      <polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/>
+                    </svg>
+                  </button>
+
+                  <button type="button" class="mp-ctrl-btn" id="btnMpPrev" title="Anterioara">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.4"/></svg>
+                  </button>
+
+                  <button type="button" class="mp-main-play" id="btnMpPlayToggle" title="Redă / Pauză">
+                    <svg id="mpIconPlay" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+                    <svg id="mpIconPause" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                  </button>
+
+                  <button type="button" class="mp-ctrl-btn" id="btnMpNext" title="Următoarea">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.4"/></svg>
+                  </button>
+
+                  <button type="button" class="mp-ctrl-btn" id="btnMpRepeat" title="Repetare">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                      <polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                    </svg>
+                    <small class="rep-one-dot" id="mpRepeatOneBadge" hidden>1</small>
+                  </button>
+                </div>
+
+                <div class="mp-vol-wrap">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                  </svg>
+                  <input type="range" class="pro-range mp-vol-slider" id="mpVolumeSlider" min="0" max="1" step="0.02" value="0.9" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Clean Playlist & Local Music Browser -->
+          <div class="bento-card mp-playlist-card">
+            <div class="mp-pl-header">
+              <div>
+                <h3>Listă Redare</h3>
+                <p id="mpTrackCountSub">0 melodii</p>
+              </div>
+              <div class="mp-pl-actions">
+                <button type="button" class="mini-btn" id="btnMpAddFiles">+ Melodii</button>
+                <button type="button" class="mini-btn" id="btnMpAddFolder">+ Folder</button>
+                <button type="button" class="mini-btn ghost" id="btnMpClearList" title="Golește lista din player">Golește</button>
+              </div>
+            </div>
+
+            <div class="mp-pl-filter-bar">
+              <input type="text" id="mpSearchInput" placeholder="Caută după titlu, artist sau album..." />
+              <div class="mp-filter-pills" id="mpFilterPills">
+                <button type="button" class="mp-f-pill active" data-mpfilter="all">Toate</button>
+                <button type="button" class="mp-f-pill" data-mpfilter="audio">Audio</button>
+                <button type="button" class="mp-f-pill" data-mpfilter="video">Video</button>
+                <button type="button" class="mp-f-pill" data-mpfilter="lyrics">Cu Versuri</button>
+              </div>
+            </div>
+
+            <div class="mp-tracklist" id="mpTracklist"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW FX: STUDIO EFECTE ==================== -->
+      <section class="view-pane" id="viewFx" hidden>
+        <div class="fx-studio-layout">
+          <div class="bento-card fx-files-panel">
+            <div class="fx-files-topbar">
+              <button type="button" class="mini-btn" id="btnFxAddFiles">+ Fișiere</button>
+              <button type="button" class="mini-btn ghost" id="btnFxClear">Golește</button>
+              <button type="button" class="mini-btn primary-accent" id="btnFxExportAll">Exportă Tot</button>
+            </div>
+
+            <div class="fx-files-list" id="fxFilesList">
+              <div class="fx-empty-files" id="fxEmptyState">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                  <path d="M2 12h3l3-8 4 16 3-8h7"/>
+                </svg>
+                <h4>Studio Efecte DSP</h4>
+                <p>Adaugă melodii din PC sau trimite-le din Player și Bibliotecă pentru procesare audio.</p>
+                <button type="button" class="glass-cta" id="btnFxEmptyAdd">+ Alege din PC</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="bento-card fx-main-stage">
+            <div class="fx-top-row">
+              <input
+                type="text"
+                class="fx-title-pill"
+                id="fxTrackNameInput"
+                value="Nicio melodie selectată"
+                placeholder="Numele fișierului exportat..."
+                spellcheck="false"
+              />
+              <div class="fx-top-actions">
+                <button type="button" class="fx-ab-pill" id="btnFxBypassToggle">DSP: Activ</button>
+                <button type="button" class="mini-btn ghost" id="btnFxSendToStems">Separă Vocea AI</button>
+              </div>
+            </div>
+
+            <div class="fx-waveform-box">
+              <canvas id="fxWaveformCanvas" width="820" height="84"></canvas>
+              <div class="fx-time-row">
+                <span class="dp-time" id="fxCurTime">0:00</span>
+                <button type="button" class="mp-main-play small" id="btnFxPlayToggle" title="Redă / Pauză cu efecte">
+                  <svg id="fxIconPlay" width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+                  <svg id="fxIconPause" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                </button>
+                <span class="dp-time align-right" id="fxTotalTime">0:00</span>
+              </div>
+            </div>
+
+            <div class="fx-presets-area">
+              <div class="fx-presets-header">
+                <span class="fx-presets-lbl">Preset-uri</span>
+                <button type="button" class="mini-save-preset-btn" id="btnSaveCustomFxPreset">+ Salvează Preset</button>
+              </div>
+              <div class="fx-presets-buttons" id="fxStudioPresets">
+                <button type="button" class="fx-p-btn" data-fxpreset="slowed_reverb">Slowed+Reverb</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="super_slowed">Super Slowed</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="nightcore">Nightcore</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="audio_8d">8D Audio</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="underwater">Underwater</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="lofi_vinyl">Lo-Fi Vinyl</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="bass_boost">Bass Boost</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="cathedral">Hall Reverb</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="vocal_clarity">Vocal Clarity</button>
+                <button type="button" class="fx-p-btn subtle" data-fxpreset="none">Reset</button>
+              </div>
+              <div class="fx-custom-presets-row" id="fxCustomPresetsRow" hidden></div>
+            </div>
+
+            <div class="fx-sliders-grid-pro">
+              <div class="fx-slider-row">
+                <div class="fx-s-body">
+                  <div class="fx-s-head"><span>Speed</span><strong id="fxValSpeed">1.00x</strong></div>
+                  <input type="range" class="pro-range" id="fxRangeSpeed" min="0.50" max="2.00" step="0.01" value="1.00" />
+                </div>
+                <button type="button" class="fx-reset-dot" data-reset="speed" title="Reset">↺</button>
+              </div>
+
+              <div class="fx-slider-row">
+                <div class="fx-s-body">
+                  <div class="fx-s-head"><span>Hall Reverb</span><strong id="fxValReverb">0%</strong></div>
+                  <input type="range" class="pro-range" id="fxRangeReverb" min="0" max="100" step="1" value="0" />
+                </div>
+                <button type="button" class="fx-reset-dot" data-reset="reverb" title="Reset">↺</button>
+              </div>
+
+              <div class="fx-slider-row">
+                <div class="fx-s-body">
+                  <div class="fx-s-head">
+                    <div class="fx-pitch-left">
+                      <span>Pitch</span>
+                      <label class="sw-item compact-sw">
+                        <input type="checkbox" id="fxChkPitch" />
+                        <span class="sw-slider"></span>
+                      </label>
+                    </div>
+                    <strong id="fxValPitch">OFF</strong>
+                  </div>
+                  <input type="range" class="pro-range" id="fxRangePitch" min="-12" max="12" step="0.5" value="0" disabled />
+                </div>
+                <button type="button" class="fx-reset-dot" data-reset="pitch" title="Reset">↺</button>
+              </div>
+
+              <div class="fx-slider-row">
+                <div class="fx-s-body">
+                  <div class="fx-s-head"><span>Sub-Bass</span><strong id="fxValBass">+0%</strong></div>
+                  <input type="range" class="pro-range" id="fxRangeBass" min="0" max="100" step="1" value="0" />
+                </div>
+                <button type="button" class="fx-reset-dot" data-reset="bass" title="Reset">↺</button>
+              </div>
+
+              <div class="fx-slider-row">
+                <div class="fx-s-body">
+                  <div class="fx-s-head"><span>8D Auto-Pan</span><strong id="fxVal8d">0%</strong></div>
+                  <input type="range" class="pro-range" id="fxRange8d" min="0" max="100" step="1" value="0" />
+                </div>
+                <button type="button" class="fx-reset-dot" data-reset="pan_8d" title="Reset">↺</button>
+              </div>
+
+              <div class="fx-slider-row">
+                <div class="fx-s-body">
+                  <div class="fx-s-head"><span>Underwater (Low-Pass)</span><strong id="fxValMuffled">0%</strong></div>
+                  <input type="range" class="pro-range" id="fxRangeMuffled" min="0" max="100" step="1" value="0" />
+                </div>
+                <button type="button" class="fx-reset-dot" data-reset="muffled" title="Reset">↺</button>
+              </div>
+
+              <div class="fx-slider-row">
+                <div class="fx-s-body">
+                  <div class="fx-s-head"><span>Lo-Fi Vinyl</span><strong id="fxValVinyl">0%</strong></div>
+                  <input type="range" class="pro-range" id="fxRangeVinyl" min="0" max="100" step="1" value="0" />
+                </div>
+                <button type="button" class="fx-reset-dot" data-reset="vinyl" title="Reset">↺</button>
+              </div>
+
+              <div class="fx-slider-row">
+                <div class="fx-s-body">
+                  <div class="fx-s-head"><span>Volum</span><strong id="fxValVolume">100%</strong></div>
+                  <input type="range" class="pro-range" id="fxRangeVolume" min="10" max="200" step="1" value="100" />
+                </div>
+                <button type="button" class="fx-reset-dot" data-reset="volume" title="Reset">↺</button>
+              </div>
+            </div>
+
+            <div class="fx-eq-box">
+              <div class="fx-eq-head">
+                <span>Egalizator 5 Benzi</span>
+                <button type="button" class="mini-btn ghost" id="btnResetEq">Reset 0 dB</button>
+              </div>
+              <div class="fx-eq-bands">
+                <div class="eq-col">
+                  <input type="range" class="pro-range eq-slider" data-eqidx="0" min="-12" max="12" step="0.5" value="0" />
+                  <b id="eqVal0">0dB</b><span>60Hz</span>
+                </div>
+                <div class="eq-col">
+                  <input type="range" class="pro-range eq-slider" data-eqidx="1" min="-12" max="12" step="0.5" value="0" />
+                  <b id="eqVal1">0dB</b><span>250Hz</span>
+                </div>
+                <div class="eq-col">
+                  <input type="range" class="pro-range eq-slider" data-eqidx="2" min="-12" max="12" step="0.5" value="0" />
+                  <b id="eqVal2">0dB</b><span>1kHz</span>
+                </div>
+                <div class="eq-col">
+                  <input type="range" class="pro-range eq-slider" data-eqidx="3" min="-12" max="12" step="0.5" value="0" />
+                  <b id="eqVal3">0dB</b><span>4kHz</span>
+                </div>
+                <div class="eq-col">
+                  <input type="range" class="pro-range eq-slider" data-eqidx="4" min="-12" max="12" step="0.5" value="0" />
+                  <b id="eqVal4">0dB</b><span>12kHz</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="fx-bottom-bar">
+              <div class="fx-bottom-toggles">
+                <label class="sw-item">
+                  <input type="checkbox" id="fxChkAddToLib" checked />
+                  <span class="sw-slider"></span>
+                  <span>Adaugă în Bibliotecă</span>
+                </label>
+                <label class="sw-item">
+                  <input type="checkbox" id="fxChkLoudnorm" />
+                  <span class="sw-slider"></span>
+                  <span>Loudnorm (-14 LUFS)</span>
+                </label>
+              </div>
+
+              <div class="fx-export-controls">
+                <select id="fxExportFormatSelect" class="fx-fmt-select">
+                  <option value="mp3:320">MP3 • 320 kbps</option>
+                  <option value="mp3:256">MP3 • 256 kbps</option>
+                  <option value="mp3:192">MP3 • 192 kbps</option>
+                  <option value="flac:24bit">FLAC • 24-bit Lossless</option>
+                  <option value="flac:16bit">FLAC • 16-bit CD</option>
+                  <option value="wav:24bit">WAV • 24-bit Studio</option>
+                  <option value="m4a:256">M4A • 256 kbps AAC</option>
+                  <option value="opus:160">OPUS • 160 kbps</option>
+                </select>
+
+                <button type="button" class="master-download-btn compact-cta" id="btnFxSaveCurrent">
+                  <span>Salvează cu Efecte</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <audio id="fxAudioElement" crossorigin="anonymous"></audio>
+      </section>
+
+      <!-- ==================== VIEW STEMS: AI VOCAL & INSTRUMENTAL SPLITTER ==================== -->
+      <section class="view-pane" id="viewStems" hidden>
+        <div class="stems-bento">
+          <div class="bento-card stems-left-card">
+            <div>
+              <div class="qb-eyebrow" id="stemsDeviceEyebrow">UVR MDX-NET • GPU</div>
+              <h3 class="qb-heading">Separare Voce & Instrumental</h3>
+            </div>
+
+            <div class="stems-source-box" id="stemsSourceBox">
+              <div class="stems-src-title" id="stemsSelectedTitle">Nicio melodie selectată</div>
+              <div class="stems-src-sub" id="stemsSelectedPath">Canalele separate rămân în cache-ul temporar și se salvează în Downloads doar când apeși pe Salvează.</div>
+              <button type="button" class="glass-cta" id="btnStemsPickFile">Alege Melodie din PC</button>
+            </div>
+
+            <div class="ctrl-section">
+              <div class="ctrl-title"><span>Mod Separare</span></div>
+              <div class="stems-mode-grid">
+                <button type="button" class="mq-card active" data-stemmode="2stems" id="btnStem2">
+                  <div class="mq-val"><span>2 Canale (Rapid)</span></div>
+                  <div class="mq-sub">Voce (Acapella) + Instrumental (Karaoke)</div>
+                </button>
+                <button type="button" class="mq-card" data-stemmode="4stems" id="btnStem4">
+                  <div class="mq-val"><span>4 Canale Studio</span></div>
+                  <div class="mq-sub">Voce + Tobe + Bass + Melodie</div>
+                </button>
+              </div>
+            </div>
+
+            <div class="ctrl-section">
+              <div class="ctrl-title"><span>Format Export</span></div>
+              <select id="stemsFormatSelect" class="full-select">
+                <option value="wav">WAV 16-bit Lossless</option>
+                <option value="flac">FLAC Lossless</option>
+                <option value="mp3">MP3 • 320 kbps</option>
+              </select>
+            </div>
+
+            <button type="button" class="master-download-btn" id="btnStartStemSeparation">
+              <span>Pornește Separarea AI</span>
+            </button>
+
+            <div class="inline-job-strip" id="stemProgressBox" hidden>
+              <div class="ijs-top">
+                <span id="stemStageText">Procesare AI...</span>
+                <div class="ijs-right-meta">
+                  <span class="ijs-stats" id="stemPctText">0%</span>
+                  <button type="button" class="mini-cancel-btn" id="btnCancelStemJob">Anulează</button>
+                </div>
+              </div>
+              <div class="ijs-bar"><div class="ijs-fill" id="stemBarFill"></div></div>
+            </div>
+          </div>
+
+          <div class="bento-card stems-mixer-card">
+            <div class="stems-mixer-head">
+              <div>
+                <h3 id="stemMixerSongTitle">Mixer Multi-Canal</h3>
+                <p>Ascultă canalele separat (Solo / Mute) și salvează doar canalul sau mixul pe care vrei să-l păstrezi.</p>
+              </div>
+            </div>
+
+            <div class="stems-waveform-wrap">
+              <canvas id="stemsWaveformCanvas" width="700" height="72"></canvas>
+              <div class="fx-time-row">
+                <span class="dp-time" id="stemsCurTime">0:00</span>
+                <button type="button" class="mp-main-play small" id="btnStemsPlayToggle">
+                  <svg id="stemsIconPlay" width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+                  <svg id="stemsIconPause" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                </button>
+                <span class="dp-time align-right" id="stemsDurTime">0:00</span>
+              </div>
+            </div>
+
+            <div class="stems-channels-list" id="stemsChannelsList">
+              <div class="empty-box">După separare, aici apar canalele <strong>Voce, Instrumental, Tobe, Bass</strong> pentru previzualizare și salvare selectivă.</div>
+            </div>
+
+            <div class="stems-export-bar" id="stemsExportBar" hidden>
+              <input type="text" id="stemMixCustomTitle" class="stem-mix-input" placeholder="Numele mixului..." />
+              <select id="stemMixFormat" class="fx-fmt-select">
+                <option value="mp3:320">MP3 • 320k</option>
+                <option value="flac:16bit">FLAC Lossless</option>
+                <option value="wav:16bit">WAV Studio</option>
+              </select>
+              <button type="button" class="master-download-btn compact-cta" id="btnExportStemMix">Salvează Mixul</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW SEARCH ==================== -->
+      <section class="view-pane" id="viewSearch" hidden>
+        <div class="pane-head">
+          <div>
+            <h2>Rezultate Căutare</h2>
+            <p>Ascultă un preview rapid sau încarcă melodia în Convertor</p>
+          </div>
+        </div>
+        <div class="search-results-grid" id="searchGrid">
+          <div class="empty-box">Scrie numele unei piese sau al unui artist în bara de sus și apasă Enter.</div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW QUEUE ==================== -->
+      <section class="view-pane" id="viewQueue" hidden>
+        <div class="pane-head">
+          <div>
+            <h2>Descărcări Active & Recente</h2>
+            <p>Monitorizare progres, anulare rapidă și reîncercare</p>
+          </div>
+          <button type="button" class="bar-btn subtle" id="btnClearFinished">Curăță Finalizate</button>
+        </div>
+        <div class="jobs-stack" id="activeJobsList"></div>
+      </section>
+
+      <!-- ==================== VIEW LIBRARY ==================== -->
+      <section class="view-pane" id="viewLibrary" hidden>
+        <div class="pane-head">
+          <div>
+            <h2>Bibliotecă Salvată</h2>
+            <p>Fișierele existente în folderul tău de salvare</p>
+          </div>
+          <div class="lib-head-controls">
+            <input type="text" id="libSearchInput" class="lib-search-inp" placeholder="Caută în bibliotecă..." />
+            <button type="button" class="bar-btn subtle" id="btnClearHistory">Golește Istoricul</button>
+          </div>
+        </div>
+        <div class="jobs-stack" id="historyJobsList"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Lyrics Modal -->
+  <div class="modal-overlay" id="lyricsModal" hidden>
+    <div class="modal-window">
+      <div class="mw-head">
+        <div>
+          <h3 id="lyricsModalTitle">Versuri Melodie</h3>
+          <p>Încorporate în metadatele fișierului</p>
+        </div>
+        <button type="button" class="icon-btn" id="btnCloseLyrics">✕</button>
+      </div>
+      <pre class="mw-lyrics" id="lyricsModalBody"></pre>
+    </div>
+  </div>
+
+  <!-- Advanced Settings Modal -->
+  <div class="modal-overlay" id="settingsModal" hidden>
+    <div class="modal-window settings-modal-win">
+      <div class="mw-head">
+        <div>
+          <h3>Setări Avansate</h3>
+          <p>Organizare fișiere, playlist-uri și autentificare</p>
+        </div>
+        <button type="button" class="icon-btn" id="btnCloseSettings">✕</button>
+      </div>
+      <div class="settings-modal-body">
+        <div class="sel-box">
+          <label for="setSubfolderMode">Organizare Subfoldere</label>
+          <select id="setSubfolderMode">
+            <option value="flat">Direct în Folderul Principal</option>
+            <option value="collection">Subfolder automat pentru Albume / Playlist-uri</option>
+            <option value="artist">Subfolder per Artist</option>
+            <option value="artist_album">Artist / Album / Melodie</option>
+          </select>
+        </div>
+
+        <div class="sel-box">
+          <label for="setFilenameTemplate">Șablon Nume Fișier</label>
+          <select id="setFilenameTemplate">
+            <option value="artist_title">Artist - Titlu</option>
+            <option value="index_artist_title">01. Artist - Titlu</option>
+            <option value="title_only">Doar Titlu</option>
+          </select>
+        </div>
+
+        <div class="sel-box">
+          <label>Autentificare Instagram & Platforme Restricționate</label>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px">
+            <button type="button" class="bar-btn primary" id="btnConnectIgSettings">Conectează Instagram</button>
+            <button type="button" class="bar-btn subtle" id="btnImportCookiesTxt">Importă cookies.txt</button>
+            <button type="button" class="mini-btn ghost" id="btnClearCookiesTxt" hidden>Deconectează</button>
+            <span id="igAuthStatusLabel" style="font-size:0.72rem;color:var(--txt-secondary)">Neconectat</span>
+          </div>
+        </div>
+
+        <div class="sel-box">
+          <label for="setCookiesBrowser">Cookies din Browser (folosește Firefox dacă Chrome/Edge sunt deschise)</label>
+          <select id="setCookiesBrowser">
+            <option value="none">Dezactivat (Recomandat)</option>
+            <option value="firefox">Mozilla Firefox (Nu blochează cookie-urile)</option>
+            <option value="edge">Microsoft Edge (Doar cu Edge închis)</option>
+            <option value="chrome">Google Chrome (Doar cu Chrome închis)</option>
+            <option value="brave">Brave</option>
+            <option value="opera">Opera</option>
+          </select>
+        </div>
+
+        <div class="toggles-grid single-col-toggles">
+          <label class="sw-item">
+            <input type="checkbox" id="setGenerateM3u" checked />
+            <span class="sw-slider"></span>
+            <span>Generează playlist <strong>.m3u8</strong> la descărcarea colecțiilor</span>
+          </label>
+          <label class="sw-item">
+            <input type="checkbox" id="setSaveLrc" />
+            <span class="sw-slider"></span>
+            <span>Salvează fișier <strong>.lrc</strong> separat pentru versurile sincronizate</span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Compact Mini-Player (Hidden automatically when viewing the full Music Player tab!) -->
+  <footer class="docked-player" id="studioPlayer" hidden>
+    <div class="dp-left" id="dpLeftClickArea" title="Deschide Music Player">
+      <img id="playerCover" src="" alt="" />
+      <div class="dp-meta">
+        <div class="dp-title" id="playerTitle">Melodie</div>
+        <div class="dp-artist" id="playerArtist">Artist</div>
+      </div>
+    </div>
+
+    <div class="dp-center">
+      <button type="button" class="icon-btn" id="btnDockPrev" title="Anterioara">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.4"/></svg>
+      </button>
+      <button type="button" class="dp-play" id="btnPlayerToggle">
+        <svg id="iconPlay" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+        <svg id="iconPause" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="btnDockNext" title="Următoarea">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.4"/></svg>
+      </button>
+      <span class="dp-time" id="playerCurTime">0:00</span>
+      <input type="range" class="pro-range" id="playerSeek" min="0" max="100" value="0" step="0.1" />
+      <span class="dp-time align-right" id="playerDurTime">0:00</span>
+    </div>
+
+    <div class="dp-right">
+      <button type="button" class="dock-fx-pill" id="btnDockFxQuick" title="Efecte Live">FX</button>
+      <canvas id="spectrumCanvas" width="90" height="26"></canvas>
+      <input type="range" class="pro-range dp-vol" id="playerVolume" min="0" max="1" step="0.02" value="0.9" />
+      <button type="button" class="icon-btn" id="btnExpandPlayer" title="Deschide Player Complet">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="btnClosePlayer" title="Oprește și închide">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <audio id="audioElement" crossorigin="anonymous"></audio>
+  </footer>
+
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
+  <script src="./web_engine.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

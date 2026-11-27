@@ -1,0 +1,12 @@
+# Local runtime, virtual environments, models & private cookies
+.runtime/
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# User downloads & temporary staged media
+downloads/
+*.tmp_*
+*.log
+cookies.txt
