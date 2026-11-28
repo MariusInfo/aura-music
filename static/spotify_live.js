@@ -6,7 +6,7 @@
     user: null,
     player: null,
     deviceId: "",
-    activeDeviceName: "Aura Studio Pro",
+    activeDeviceName: "Aura Music",
     sdkReady: false,
     sdkLoaded: false,
     isPlaying: false,
@@ -233,7 +233,7 @@
           sp.deviceId = dev.id;
           sp.activeDeviceName = dev.name || "Spotify";
           el("spDevicesMenu").hidden = true;
-          el("spDeviceStatus").textContent = dev.name === "Aura Studio Pro" ? "AAC 256k • Aura" : `Connect • ${dev.name}`;
+          el("spDeviceStatus").textContent = dev.name === "Aura Music" ? "AAC 256k • Aura Music" : `Connect • ${dev.name}`;
           await fetch("/api/spotify/transfer", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -360,7 +360,7 @@
       el("spDeviceStatus").textContent = "Se conectează SDK...";
 
       sp.player = new window.Spotify.Player({
-        name: "Aura Studio Pro",
+        name: "Aura Music",
         getOAuthToken: async (cb) => {
           try {
             const r = await fetch("/api/spotify/token");
@@ -374,7 +374,7 @@
       sp.player.addListener("ready", ({ device_id }) => {
         sp.deviceId = device_id;
         sp.sdkReady = true;
-        el("spDeviceStatus").textContent = "AAC 256k • Aura";
+        el("spDeviceStatus").textContent = "AAC 256k • Aura Music";
         fetch("/api/spotify/transfer", {
           method: "POST",
           headers: { "Content-Type": "application/json" },

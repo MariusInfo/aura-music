@@ -1,20 +1,20 @@
-#define MyAppName "Aura Studio Pro"
+#define MyAppName "Aura Music"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.6.2"
+  #define MyAppVersion "2.0.0"
 #endif
 #define MyAppPublisher "MariusInfo"
-#define MyAppURL "https://github.com/MariusInfo/aura-studio"
-#define MyAppExeName "Aura Studio.exe"
+#define MyAppURL "https://github.com/MariusInfo/aura-music"
+#define MyAppExeName "Aura Music.exe"
 
 [Setup]
-AppId={{8F6D4A2E-93C1-4B7E-A512-7E91A0C4D821}
+AppId={{9A7E5B3F-84D2-4C8F-B623-8F02B1D5E932}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}/releases
-AppMutex=AuraStudioProSingleInstanceMutex
+AppMutex=AuraMusicSingleInstanceMutex
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -24,8 +24,8 @@ CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no
 OutputDir=release_out
-OutputBaseFilename=Aura-Studio-Pro-Setup
-SetupIconFile=assets\aura_studio.ico
+OutputBaseFilename=Aura-Music-Pro-Setup
+SetupIconFile=assets\aura_music.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/fast
 SolidCompression=yes
@@ -44,11 +44,11 @@ Type: filesandordirs; Name: "{app}\_internal"
 Type: filesandordirs; Name: "{app}\static"
 
 [Files]
-Source: "dist\Aura Studio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\Aura Music\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\aura_studio.ico"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\aura_studio.ico"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\aura_music.ico"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\aura_music.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Porneste {#MyAppName}"; Flags: nowait postinstall runasoriginaluser

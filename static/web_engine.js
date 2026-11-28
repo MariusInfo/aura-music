@@ -1,7 +1,7 @@
-/* AURA STUDIO PRO — Hybrid GitHub Pages & Desktop Bridge Engine
- * - Inside Aura Studio.exe (127.0.0.1 / localhost): 100% passthrough to Python FastAPI + FFmpeg + GPU ONNX.
+/* AURA MUSIC — Hybrid GitHub Pages & Desktop Bridge Engine
+ * - Inside Aura Music.exe (127.0.0.1 / localhost): 100% passthrough to Python FastAPI + FFmpeg + GPU ONNX.
  * - On GitHub Pages (*.github.io):
- *     1) Automatically bridges to http://127.0.0.1:8765 if Aura Studio Desktop is running on the user's PC!
+ *     1) Automatically bridges to http://127.0.0.1:8765 if Aura Music Desktop is running on the user's PC!
  *     2) Otherwise runs a full 100% In-Browser WebAudio Studio Engine (Search, Link Metadata, Synced Karaoke Lyrics,
  *        Live 9-Stage FX Preview, Music Player with Local Files/Folders, OfflineAudioContext WAV/MP3 Export, and Stereo Stem Splitter)!
  */
@@ -118,7 +118,7 @@
     return false;
   }
 
-  // Probe local desktop backend on startup & re-probe cleanly if user launches Aura Studio.exe later
+  // Probe local desktop backend on startup & re-probe cleanly if user launches Aura Music.exe later
   const probePromise = tryProbeLocalDesktop();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", syncWebSidebarUI);
@@ -787,7 +787,7 @@
       return jsonResp(
         {
           detail:
-            "[DESKTOP_REQ] Descărcarea integrală de playlist-uri/albume la calitate maximă necesită aplicația Aura Studio pentru Windows (.exe). Instaleaz-o și deschide-o pe PC — se conectează automat și la această pagină!",
+            "[DESKTOP_REQ] Descărcarea integrală de playlist-uri/albume la calitate maximă necesită aplicația Aura Music pentru Windows (.exe). Instaleaz-o și deschide-o pe PC — se conectează automat și la această pagină!",
         },
         400
       );
@@ -804,7 +804,7 @@
         return jsonResp(
           {
             detail:
-              "[DESKTOP_REQ] Pe GitHub Pages (browser static, fără server FFmpeg/yt-dlp și restricționat de CORS), platformele expun doar preview-uri de 30s. Pentru a descărca melodia integrală la calitate maximă (FLAC 24-bit, MP3 320kbps, Video 4K), descarcă și pornește Aura Studio (.exe) pe Windows!",
+              "[DESKTOP_REQ] Pe GitHub Pages (browser static, fără server FFmpeg/yt-dlp și restricționat de CORS), platformele expun doar preview-uri de 30s. Pentru a descărca melodia integrală la calitate maximă (FLAC 24-bit, MP3 320kbps, Video 4K), descarcă și pornește Aura Music (.exe) pe Windows!",
           },
           400
         );
@@ -986,7 +986,7 @@
       return jsonResp(
         {
           detail:
-            "Conectarea oficială Spotify Live necesită aplicația Aura Studio (.exe) pornită pe Windows (pentru callback local 127.0.0.1:8765).",
+            "Conectarea oficială Spotify Live necesită aplicația Aura Music (.exe) pornită pe Windows (pentru callback local 127.0.0.1:8765).",
         },
         400
       );
@@ -1002,7 +1002,7 @@
       });
     }
     if (path === "/api/app/install-update") {
-      window.open("https://github.com/MariusInfo/aura-studio/releases/latest", "_blank", "noopener");
+      window.open("https://github.com/MariusInfo/aura-music/releases/latest", "_blank", "noopener");
       return jsonResp({ status: "up_to_date", is_web_pages: true });
     }
     if (path === "/api/reveal" || path === "/api/pick-folder") {

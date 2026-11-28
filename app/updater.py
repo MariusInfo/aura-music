@@ -69,7 +69,7 @@ class AppUpdater:
 
         headers = {
             "Accept": "application/vnd.github+json",
-            "User-Agent": f"AuraStudioPro/{APP_VERSION}",
+            "User-Agent": f"AuraMusic/{APP_VERSION}",
         }
         try:
             async with httpx.AsyncClient(follow_redirects=True, timeout=12.0, headers=headers) as client:
@@ -168,7 +168,7 @@ class AppUpdater:
     async def _download_and_apply(self) -> None:
         async with self._lock:
             dl_url = self.state["download_url"]
-            asset_name = self.state["asset_name"] or "Aura-Studio-Pro-Setup.exe"
+            asset_name = self.state["asset_name"] or "Aura-Music-Pro-Setup.exe"
             latest_ver = self.state["latest_version"]
 
             self.state.update(
@@ -189,12 +189,12 @@ class AppUpdater:
                     suf = Path(asset_name).suffix or ".exe"
                     dest_file = dest_dir / f"{stem}-v{latest_ver}{suf}"
                 else:
-                    dest_dir = Path(tempfile.gettempdir()) / "AuraStudioUpdate"
+                    dest_dir = Path(tempfile.gettempdir()) / "AuraMusicUpdate"
                     dest_dir.mkdir(parents=True, exist_ok=True)
                     dest_file = dest_dir / asset_name
 
                 part_file = dest_file.with_suffix(dest_file.suffix + ".part")
-                headers = {"User-Agent": f"AuraStudioPro/{APP_VERSION}"}
+                headers = {"User-Agent": f"AuraMusic/{APP_VERSION}"}
                 last_emit = 0.0
 
                 async with httpx.AsyncClient(follow_redirects=True, timeout=None, headers=headers) as client:
@@ -247,7 +247,7 @@ class AppUpdater:
                 ps1_path = dest_dir / "apply_update.ps1"
                 log_path = dest_dir / "update.log"
 
-                # Detect whether the installation folder requires Administrator (e.g. C:\Program Files\Aura Studio Pro)
+                # Detect whether the installation folder requires Administrator (e.g. C:\Program Files\Aura Music)
                 needs_admin = False
                 try:
                     probe = install_dir / f".aura_write_probe_{pid}"
@@ -277,7 +277,7 @@ class AppUpdater:
                     f"$appExe = '{_ps_esc(str(exe_path))}'\n"
                     "Wait-Process -Id $targetPid -Timeout 15 -ErrorAction SilentlyContinue\n"
                     "Start-Sleep -Milliseconds 1800\n"
-                    "Get-Process -Name 'Aura Studio' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
+                    "Get-Process -Name 'Aura Music', 'Aura Studio' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
                     "Start-Sleep -Milliseconds 800\n"
                     f"$setupArgs = @('{scope_flag}', '/SILENT', '/NORESTART', '/SP-', '/CLOSEAPPLICATIONS', \"/DIR=`\"$installDir`\"\")\n"
                     "Log \"Launching installer: $setupExe $($setupArgs -join ' ')\"\n"
@@ -291,9 +291,9 @@ class AppUpdater:
                     "  Log \"Installer launch failed: $($_.Exception.Message)\"\n"
                     "}\n"
                     "Start-Sleep -Milliseconds 2200\n"
-                    "$running = Get-Process -Name 'Aura Studio' -ErrorAction SilentlyContinue\n"
+                    "$running = Get-Process -Name 'Aura Music' -ErrorAction SilentlyContinue\n"
                     "if (-not $running -and (Test-Path $appExe)) {\n"
-                    "  Log 'Relaunching Aura Studio.exe'\n"
+                    "  Log 'Relaunching Aura Music.exe'\n"
                     "  Start-Process -FilePath $appExe -WorkingDirectory $installDir\n"
                     "}\n"
                     "Remove-Item -Path $setupExe -Force -ErrorAction SilentlyContinue\n"

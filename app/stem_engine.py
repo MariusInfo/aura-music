@@ -27,7 +27,7 @@ MODELS_DIR = RUNTIME_DIR / "models"
 STEMS_CACHE_DIR = RUNTIME_DIR / "stems_cache"
 UVR_RELEASE_BASE = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models"
 
-# Lazy-loaded heavy ML libraries so Aura Studio uses minimal RAM until AI Stems is actually used!
+# Lazy-loaded heavy ML libraries so Aura Music uses minimal RAM until AI Stems is actually used!
 np: Any = None
 ort: Any = None
 

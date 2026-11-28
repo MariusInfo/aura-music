@@ -1,1 +1,1 @@
-# Aura Studio Converter Package
+# Aura Music Desktop & Web Suite Package

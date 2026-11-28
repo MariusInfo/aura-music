@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AURA STUDIO PRO</title>
+  <title>AURA MUSIC</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
@@ -16,10 +16,14 @@
   <!-- Global Drag & Drop Overlay -->
   <div class="dropzone-overlay" id="globalDropOverlay" hidden>
     <div class="dz-card">
-      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
-      </svg>
-      <h2>Eliberează fișierele în Aura Studio</h2>
+      <span class="aura-sticker st-indigo dz-st-left">🎵 HI-RES AUDIO</span>
+      <span class="aura-sticker st-rose dz-st-right">🎬 4K ULTRA</span>
+      <div class="dz-orb-3d">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+      </div>
+      <h2>Eliberează fișierele în Aura Music</h2>
       <p id="dropOverlayHint">Se vor încărca direct în modulul activ</p>
     </div>
   </div>
@@ -32,76 +36,92 @@
           <span></span><span></span><span></span><span></span>
         </div>
         <div>
-          <div class="brand-name">AURA <em>STUDIO</em></div>
-          <div class="brand-edition">PRO DESKTOP</div>
+          <div class="brand-name">AURA <em>MUSIC</em> <span class="mini-3d-tag">3D</span></div>
+          <div class="brand-edition">PRO AUDIO • VIDEO</div>
         </div>
       </div>
 
       <nav class="side-nav">
         <button type="button" class="nav-item active" data-view="studio" id="navStudio">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
-            <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
-            <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
-            <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
-          </svg>
+          <span class="nav-ico-tile tile-indigo">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+              <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+              <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+              <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+            </svg>
+          </span>
           <span>Convertor</span>
         </button>
 
         <button type="button" class="nav-item" data-view="player" id="navPlayer">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/>
-          </svg>
+          <span class="nav-ico-tile tile-cyan">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/>
+            </svg>
+          </span>
           <span>Music Player</span>
           <span class="playing-eq-dot" id="navPlayingDot" hidden></span>
         </button>
 
         <button type="button" class="nav-item" data-view="spotify" id="navSpotify">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <circle cx="12" cy="12" r="10"/>
-            <path d="M7.5 10.2c3-.9 6.6-.6 9.3.9"/>
-            <path d="M8.3 13.3c2.4-.7 5.2-.5 7.3.7"/>
-            <path d="M9.1 16.2c1.8-.5 3.9-.3 5.5.6"/>
-          </svg>
+          <span class="nav-ico-tile tile-spotify">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M7.5 10.2c3-.9 6.6-.6 9.3.9"/>
+              <path d="M8.3 13.3c2.4-.7 5.2-.5 7.3.7"/>
+              <path d="M9.1 16.2c1.8-.5 3.9-.3 5.5.6"/>
+            </svg>
+          </span>
           <span>Spotify Live</span>
           <span class="playing-eq-dot" id="navSpotifyDot" hidden></span>
         </button>
 
         <button type="button" class="nav-item" data-view="fx" id="navFx">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <path d="M2 12h3l3-8 4 16 3-8h7"/>
-          </svg>
+          <span class="nav-ico-tile tile-violet">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M2 12h3l3-8 4 16 3-8h7"/>
+            </svg>
+          </span>
           <span>Studio Efecte</span>
         </button>
 
         <button type="button" class="nav-item" data-view="stems" id="navStems">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
-          </svg>
+          <span class="nav-ico-tile tile-emerald">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+            </svg>
+          </span>
           <span>Separare Voce AI</span>
         </button>
 
         <button type="button" class="nav-item" data-view="search" id="navSearch">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
-          </svg>
+          <span class="nav-ico-tile tile-rose">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+          </span>
           <span>Căutare</span>
           <span class="nav-pill subtle" id="navSearchCount" hidden>0</span>
         </button>
 
         <button type="button" class="nav-item" data-view="queue" id="navQueue">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/>
-          </svg>
+          <span class="nav-ico-tile tile-sky">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/>
+            </svg>
+          </span>
           <span>Descărcări</span>
           <span class="nav-pill" id="navQueueCount" hidden>0</span>
         </button>
 
         <button type="button" class="nav-item" data-view="library" id="navLibrary">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
-          </svg>
+          <span class="nav-ico-tile tile-amber">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+            </svg>
+          </span>
           <span>Bibliotecă</span>
           <span class="nav-pill subtle" id="navLibCount" hidden>0</span>
         </button>
@@ -137,18 +157,18 @@
           <div class="wad-sub">Pentru descărcări integrale FLAC 24-bit, MP3 320kbps, 4K &amp; AI GPU</div>
           <a
             class="web-dl-cta"
-            href="https://github.com/MariusInfo/aura-studio/releases/latest/download/Aura-Studio-Pro-Setup.exe"
+            href="https://github.com/MariusInfo/aura-music/releases/latest/download/Aura-Music-Pro-Setup.exe"
             target="_blank"
             rel="noopener"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/>
             </svg>
-            <span>Descarcă Aplicația (.exe)</span>
+            <span>Descarcă Aura Music (.exe)</span>
           </a>
           <a
             class="wad-alt-link"
-            href="https://github.com/MariusInfo/aura-studio/releases/latest"
+            href="https://github.com/MariusInfo/aura-music/releases/latest"
             target="_blank"
             rel="noopener"
           >Vezi și versiunea portabilă (.zip)</a>
@@ -236,12 +256,12 @@
             <a
               class="bar-btn primary"
               id="btnErrorDownloadExe"
-              href="https://github.com/MariusInfo/aura-studio/releases/latest/download/Aura-Studio-Pro-Setup.exe"
+              href="https://github.com/MariusInfo/aura-music/releases/latest/download/Aura-Music-Pro-Setup.exe"
               target="_blank"
               rel="noopener"
               hidden
               style="text-decoration:none"
-            >Descarcă Aura Studio (.exe)</a>
+            >Descarcă Aura Music (.exe)</a>
             <button type="button" class="bar-btn primary" id="btnErrorConnectIg" hidden>Conectează Instagram</button>
             <button type="button" class="icon-btn" id="btnDismissError">✕</button>
           </div>
@@ -262,28 +282,36 @@
 
             <!-- Standby State -->
             <div class="standby-deck" id="standbyStage">
-              <div class="turntable-visual">
-                <div class="sound-rings"><span></span><span></span><span></span></div>
-                <div class="standby-vinyl">
-                  <div class="sv-grooves"></div>
-                  <div class="sv-core">
-                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                      <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
-                    </svg>
+              <div class="standby-3d-scene" id="standbyTiltZone">
+                <span class="aura-sticker st-emerald orbit-tl">🎵 FLAC 24-BIT</span>
+                <span class="aura-sticker st-rose orbit-tr">🎬 4K / 8K ULTRA</span>
+                <span class="aura-sticker st-violet orbit-bl">🌙 SLOWED + REVERB</span>
+                <span class="aura-sticker st-amber orbit-br">🤖 AI STEMS GPU</span>
+
+                <div class="turntable-visual">
+                  <div class="sound-rings"><span></span><span></span><span></span></div>
+                  <div class="standby-vinyl">
+                    <div class="sv-grooves"></div>
+                    <div class="sv-sheen"></div>
+                    <div class="sv-core">
+                      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                        <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+                      </svg>
+                    </div>
                   </div>
                 </div>
               </div>
 
               <div class="standby-copy">
                 <div class="standby-badges">
-                  <span class="s-pill">YouTube</span>
-                  <span class="s-pill">Spotify</span>
-                  <span class="s-pill">SoundCloud</span>
-                  <span class="s-pill">TikTok • Reels</span>
-                  <span class="s-pill">Apple Music • Deezer</span>
+                  <span class="s-pill sp-yt"><i class="sp-dot"></i>YouTube</span>
+                  <span class="s-pill sp-sp"><i class="sp-dot"></i>Spotify</span>
+                  <span class="s-pill sp-sc"><i class="sp-dot"></i>SoundCloud</span>
+                  <span class="s-pill sp-tt"><i class="sp-dot"></i>TikTok • Reels</span>
+                  <span class="s-pill sp-am"><i class="sp-dot"></i>Apple Music • Deezer</span>
                 </div>
-                <h2>Pregătit pentru Conversie</h2>
-                <p>Lipește un link sus sau trage un fișier din PC în fereastră pentru conversie, editare metadate și preview cu efecte în timp real.</p>
+                <h2>Aura Music — Studio Conversie 3D</h2>
+                <p>Lipește un link sus sau trage un fișier din PC în fereastră pentru conversie ultra-rapidă, editare metadate HD și preview cu efecte în timp real.</p>
                 <div class="standby-cta-row">
                   <button type="button" class="glass-cta" id="btnStandbyPaste">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -435,7 +463,7 @@
           <div class="bento-card quality-bento">
             <div class="qb-top">
               <div>
-                <div class="qb-eyebrow">CONFIGURARE CONVERSIE</div>
+                <div class="qb-eyebrow">CONFIGURARE CONVERSIE <span class="aura-sticker-inline st-indigo">✨ HI-FI MASTER</span></div>
                 <h3 class="qb-heading">Format & Calitate</h3>
               </div>
               <div class="est-size-pill" id="estSizeBadge">~4.8 MB</div>
@@ -455,8 +483,18 @@
 
             <div class="mode-switch" id="modeSwitcher" data-mode="audio">
               <div class="mode-pill-glider"></div>
-              <button type="button" class="m-btn active" id="tabModeAudio">Audio</button>
-              <button type="button" class="m-btn" id="tabModeVideo">Video</button>
+              <button type="button" class="m-btn active" id="tabModeAudio">
+                <span class="tab-3d-ico ti-cyan">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                </span>
+                <span>Audio Hi-Fi</span>
+              </button>
+              <button type="button" class="m-btn" id="tabModeVideo">
+                <span class="tab-3d-ico ti-rose">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="2" y="4" width="20" height="16" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+                </span>
+                <span>Video 4K / 8K</span>
+              </button>
             </div>
 
             <div class="ctrl-section">
@@ -578,14 +616,14 @@
               </div>
 
               <div class="dl-fx-presets" id="dlFxPresetsRow">
-                <button type="button" class="fx-preset-chip active" data-dlpreset="none">Original</button>
-                <button type="button" class="fx-preset-chip" data-dlpreset="slowed_reverb">Slowed+Reverb</button>
-                <button type="button" class="fx-preset-chip" data-dlpreset="super_slowed">Super Slowed</button>
-                <button type="button" class="fx-preset-chip" data-dlpreset="nightcore">Nightcore</button>
-                <button type="button" class="fx-preset-chip" data-dlpreset="audio_8d">8D Audio</button>
-                <button type="button" class="fx-preset-chip" data-dlpreset="underwater">Underwater</button>
-                <button type="button" class="fx-preset-chip" data-dlpreset="lofi_vinyl">Lo-Fi Vinyl</button>
-                <button type="button" class="fx-preset-chip" data-dlpreset="bass_boost">Bass Boost</button>
+                <button type="button" class="fx-preset-chip active" data-dlpreset="none"><span class="fx-ico">✦</span>Original</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="slowed_reverb"><span class="fx-ico">🌙</span>Slowed+Reverb</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="super_slowed"><span class="fx-ico">💜</span>Super Slowed</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="nightcore"><span class="fx-ico">⚡</span>Nightcore</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="audio_8d"><span class="fx-ico">🎧</span>8D Audio</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="underwater"><span class="fx-ico">🌊</span>Underwater</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="lofi_vinyl"><span class="fx-ico">💿</span>Lo-Fi Vinyl</button>
+                <button type="button" class="fx-preset-chip" data-dlpreset="bass_boost"><span class="fx-ico">🔊</span>Bass Boost</button>
               </div>
 
               <div class="dl-fx-sliders" id="dlFxSlidersWrap" hidden>
@@ -664,9 +702,15 @@
           <div class="bento-card mp-stage-card">
             <div class="mp-stage-top">
               <div class="mp-mode-tabs">
-                <button type="button" class="mp-tab active" data-mptab="visual" id="mpTabVisual">Acum Redă</button>
-                <button type="button" class="mp-tab" data-mptab="lyrics" id="mpTabLyrics">Versuri</button>
-                <button type="button" class="mp-tab" data-mptab="fx" id="mpTabFx">Efecte Live</button>
+                <button type="button" class="mp-tab active" data-mptab="visual" id="mpTabVisual">
+                  <span class="tab-3d-ico ti-cyan">💿</span><span>Acum Redă</span>
+                </button>
+                <button type="button" class="mp-tab" data-mptab="lyrics" id="mpTabLyrics">
+                  <span class="tab-3d-ico ti-amber">🎤</span><span>Versuri</span>
+                </button>
+                <button type="button" class="mp-tab" data-mptab="fx" id="mpTabFx">
+                  <span class="tab-3d-ico ti-violet">🎛️</span><span>Efecte Live</span>
+                </button>
               </div>
               <button type="button" class="fx-ab-pill" id="btnPlayerBypassFx" title="Comută între sunetul Original și Efecte">DSP: Original</button>
             </div>
@@ -692,7 +736,7 @@
                 </div>
 
                 <div class="mp-now-meta">
-                  <span class="mp-now-badge" id="mpNowFormatBadge">AURA PLAYER</span>
+                  <span class="mp-now-badge" id="mpNowFormatBadge">AURA MUSIC</span>
                   <h2 id="mpNowTitle">Nicio melodie selectată</h2>
                   <p id="mpNowArtist">Alege o piesă din dreapta sau adaugă un folder cu muzică din PC</p>
                 </div>
@@ -715,15 +759,15 @@
               <div class="mp-fx-rack">
                 <div class="mp-fx-head">Efecte aplicate în timp real la ascultare (nu modifică fișierul pe disc)</div>
                 <div class="dl-fx-presets" id="mpFxPresetsRow">
-                  <button type="button" class="fx-preset-chip active" data-mppreset="none">Original</button>
-                  <button type="button" class="fx-preset-chip" data-mppreset="slowed_reverb">Slowed+Reverb</button>
-                  <button type="button" class="fx-preset-chip" data-mppreset="super_slowed">Super Slowed</button>
-                  <button type="button" class="fx-preset-chip" data-mppreset="nightcore">Nightcore</button>
-                  <button type="button" class="fx-preset-chip" data-mppreset="audio_8d">8D Audio</button>
-                  <button type="button" class="fx-preset-chip" data-mppreset="underwater">Underwater</button>
-                  <button type="button" class="fx-preset-chip" data-mppreset="lofi_vinyl">Lo-Fi Vinyl</button>
-                  <button type="button" class="fx-preset-chip" data-mppreset="bass_boost">Bass Boost</button>
-                  <button type="button" class="fx-preset-chip" data-mppreset="vocal_clarity">Vocal Clarity</button>
+                  <button type="button" class="fx-preset-chip active" data-mppreset="none"><span class="fx-ico">✦</span>Original</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="slowed_reverb"><span class="fx-ico">🌙</span>Slowed+Reverb</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="super_slowed"><span class="fx-ico">💜</span>Super Slowed</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="nightcore"><span class="fx-ico">⚡</span>Nightcore</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="audio_8d"><span class="fx-ico">🎧</span>8D Audio</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="underwater"><span class="fx-ico">🌊</span>Underwater</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="lofi_vinyl"><span class="fx-ico">💿</span>Lo-Fi Vinyl</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="bass_boost"><span class="fx-ico">🔊</span>Bass Boost</button>
+                  <button type="button" class="fx-preset-chip" data-mppreset="vocal_clarity"><span class="fx-ico">🎤</span>Vocal Clarity</button>
                 </div>
 
                 <div class="mp-fx-sliders-grid">
@@ -822,7 +866,7 @@
           <div class="bento-card mp-playlist-card">
             <div class="mp-pl-header">
               <div>
-                <h3>Listă Redare</h3>
+                <h3>Listă Redare <span class="aura-sticker-inline st-cyan">🔥 DJ MIX</span></h3>
                 <p id="mpTrackCountSub">0 melodii</p>
               </div>
               <div class="mp-pl-actions">
@@ -836,10 +880,10 @@
               <input type="text" id="mpSearchInput" placeholder="Caută după titlu, artist sau album..." />
               <div class="mp-filter-row-pro">
                 <div class="mp-filter-pills" id="mpFilterPills">
-                  <button type="button" class="mp-f-pill active" data-mpfilter="all">Toate</button>
-                  <button type="button" class="mp-f-pill" data-mpfilter="audio">Audio</button>
-                  <button type="button" class="mp-f-pill" data-mpfilter="video">Video</button>
-                  <button type="button" class="mp-f-pill" data-mpfilter="lyrics">Cu Versuri</button>
+                  <button type="button" class="mp-f-pill active" data-mpfilter="all">✦ Toate</button>
+                  <button type="button" class="mp-f-pill" data-mpfilter="audio">🎵 Audio</button>
+                  <button type="button" class="mp-f-pill" data-mpfilter="video">🎬 Video</button>
+                  <button type="button" class="mp-f-pill" data-mpfilter="lyrics">🎤 Versuri</button>
                 </div>
                 <div class="mp-dj-controls">
                   <button type="button" class="dj-mix-pill" id="btnMpDjMix" title="Activează DJ Crossfade + BPM & Key">
@@ -877,11 +921,18 @@
 
             <div class="fx-files-list" id="fxFilesList">
               <div class="fx-empty-files" id="fxEmptyState">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-                  <path d="M2 12h3l3-8 4 16 3-8h7"/>
-                </svg>
-                <h4>Studio Efecte DSP</h4>
-                <p>Adaugă melodii din PC sau trimite-le din Player și Bibliotecă pentru procesare audio.</p>
+                <div class="fx-empty-3d-badges">
+                  <span class="aura-sticker-inline st-violet">🌙 SLOWED</span>
+                  <span class="aura-sticker-inline st-cyan">🎧 8D AUDIO</span>
+                  <span class="aura-sticker-inline st-amber">💿 LO-FI</span>
+                </div>
+                <div class="fx-orb-3d">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M2 12h3l3-8 4 16 3-8h7"/>
+                  </svg>
+                </div>
+                <h4>Studio Efecte DSP 3D</h4>
+                <p>Adaugă melodii din PC sau trimite-le din Player și Bibliotecă pentru procesare audio de studio.</p>
                 <button type="button" class="glass-cta" id="btnFxEmptyAdd">+ Alege din PC</button>
               </div>
             </div>
@@ -921,16 +972,16 @@
                 <button type="button" class="mini-save-preset-btn" id="btnSaveCustomFxPreset">+ Salvează Preset</button>
               </div>
               <div class="fx-presets-buttons" id="fxStudioPresets">
-                <button type="button" class="fx-p-btn" data-fxpreset="slowed_reverb">Slowed+Reverb</button>
-                <button type="button" class="fx-p-btn" data-fxpreset="super_slowed">Super Slowed</button>
-                <button type="button" class="fx-p-btn" data-fxpreset="nightcore">Nightcore</button>
-                <button type="button" class="fx-p-btn" data-fxpreset="audio_8d">8D Audio</button>
-                <button type="button" class="fx-p-btn" data-fxpreset="underwater">Underwater</button>
-                <button type="button" class="fx-p-btn" data-fxpreset="lofi_vinyl">Lo-Fi Vinyl</button>
-                <button type="button" class="fx-p-btn" data-fxpreset="bass_boost">Bass Boost</button>
-                <button type="button" class="fx-p-btn" data-fxpreset="cathedral">Hall Reverb</button>
-                <button type="button" class="fx-p-btn" data-fxpreset="vocal_clarity">Vocal Clarity</button>
-                <button type="button" class="fx-p-btn subtle" data-fxpreset="none">Reset</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="slowed_reverb"><span class="fx-ico">🌙</span>Slowed+Reverb</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="super_slowed"><span class="fx-ico">💜</span>Super Slowed</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="nightcore"><span class="fx-ico">⚡</span>Nightcore</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="audio_8d"><span class="fx-ico">🎧</span>8D Audio</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="underwater"><span class="fx-ico">🌊</span>Underwater</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="lofi_vinyl"><span class="fx-ico">💿</span>Lo-Fi Vinyl</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="bass_boost"><span class="fx-ico">🔊</span>Bass Boost</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="cathedral"><span class="fx-ico">🏛️</span>Hall Reverb</button>
+                <button type="button" class="fx-p-btn" data-fxpreset="vocal_clarity"><span class="fx-ico">🎤</span>Vocal Clarity</button>
+                <button type="button" class="fx-p-btn subtle" data-fxpreset="none">↺ Reset</button>
               </div>
               <div class="fx-custom-presets-row" id="fxCustomPresetsRow" hidden></div>
             </div>
@@ -1081,24 +1132,39 @@
         <div class="stems-bento">
           <div class="bento-card stems-left-card">
             <div>
-              <div class="qb-eyebrow" id="stemsDeviceEyebrow">UVR MDX-NET • GPU</div>
+              <div class="qb-eyebrow"><span id="stemsDeviceEyebrow">UVR MDX-NET • GPU</span> <span class="aura-sticker-inline st-emerald">⚡ AI ENGINE</span></div>
               <h3 class="qb-heading">Separare Voce & Instrumental</h3>
             </div>
 
             <div class="stems-source-box" id="stemsSourceBox">
               <div class="stems-src-title" id="stemsSelectedTitle">Nicio melodie selectată</div>
               <div class="stems-src-sub" id="stemsSelectedPath">Canalele separate rămân în cache-ul temporar și se salvează în Downloads doar când apeși pe Salvează.</div>
-              <button type="button" class="glass-cta" id="btnStemsPickFile">Alege Melodie din PC</button>
+              <button type="button" class="glass-cta" id="btnStemsPickFile">🎵 Alege Melodie din PC</button>
             </div>
 
             <div class="ctrl-section">
               <div class="ctrl-title"><span>Mod Separare</span></div>
               <div class="stems-mode-grid">
-                <button type="button" class="mq-card active" data-stemmode="2stems" id="btnStem2">
+                <button type="button" class="mq-card stem-flow-card active" data-stemmode="2stems" id="btnStem2">
+                  <div class="stem-flow-badges">
+                    <span class="sf-chip sf-src">🎵 AUDIO</span>
+                    <span class="sf-arrow">➔</span>
+                    <span class="sf-chip sf-voc">🎤 VOCE</span>
+                    <span class="sf-plus">+</span>
+                    <span class="sf-chip sf-ins">🎹 INSTR.</span>
+                  </div>
                   <div class="mq-val"><span>2 Canale (Rapid)</span></div>
                   <div class="mq-sub">Voce (Acapella) + Instrumental (Karaoke)</div>
                 </button>
-                <button type="button" class="mq-card" data-stemmode="4stems" id="btnStem4">
+                <button type="button" class="mq-card stem-flow-card" data-stemmode="4stems" id="btnStem4">
+                  <div class="stem-flow-badges">
+                    <span class="sf-chip sf-src">🎵 AUDIO</span>
+                    <span class="sf-arrow">➔</span>
+                    <span class="sf-chip sf-voc">🎤</span>
+                    <span class="sf-chip sf-drm">🥁</span>
+                    <span class="sf-chip sf-bas">🎸</span>
+                    <span class="sf-chip sf-ins">🎹</span>
+                  </div>
                   <div class="mq-val"><span>4 Canale Studio</span></div>
                   <div class="mq-sub">Voce + Tobe + Bass + Melodie</div>
                 </button>
@@ -1182,7 +1248,7 @@
             </div>
             <div>
               <div class="sp-req-pill">NECESITĂ CONT SPOTIFY PREMIUM • WEB PLAYBACK SDK OFICIAL</div>
-              <h2>Ascultă direct din contul tău Spotify în Aura Studio</h2>
+              <h2>Ascultă direct din contul tău Spotify în Aura Music <span class="aura-sticker-inline st-emerald">🟢 LIVE SDK</span></h2>
               <p>Conectează-ți contul prin OAuth oficial (fără să introduci parola aici). Vei avea acces la <strong>Melodii Apreciate</strong>, toate <strong>Playlist-urile tale (inclusiv private &amp; &gt;100 piese)</strong>, <strong>Căutare Spotify</strong>, redare directă și <strong>Descărcare 1-Click</strong>.</p>
             </div>
           </div>
@@ -1195,7 +1261,7 @@
               </div>
               <ol class="sp-tut-steps">
                 <li>Intră pe <strong>Spotify Developer Dashboard</strong>, loghează-te cu contul tău Spotify Premium și apasă <strong>Create app</strong>.</li>
-                <li>La <strong>App name</strong> scrie <code>Aura Studio Pro</code>, iar la <strong>App description</strong> scrie <code>Personal desktop player</code>.</li>
+                <li>La <strong>App name</strong> scrie <code>Aura Music</code>, iar la <strong>App description</strong> scrie <code>Personal desktop player</code>.</li>
                 <li>
                   La <strong>Redirect URIs</strong> adaugă exact adresa de mai jos și apasă <strong>Add</strong>:
                   <div class="sp-redir-copy-row">
@@ -1421,8 +1487,8 @@
       <section class="view-pane" id="viewSearch" hidden>
         <div class="pane-head">
           <div>
-            <h2>Rezultate Căutare</h2>
-            <p>Ascultă un preview rapid sau încarcă melodia în Convertor</p>
+            <h2>Rezultate Căutare <span class="aura-sticker-inline st-rose">🔍 MULTI-ENGINE</span></h2>
+            <p>Ascultă un preview rapid cu efecte sau încarcă melodia în Convertor</p>
           </div>
         </div>
         <div class="search-results-grid" id="searchGrid">
@@ -1434,7 +1500,7 @@
       <section class="view-pane" id="viewQueue" hidden>
         <div class="pane-head">
           <div>
-            <h2>Descărcări Active & Recente</h2>
+            <h2>Descărcări Active & Recente <span class="aura-sticker-inline st-cyan">⚡ TURBO QUEUE</span></h2>
             <p>Monitorizare progres playlist, anulare rapidă și reîncercare</p>
           </div>
           <div class="queue-head-actions">
@@ -1464,7 +1530,7 @@
       <section class="view-pane" id="viewLibrary" hidden>
         <div class="pane-head">
           <div>
-            <h2>Bibliotecă Salvată</h2>
+            <h2>Bibliotecă Salvată <span class="aura-sticker-inline st-amber">💎 COLECȚIE HD</span></h2>
             <p>Fișierele existente în folderul tău de salvare</p>
           </div>
           <div class="lib-head-controls">
@@ -1574,7 +1640,7 @@
           <label>Versiune & Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Studio Pro v1.6.2</strong>
+              <strong id="settingsAppVersion">Aura Music v2.0.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">

@@ -16,8 +16,8 @@ if not getattr(sys, "frozen", False):
 
 from app.paths import BIN_DIR, ICO_PATH, RUNTIME_DIR  # noqa: E402
 
-WINDOW_TITLE = "AURA STUDIO PRO — Convertor Universal • Music Player • AI Stems & Efecte"
-APP_ID = "AuraStudio.Pro.DesktopConverter.2"
+WINDOW_TITLE = "AURA MUSIC — Convertor Universal • Music Player • Spotify Live • AI Stems & Efecte"
+APP_ID = "AuraMusic.Pro.DesktopSuite.2"
 
 
 def find_free_port(preferred: int = 8765) -> int:
@@ -113,8 +113,8 @@ def main() -> None:
     if os.name == "nt":
         try:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
-            # Named mutex so Inno Setup knows cleanly when Aura Studio has fully exited during updates
-            _mutex_handle = ctypes.windll.kernel32.CreateMutexW(None, False, "AuraStudioProSingleInstanceMutex")
+            # Named mutex so Inno Setup knows cleanly when Aura Music has fully exited during updates
+            _mutex_handle = ctypes.windll.kernel32.CreateMutexW(None, False, "AuraMusicSingleInstanceMutex")
         except Exception:
             pass
 

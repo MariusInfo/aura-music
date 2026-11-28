@@ -1,12 +1,12 @@
-/* AURA STUDIO PRO — Clean Pro Studio UI, Single-Audio Mutex, Unified Music Player, Live DSP & GPU AI Stems */
+/* AURA MUSIC — 3D Spatial Studio UI, Single-Audio Mutex, Unified Music Player, Live DSP & GPU AI Stems */
 
 const AUDIO_FORMATS = [
-  { id: "mp3", label: "MP3", desc: "MP3 universal + Artwork ID3v2.3 & Versuri", lossy: true },
-  { id: "m4a", label: "M4A", desc: "Apple AAC — claritate înaltă la orice bitrate", lossy: true },
-  { id: "flac", label: "FLAC", desc: "Lossless fără pierderi + Copertă HD", lossy: false },
-  { id: "wav", label: "WAV", desc: "PCM necomprimat pentru studio / editare", lossy: false },
-  { id: "opus", label: "OPUS", desc: "Eficiență superioară la dimensiune mică", lossy: true },
-  { id: "ogg", label: "OGG", desc: "Vorbis Audio + Tag-uri complete", lossy: true },
+  { id: "mp3", label: "MP3", tag: "CBR", dot: "#818cf8", desc: "MP3 universal + Artwork ID3v2.3 & Versuri", lossy: true },
+  { id: "m4a", label: "M4A", tag: "AAC", dot: "#f472b6", desc: "Apple AAC — claritate înaltă la orice bitrate", lossy: true },
+  { id: "flac", label: "FLAC", tag: "HI-RES", dot: "#34d399", desc: "Lossless fără pierderi + Copertă HD", lossy: false },
+  { id: "wav", label: "WAV", tag: "PCM", dot: "#fbbf24", desc: "PCM necomprimat pentru studio / editare", lossy: false },
+  { id: "opus", label: "OPUS", tag: "ULTRA", dot: "#38bdf8", desc: "Eficiență superioară la dimensiune mică", lossy: true },
+  { id: "ogg", label: "OGG", tag: "VORBIS", dot: "#c084fc", desc: "Vorbis Audio + Tag-uri complete", lossy: true },
 ];
 
 const LOSSY_BITRATES = [
@@ -26,9 +26,9 @@ const LOSSLESS_DEPTHS = [
 ];
 
 const VIDEO_FORMATS = [
-  { id: "mp4", label: "MP4", desc: "MP4 universal + Audio AAC" },
-  { id: "mkv", label: "MKV", desc: "Matroska Video fără pierderi" },
-  { id: "webm", label: "WEBM", desc: "Format nativ VP9 / AV1" },
+  { id: "mp4", label: "MP4", tag: "4K/8K", dot: "#fb7185", desc: "MP4 universal + Audio AAC" },
+  { id: "mkv", label: "MKV", tag: "MASTER", dot: "#a78bfa", desc: "Matroska Video fără pierderi" },
+  { id: "webm", label: "WEBM", tag: "AV1/VP9", dot: "#2dd4bf", desc: "Format nativ VP9 / AV1" },
 ];
 
 const ALL_VIDEO_RESOLUTIONS = [
@@ -274,7 +274,15 @@ function switchView(viewName) {
   for (const v of allViews) {
     const pane = $(`view${v.charAt(0).toUpperCase() + v.slice(1)}`);
     const btn = $(`nav${v.charAt(0).toUpperCase() + v.slice(1)}`);
-    if (pane) pane.hidden = v !== viewName;
+    if (pane) {
+      const wasHidden = pane.hidden;
+      pane.hidden = v !== viewName;
+      if (v === viewName && wasHidden && !state.ecoRamMode) {
+        pane.classList.remove("pane-enter-3d");
+        void pane.offsetWidth;
+        pane.classList.add("pane-enter-3d");
+      }
+    }
     if (btn) btn.classList.toggle("active", v === viewName);
   }
 
@@ -619,14 +627,24 @@ function runParticlesLoop() {
     const p = particles[i];
     p.x += p.vx;
     p.y += p.vy;
-    p.vy += 0.16;
-    p.life -= 0.025;
+    p.vy += 0.15;
+    p.vx *= 0.99;
+    p.rot = (p.rot || 0) + (p.vrot || 0);
+    p.life -= 0.022;
     if (p.life <= 0) { particles.splice(i, 1); continue; }
-    particleCtx.globalAlpha = p.life;
+    particleCtx.save();
+    particleCtx.globalAlpha = Math.max(0, p.life);
+    particleCtx.translate(p.x, p.y);
+    particleCtx.rotate(p.rot);
     particleCtx.fillStyle = p.color;
-    particleCtx.beginPath();
-    particleCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-    particleCtx.fill();
+    if (p.shape === "rect") {
+      particleCtx.fillRect(-p.size, -p.size * 0.65, p.size * 2, p.size * 1.3);
+    } else {
+      particleCtx.beginPath();
+      particleCtx.arc(0, 0, p.size, 0, Math.PI * 2);
+      particleCtx.fill();
+    }
+    particleCtx.restore();
   }
   particleCtx.globalAlpha = 1;
   if (particles.length > 0) {
@@ -636,18 +654,32 @@ function runParticlesLoop() {
   }
 }
 
-function burst(el) {
+const CONFETTI_COLORS = ["#818cf8", "#38bdf8", "#34d399", "#f472b6", "#fbbf24", "#c084fc"];
+
+function burst(el, count = 24) {
   if (!el || state.ecoRamMode || !particleCanvas) return;
   if (particleCanvas.width !== window.innerWidth || particleCanvas.height !== window.innerHeight) {
     particleCanvas.width = window.innerWidth;
     particleCanvas.height = window.innerHeight;
   }
   const r = el.getBoundingClientRect();
-  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  for (let i = 0; i < 16; i++) {
+  const cx = r.width > 0 ? r.left + r.width / 2 : window.innerWidth * 0.5;
+  const cy = r.height > 0 ? r.top + r.height / 2 : window.innerHeight * 0.35;
+  for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2;
-    const sp = 2 + Math.random() * 5;
-    particles.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 2, size: 2 + Math.random() * 2.5, color: "#818cf8", life: 1 });
+    const sp = 2.2 + Math.random() * 6.2;
+    particles.push({
+      x: cx,
+      y: cy,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp - 2.4,
+      size: 2.2 + Math.random() * 3.0,
+      color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+      shape: i % 2 === 0 ? "rect" : "dot",
+      rot: Math.random() * Math.PI,
+      vrot: (Math.random() - 0.5) * 0.25,
+      life: 1,
+    });
   }
   if (!particleRafId) {
     particleRafId = requestAnimationFrame(runParticlesLoop);
@@ -703,7 +735,7 @@ window.notifyTaskbarPlaybackState = function notifyTaskbarPlaybackState(playing,
       if (title && typeof MediaMetadata !== "undefined") {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: String(title),
-          artist: String(artist || "Aura Studio Pro"),
+          artist: String(artist || "Aura Music"),
         });
       }
     } catch (_) {}
@@ -720,18 +752,53 @@ function initTilt() {
   const stage = $("tiltStage");
   const frame = $("artworkFrame");
   const glare = $("artworkGlare");
-  stage.addEventListener("mousemove", (e) => {
-    const rect = frame.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / rect.width;
-    const py = (e.clientY - rect.top) / rect.height;
-    frame.style.transform = `rotateX(${(0.5 - py) * 12}deg) rotateY(${(px - 0.5) * 12}deg)`;
-    glare.style.opacity = "1";
-    glare.style.background = `radial-gradient(circle at ${px * 100}% ${py * 100}%, rgba(255,255,255,0.22), transparent 60%)`;
-  });
-  stage.addEventListener("mouseleave", () => {
-    frame.style.transform = "none";
-    glare.style.opacity = "0";
-  });
+  if (stage && frame && glare) {
+    stage.addEventListener("mousemove", (e) => {
+      if (state.ecoRamMode) return;
+      const rect = frame.getBoundingClientRect();
+      const px = (e.clientX - rect.left) / rect.width;
+      const py = (e.clientY - rect.top) / rect.height;
+      frame.style.transform = `rotateX(${(0.5 - py) * 13}deg) rotateY(${(px - 0.5) * 13}deg)`;
+      glare.style.opacity = "1";
+      glare.style.background = `radial-gradient(circle at ${px * 100}% ${py * 100}%, rgba(255,255,255,0.24), transparent 60%)`;
+    });
+    stage.addEventListener("mouseleave", () => {
+      frame.style.transform = "none";
+      glare.style.opacity = "0";
+    });
+  }
+
+  // Interactive 3D tilt on Standby Turntable Scene & Music Player Cover Deck
+  const bindCardTilt = (wrapEl, maxDeg = 10) => {
+    if (!wrapEl) return;
+    wrapEl.addEventListener("mousemove", (e) => {
+      if (state.ecoRamMode) return;
+      const r = wrapEl.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const px = (e.clientX - r.left) / r.width - 0.5;
+      const py = (e.clientY - r.top) / r.height - 0.5;
+      wrapEl.style.transform = `perspective(860px) rotateX(${(-py * maxDeg).toFixed(2)}deg) rotateY(${(px * maxDeg).toFixed(2)}deg)`;
+    });
+    wrapEl.addEventListener("mouseleave", () => {
+      wrapEl.style.transform = "";
+    });
+  };
+  bindCardTilt($("standbyTiltZone"), 11);
+  bindCardTilt($("mpCoverDeck"), 9);
+
+  // Cursor-tracked radial 3D spotlight on Bento Cards (auto-disabled in Eco RAM & Spotify Live)
+  document.addEventListener(
+    "pointermove",
+    (e) => {
+      if (state.ecoRamMode || state.activeView === "spotify") return;
+      const card = e.target && e.target.closest ? e.target.closest(".bento-card") : null;
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${Math.round(e.clientX - r.left)}px`);
+      card.style.setProperty("--my", `${Math.round(e.clientY - r.top)}px`);
+    },
+    { passive: true }
+  );
 }
 
 /* ==================== UNIFIED WEBAUDIO STUDIO DSP ENGINE ==================== */
@@ -1115,8 +1182,8 @@ function renderQualityController() {
     for (const f of AUDIO_FORMATS) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `fmt-btn ${state.audioFormat === f.id ? "active" : ""}`;
-      b.textContent = f.label;
+      b.className = `fmt-btn fmt-3d ${state.audioFormat === f.id ? "active" : ""}`;
+      b.innerHTML = `<span class="fmt-dot" style="--fdot:${f.dot || "#818cf8"}"></span><span class="fmt-lbl">${f.label}</span><small class="fmt-micro">${f.tag || ""}</small>`;
       b.onclick = () => {
         state.audioFormat = f.id;
         if (!f.lossy && !["16bit", "24bit"].includes(state.audioQuality)) state.audioQuality = "16bit";
@@ -1183,8 +1250,8 @@ function renderQualityController() {
     for (const f of VIDEO_FORMATS) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `fmt-btn ${state.videoFormat === f.id ? "active" : ""}`;
-      b.textContent = f.label;
+      b.className = `fmt-btn fmt-3d ${state.videoFormat === f.id ? "active" : ""}`;
+      b.innerHTML = `<span class="fmt-dot" style="--fdot:${f.dot || "#fb7185"}"></span><span class="fmt-lbl">${f.label}</span><small class="fmt-micro">${f.tag || ""}</small>`;
       b.onclick = () => { state.videoFormat = f.id; persistUserChoices(); renderQualityController(); };
       fmtContainer.appendChild(b);
     }
@@ -2002,6 +2069,7 @@ function handleWsPayload(msg) {
 
     if (msg.job.status === "completed" && (!prev || prev.status !== "completed")) {
       showToast(`Salvat: ${msg.job.file_name}`);
+      burst($("btnStartDownload"), 28);
       loadHistory();
       loadPlayerLibrary(false);
       $("vinylDisc").classList.remove("spinning");
@@ -2047,8 +2115,8 @@ function renderAppUpdateUI(info) {
 
   if (verEl && info.current_version) {
     verEl.textContent = info.is_web_pages
-      ? "Aura Studio Pro • Web Studio"
-      : `Aura Studio Pro v${info.current_version}`;
+      ? "Aura Music • Web Studio"
+      : `Aura Music v${info.current_version}`;
   }
   if (stEl) {
     stEl.textContent = info.error ? `Eroare: ${info.error}` : (info.stage || `Versiunea v${info.current_version}`);
@@ -2127,7 +2195,7 @@ async function triggerAppUpdateInstall() {
     const d = await res.json();
     renderAppUpdateUI(d);
     if (d.status === "downloading") {
-      showToast(`Se descarcă Aura Studio v${d.latest_version}...`);
+      showToast(`Se descarcă Aura Music v${d.latest_version}...`);
     }
   } catch (_) {
     showToast("Eroare la pornirea actualizării.");
@@ -2537,11 +2605,11 @@ async function playInDockedAndMainPlayer({
 
   const covResolved = resolveCoverSrc(cover);
   $("playerTitle").textContent = title || "Melodie";
-  $("playerArtist").textContent = artist || "Aura Studio";
+  $("playerArtist").textContent = artist || "Aura Music";
   $("playerCover").src = covResolved;
 
   $("mpNowTitle").textContent = title || "Melodie";
-  $("mpNowArtist").textContent = artist || "Aura Studio";
+  $("mpNowArtist").textContent = artist || "Aura Music";
   $("mpNowFormatBadge").textContent = formatBadge;
   $("mpBigCover").crossOrigin = "anonymous";
   $("mpBigCover").onload = () => extractPalette($("mpBigCover"));
@@ -2966,6 +3034,7 @@ async function exportFxTracks(tracksToExport) {
     loadHistory();
     loadPlayerLibrary(false);
     if (d.exported && d.exported.length) {
+      burst($("btnFxSaveCurrent"), 28);
       showToast(`Salvat: ${d.exported[0].file_name}`);
       revealPath(d.exported[0].file_path);
     }
@@ -3013,6 +3082,7 @@ function handleStemWsUpdate(job) {
     $("btnCancelStemJob").hidden = true;
     if (!state.stemMixerJob || state.stemMixerJob.id !== job.id) {
       mountStemMixer(job);
+      burst($("btnStartStemSeparation"), 32);
       showToast(`Separare AI finalizată: ${job.title}`);
     }
   } else if (job.status === "error" || job.status === "cancelled") {
@@ -3323,7 +3393,7 @@ async function loadInitialSettings() {
     const sFull = await resSettings.json();
     updateCookiesStatusUI(Boolean(sFull.has_cookies_file));
     if (h.version && $("settingsAppVersion")) {
-      $("settingsAppVersion").textContent = `Aura Studio Pro v${h.version}`;
+      $("settingsAppVersion").textContent = `Aura Music v${h.version}`;
     }
 
     const parts = state.outputDir.split(/[/\\]/).filter(Boolean);

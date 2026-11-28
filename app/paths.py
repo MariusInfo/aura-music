@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -19,9 +20,15 @@ if IS_FROZEN:
         DEFAULT_DOWNLOAD_DIR = DATA_ROOT / "downloads"
     else:
         local_appdata = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
-        DATA_ROOT = local_appdata / "AuraStudioPro"
+        DATA_ROOT = local_appdata / "AuraMusic"
+        legacy_root = local_appdata / "AuraStudioPro"
+        if legacy_root.exists() and not DATA_ROOT.exists():
+            try:
+                shutil.copytree(legacy_root, DATA_ROOT, dirs_exist_ok=True)
+            except Exception:
+                pass
         RUNTIME_DIR = DATA_ROOT / ".runtime"
-        DEFAULT_DOWNLOAD_DIR = Path.home() / "Downloads" / "Aura Studio"
+        DEFAULT_DOWNLOAD_DIR = Path.home() / "Downloads" / "Aura Music"
 
     if (EXE_DIR / ".runtime" / "bin").exists():
         BIN_DIR = EXE_DIR / ".runtime" / "bin"
@@ -37,7 +44,11 @@ else:
 ROOT_DIR = DATA_ROOT
 STATIC_DIR = ASSET_ROOT / "static"
 
-if (ASSET_ROOT / "assets" / "aura_studio.ico").exists():
+if (ASSET_ROOT / "assets" / "aura_music.ico").exists():
+    ICO_PATH = ASSET_ROOT / "assets" / "aura_music.ico"
+elif (ASSET_ROOT / ".runtime" / "aura_music.ico").exists():
+    ICO_PATH = ASSET_ROOT / ".runtime" / "aura_music.ico"
+elif (ASSET_ROOT / "assets" / "aura_studio.ico").exists():
     ICO_PATH = ASSET_ROOT / "assets" / "aura_studio.ico"
 else:
     ICO_PATH = ASSET_ROOT / ".runtime" / "aura_studio.ico"
