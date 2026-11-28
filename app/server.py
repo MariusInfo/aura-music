@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import httpx
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -65,6 +65,7 @@ from .spotify_oauth import spotify_session
 from .taskbar_media import taskbar_media
 from .updater import updater
 from .version import APP_VERSION
+from .webview_memory import webview_memory
 
 STAGED_DIR = RUNTIME_DIR / "staged_inputs"
 STEMS_CACHE_DIR = RUNTIME_DIR / "stems_cache"
@@ -76,6 +77,19 @@ VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
 MEDIA_EXTS = AUDIO_EXTS | VIDEO_EXTS
 
 _COVER_MEM_CACHE: dict[str, bytes] = {}
+_IMAGE_PROXY_CLIENT: Optional[httpx.AsyncClient] = None
+
+
+def _get_image_proxy_client() -> httpx.AsyncClient:
+    global _IMAGE_PROXY_CLIENT
+    if _IMAGE_PROXY_CLIENT is None or _IMAGE_PROXY_CLIENT.is_closed:
+        _IMAGE_PROXY_CLIENT = httpx.AsyncClient(
+            headers=HEADERS,
+            follow_redirects=True,
+            timeout=10.0,
+            limits=httpx.Limits(max_connections=12, max_keepalive_connections=6),
+        )
+    return _IMAGE_PROXY_CLIENT
 
 
 def _broadcast_stem_update(stem_job: dict[str, Any]) -> None:
@@ -117,6 +131,11 @@ async def lifespan(app: FastAPI):
             shutil.rmtree(tmp_dir, ignore_errors=True)
         tmp_dir.mkdir(parents=True, exist_ok=True)
     yield
+    global _IMAGE_PROXY_CLIENT
+    if _IMAGE_PROXY_CLIENT is not None and not _IMAGE_PROXY_CLIENT.is_closed:
+        await _IMAGE_PROXY_CLIENT.aclose()
+        _IMAGE_PROXY_CLIENT = None
+    await spotify_session.close()
 
 
 app = FastAPI(title="Aura Studio Converter Pro", lifespan=lifespan)
@@ -303,18 +322,21 @@ async def api_app_playback_state(req: PlaybackStateRequest) -> dict[str, Any]:
     return {"ok": True}
 
 
+class TrimRamRequest(BaseModel):
+    low_memory: Optional[bool] = None
+    trim: bool = True
+
+
 @app.post("/api/system/trim-ram")
-async def api_system_trim_ram() -> dict[str, Any]:
+async def api_system_trim_ram(req: Optional[TrimRamRequest] = Body(default=None)) -> dict[str, Any]:
     _COVER_MEM_CACHE.clear()
     unload_stem_models()
     gc.collect()
-    if os.name == "nt":
-        try:
-            hproc = ctypes.windll.kernel32.GetCurrentProcess()
-            ctypes.windll.kernel32.SetProcessWorkingSetSize(hproc, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
-        except Exception:
-            pass
-    return {"ok": True}
+    if req is not None and req.low_memory is not None:
+        webview_memory.set_low_memory(req.low_memory, trim=False)
+    do_trim = True if req is None else bool(req.trim)
+    stats = webview_memory.trim_process_tree() if do_trim else {"trimmed_processes": 0, "browser_pid": 0}
+    return {"ok": True, **stats}
 
 
 @app.post("/api/dj/analyze-local")
@@ -1071,16 +1093,16 @@ async def api_proxy_image(url: str = Query(...)):
     if not url.startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="URL invalid")
     try:
-        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True) as client:
-            resp = await client.get(url, timeout=10.0)
-            if resp.status_code != 200:
-                raise HTTPException(status_code=404, detail="Imagine indisponibilă")
-            ctype = resp.headers.get("content-type", "image/jpeg")
-            return Response(
-                content=resp.content,
-                media_type=ctype,
-                headers={"Cache-Control": "public, max-age=86400"},
-            )
+        client = _get_image_proxy_client()
+        resp = await client.get(url)
+        if resp.status_code != 200:
+            raise HTTPException(status_code=404, detail="Imagine indisponibilă")
+        ctype = resp.headers.get("content-type", "image/jpeg")
+        return Response(
+            content=resp.content,
+            media_type=ctype,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
     except HTTPException:
         raise
     except Exception as exc:

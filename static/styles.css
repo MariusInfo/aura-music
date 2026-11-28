@@ -2016,6 +2016,8 @@ body.has-mini-player .workspace {
   cursor: pointer;
   border: 1px solid transparent;
   transition: background 0.15s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 52px;
 }
 .sp-pl-row:hover { background: rgba(255, 255, 255, 0.05); }
 .sp-pl-row.active { background: rgba(29, 185, 84, 0.14); border-color: rgba(29, 185, 84, 0.32); }
@@ -2102,6 +2104,8 @@ body.has-mini-player .workspace {
   cursor: pointer;
   border: 1px solid transparent;
   transition: background 0.14s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
 }
 .sp-track-row:hover { background: rgba(255, 255, 255, 0.055); }
 .sp-track-row.playing { background: rgba(29, 185, 84, 0.14); border-color: rgba(29, 185, 84, 0.34); }
@@ -2306,8 +2310,16 @@ body.has-mini-player .workspace {
   gap: 5px;
   margin-right: 4px;
 }
+/* Low-GPU / Low-RAM optimizations for Spotify Live and Eco RAM mode */
+.sp-shell .bento-card,
+body.eco-ram-mode .bento-card,
+body.eco-ram-mode .dock-player {
+  backdrop-filter: none;
+  background: linear-gradient(165deg, rgba(16, 20, 31, 0.97), rgba(10, 13, 21, 0.98));
+}
 body.eco-ram-mode #auroraCanvas,
+body.spotify-live-active #auroraCanvas,
 body.eco-ram-mode #fxCanvas {
-  opacity: 0.18;
+  display: none;
 }
 .sp-vol-range { width: 82px; }

@@ -72,7 +72,9 @@ def apply_windows_dark_chrome(window) -> None:
                 # Attach native Windows Taskbar Hover Media Buttons on the STA UI thread
                 from app.server import broadcast_media_command
                 from app.taskbar_media import taskbar_media
+                from app.webview_memory import webview_memory
                 taskbar_media.attach(form, broadcast_media_command)
+                webview_memory.attach(form)
             except Exception:
                 pass
 
@@ -136,6 +138,10 @@ def main() -> None:
         os._exit(0)
 
     import webview
+    from app.webview_memory import apply_webview2_startup_flags
+
+    # Apply low-memory Chromium flags for WebView2 before runtime creation (Widevine-safe)
+    apply_webview2_startup_flags()
 
     # Store Edge WebView2 cache inside LOCALAPPDATA runtime (never inside install dir!) so updates never lock DLLs
     wv_storage = RUNTIME_DIR / "webview2"

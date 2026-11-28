@@ -268,6 +268,7 @@ function syncMiniPlayerVisibility() {
 }
 
 function switchView(viewName) {
+  const prevView = state.activeView;
   state.activeView = viewName;
   const allViews = ["studio", "player", "spotify", "fx", "stems", "search", "queue", "library"];
   for (const v of allViews) {
@@ -276,6 +277,9 @@ function switchView(viewName) {
     if (pane) pane.hidden = v !== viewName;
     if (btn) btn.classList.toggle("active", v === viewName);
   }
+
+  document.body.classList.toggle("spotify-live-active", viewName === "spotify");
+  if (typeof window.syncAuroraLoopState === "function") window.syncAuroraLoopState();
 
   // Context-aware top Omnibar: show ONLY in Convertor & Căutare for a clean, spacious desktop feel
   $("commandHeader").hidden = !["studio", "search"].includes(viewName);
@@ -286,8 +290,27 @@ function switchView(viewName) {
   if (viewName === "fx") requestAnimationFrame(drawFxWaveform);
   if (viewName === "stems") requestAnimationFrame(drawStemsWaveform);
   if (viewName === "player") loadPlayerLibrary(false);
-  if (viewName === "spotify" && typeof window.onOpenSpotifyLiveTab === "function") {
-    window.onOpenSpotifyLiveTab();
+  if (viewName === "spotify") {
+    // Suspend idle local WebAudio contexts while using Spotify Live
+    try {
+      const a = $("audioElement");
+      if (playerDsp && playerDsp.ctx && playerDsp.ctx.state === "running" && (!a || a.paused)) {
+        playerDsp.ctx.suspend().catch(() => {});
+      }
+      const fa = $("fxAudioElement");
+      if (fxStudioDsp && fxStudioDsp.ctx && fxStudioDsp.ctx.state === "running" && (!fa || fa.paused)) {
+        fxStudioDsp.ctx.suspend().catch(() => {});
+      }
+    } catch (_) {}
+    if (typeof window.onOpenSpotifyLiveTab === "function") {
+      window.onOpenSpotifyLiveTab();
+    }
+  } else if (prevView === "spotify" && !state.ecoRamMode) {
+    fetch("/api/system/trim-ram", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ low_memory: false, trim: false }),
+    }).catch(() => {});
   }
 }
 
@@ -447,9 +470,18 @@ function initAurora() {
 
   let t = 0;
   let lastFrame = 0;
+  let auroraRafId = null;
+
+  function shouldRun() {
+    return !document.hidden && !state.ecoRamMode && state.activeView !== "spotify";
+  }
+
   function draw(now) {
-    requestAnimationFrame(draw);
-    if (document.hidden || state.ecoRamMode) return;
+    if (!shouldRun()) {
+      auroraRafId = null;
+      return;
+    }
+    auroraRafId = requestAnimationFrame(draw);
     if (now - lastFrame < 50) return; // Smooth ~20 FPS ambient mesh (minimal CPU/GPU)
     lastFrame = now;
 
@@ -485,7 +517,30 @@ function initAurora() {
     ctx.fillStyle = gB;
     ctx.fillRect(0, 0, w, h);
   }
-  requestAnimationFrame(draw);
+
+  window.syncAuroraLoopState = function syncAuroraLoopState() {
+    if (shouldRun()) {
+      if (canvas.width !== 280 || canvas.height !== 160) {
+        canvas.width = 280;
+        canvas.height = 160;
+      }
+      if (!auroraRafId) {
+        auroraRafId = requestAnimationFrame(draw);
+      }
+    } else {
+      if (auroraRafId) {
+        cancelAnimationFrame(auroraRafId);
+        auroraRafId = null;
+      }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  };
+
+  document.addEventListener("visibilitychange", () => {
+    window.syncAuroraLoopState();
+  });
+
+  window.syncAuroraLoopState();
 }
 
 function extractPalette(imgEl) {
@@ -527,13 +582,27 @@ function initParticles() {
   particleCanvas = $("fxCanvas");
   if (!particleCanvas) return;
   particleCtx = particleCanvas.getContext("2d");
-  const resize = () => {
-    if (!particleCanvas) return;
-    particleCanvas.width = window.innerWidth;
-    particleCanvas.height = window.innerHeight;
-  };
-  resize();
-  window.addEventListener("resize", resize);
+  // Keep 0x0 backing store when idle -> 0 bytes GPU/RAM until burst() is actually triggered
+  particleCanvas.width = 0;
+  particleCanvas.height = 0;
+  window.addEventListener("resize", () => {
+    if (particleCanvas && particles.length > 0) {
+      particleCanvas.width = window.innerWidth;
+      particleCanvas.height = window.innerHeight;
+    }
+  });
+}
+
+function releaseParticlesCanvas() {
+  particles.length = 0;
+  if (particleRafId) {
+    cancelAnimationFrame(particleRafId);
+    particleRafId = null;
+  }
+  if (particleCanvas) {
+    particleCanvas.width = 0;
+    particleCanvas.height = 0;
+  }
 }
 
 function runParticlesLoop() {
@@ -543,8 +612,7 @@ function runParticlesLoop() {
   }
   particleCtx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
   if (state.ecoRamMode || !particles.length) {
-    particles.length = 0;
-    particleRafId = null;
+    releaseParticlesCanvas();
     return;
   }
   for (let i = particles.length - 1; i >= 0; i--) {
@@ -564,12 +632,16 @@ function runParticlesLoop() {
   if (particles.length > 0) {
     particleRafId = requestAnimationFrame(runParticlesLoop);
   } else {
-    particleRafId = null;
+    releaseParticlesCanvas();
   }
 }
 
 function burst(el) {
-  if (!el || state.ecoRamMode) return;
+  if (!el || state.ecoRamMode || !particleCanvas) return;
+  if (particleCanvas.width !== window.innerWidth || particleCanvas.height !== window.innerHeight) {
+    particleCanvas.width = window.innerWidth;
+    particleCanvas.height = window.innerHeight;
+  }
   const r = el.getBoundingClientRect();
   const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   for (let i = 0; i < 16; i++) {
@@ -591,18 +663,30 @@ window.toggleEcoRamMode = async function toggleEcoRamMode(forceVal = null) {
   if (btn) {
     btn.classList.toggle("active", next);
     btn.title = next
-      ? "Mod Eco RAM ACTIV (animații pauzate, memorie curățată)"
+      ? "Mod Eco RAM ACTIV (WebView2 Low-Memory, animații oprite, memorie curățată)"
       : "Mod Eco RAM — oprește animațiile și eliberează memoria";
   }
+  if (typeof window.syncAuroraLoopState === "function") window.syncAuroraLoopState();
+  const wantLowMem = next || state.activeView === "spotify";
   if (next) {
-    particles.length = 0;
-    if (particleCtx && particleCanvas) {
-      particleCtx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
-    }
-    try { await fetch("/api/system/trim-ram", { method: "POST" }); } catch (_) {}
-    if (forceVal === null) showToast("Eco RAM activat — memorie eliberată, efecte fundal oprite.");
-  } else if (forceVal === null) {
-    showToast("Eco RAM dezactivat.");
+    releaseParticlesCanvas();
+    try {
+      await fetch("/api/system/trim-ram", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ low_memory: true, trim: true }),
+      });
+    } catch (_) {}
+    if (forceVal === null) showToast("Eco RAM activat — WebView2 Low-Memory pornit, efecte GPU oprite.");
+  } else {
+    try {
+      await fetch("/api/system/trim-ram", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ low_memory: wantLowMem, trim: false }),
+      });
+    } catch (_) {}
+    if (forceVal === null) showToast("Eco RAM dezactivat.");
   }
 };
 
@@ -917,23 +1001,36 @@ function startDualSpectrumVisualizerLoop() {
   const miniCtx = miniCanvas.getContext("2d");
   const bigCanvas = $("mpBigSpectrumCanvas");
   const bigCtx = bigCanvas.getContext("2d");
+  const audioEl = $("audioElement");
+  let buf = null;
 
   function frame() {
-    if (playerDsp && playerDsp.analyser) {
-      const buf = new Uint8Array(playerDsp.analyser.frequencyBinCount);
+    if (
+      !document.hidden &&
+      !state.ecoRamMode &&
+      state.activeView !== "spotify" &&
+      audioEl &&
+      !audioEl.paused &&
+      playerDsp &&
+      playerDsp.analyser
+    ) {
+      const bins = playerDsp.analyser.frequencyBinCount;
+      if (!buf || buf.length !== bins) buf = new Uint8Array(bins);
       playerDsp.analyser.getByteFrequencyData(buf);
 
       // 1. Mini Docked Spectrum
-      miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
-      const mBars = 14, mGap = 2.5;
-      const mBw = (miniCanvas.width - mGap * (mBars - 1)) / mBars;
-      for (let i = 0; i < mBars; i++) {
-        const v = buf[i * 2] / 255;
-        const bh = Math.max(2, v * miniCanvas.height);
-        miniCtx.fillStyle = `rgba(129, 140, 248, ${0.35 + v * 0.65})`;
-        miniCtx.beginPath();
-        miniCtx.roundRect(i * (mBw + mGap), miniCanvas.height - bh, mBw, bh, 1.5);
-        miniCtx.fill();
+      if (!$("studioPlayer").hidden) {
+        miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
+        const mBars = 14, mGap = 2.5;
+        const mBw = (miniCanvas.width - mGap * (mBars - 1)) / mBars;
+        for (let i = 0; i < mBars; i++) {
+          const v = buf[i * 2] / 255;
+          const bh = Math.max(2, v * miniCanvas.height);
+          miniCtx.fillStyle = `rgba(129, 140, 248, ${0.35 + v * 0.65})`;
+          miniCtx.beginPath();
+          miniCtx.roundRect(i * (mBw + mGap), miniCanvas.height - bh, mBw, bh, 1.5);
+          miniCtx.fill();
+        }
       }
 
       // 2. Clean Symmetric Spectrum in Full Music Player

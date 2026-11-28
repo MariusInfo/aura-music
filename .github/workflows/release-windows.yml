@@ -56,9 +56,48 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $pyVer = (python -c "from app.version import APP_VERSION; print(APP_VERSION)").Trim()
+          $parts = $pyVer.Split('.')
+          $v1 = if ($parts.Length -ge 1) { [int]$parts[0] } else { 1 }
+          $v2 = if ($parts.Length -ge 2) { [int]$parts[1] } else { 0 }
+          $v3 = if ($parts.Length -ge 3) { [int]$parts[2] } else { 0 }
+          $verInfo = @"
+          VSVersionInfo(
+            ffi=FixedFileInfo(
+              filevers=($v1, $v2, $v3, 0),
+              prodvers=($v1, $v2, $v3, 0),
+              mask=0x3f,
+              flags=0x0,
+              OS=0x40004,
+              fileType=0x1,
+              subtype=0x0,
+              date=(0, 0)
+            ),
+            kids=[
+              StringFileInfo([
+                StringTable(
+                  '040904B0',
+                  [
+                    StringStruct('CompanyName', 'MariusInfo'),
+                    StringStruct('FileDescription', 'Aura Studio Pro'),
+                    StringStruct('FileVersion', '$v1.$v2.$v3.0'),
+                    StringStruct('InternalName', 'Aura Studio Pro'),
+                    StringStruct('OriginalFilename', 'Aura Studio.exe'),
+                    StringStruct('ProductName', 'Aura Studio Pro'),
+                    StringStruct('ProductVersion', '$v1.$v2.$v3.0')
+                  ]
+                )
+              ]),
+              VarFileInfo([VarStruct('Translation', [1033, 1200])])
+            ]
+          )
+          "@
+          Set-Content -Path "pyinstaller_version.txt" -Value $verInfo -Encoding UTF8
+
           pyinstaller --noconfirm --clean --onedir --windowed `
             --name "Aura Studio" `
             --icon "assets/aura_studio.ico" `
+            --version-file "pyinstaller_version.txt" `
             --collect-all webview `
             --collect-all pythonnet `
             --collect-all clr_loader `

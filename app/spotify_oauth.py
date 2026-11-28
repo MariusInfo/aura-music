@@ -88,7 +88,21 @@ class SpotifySessionManager:
         self._pending_verifier: str = ""
         self._pending_redirect: str = ""
         self._pending_client_id: str = ""
+        self._http_client: Optional[httpx.AsyncClient] = None
         self.data: dict[str, Any] = self._load()
+
+    def _client(self) -> httpx.AsyncClient:
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(
+                timeout=15.0,
+                limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+            )
+        return self._http_client
+
+    async def close(self) -> None:
+        if self._http_client is not None and not self._http_client.is_closed:
+            await self._http_client.aclose()
+            self._http_client = None
 
     def _load(self) -> dict[str, Any]:
         if SPOTIFY_AUTH_FILE.exists():
@@ -172,11 +186,11 @@ class SpotifySessionManager:
             "client_id": self._pending_client_id,
             "code_verifier": self._pending_verifier,
         }
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            r = await client.post(SPOTIFY_TOKEN_URL, data=payload)
-            if r.status_code != 200:
-                raise RuntimeError(f"Spotify token error ({r.status_code}): {r.text[:240]}")
-            tok = r.json()
+        client = self._client()
+        r = await client.post(SPOTIFY_TOKEN_URL, data=payload)
+        if r.status_code != 200:
+            raise RuntimeError(f"Spotify token error ({r.status_code}): {r.text[:240]}")
+        tok = r.json()
 
         self.data.update(
             {
@@ -215,11 +229,11 @@ class SpotifySessionManager:
             "refresh_token": rt,
             "client_id": cid,
         }
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            r = await client.post(SPOTIFY_TOKEN_URL, data=payload)
-            if r.status_code != 200:
-                raise PermissionError(f"Nu s-a putut reînnoi token-ul Spotify ({r.status_code}).")
-            tok = r.json()
+        client = self._client()
+        r = await client.post(SPOTIFY_TOKEN_URL, data=payload)
+        if r.status_code != 200:
+            raise PermissionError(f"Nu s-a putut reînnoi token-ul Spotify ({r.status_code}).")
+        tok = r.json()
         self.data["access_token"] = tok["access_token"]
         if tok.get("refresh_token"):
             self.data["refresh_token"] = tok["refresh_token"]
@@ -236,22 +250,22 @@ class SpotifySessionManager:
         token = await self.get_valid_token()
         url = path if path.startswith("http") else f"{SPOTIFY_API_BASE}{path}"
         headers = {"Authorization": f"Bearer {token}"}
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        client = self._client()
+        r = await client.request(method, url, headers=headers, params=params, json=json_body)
+        if r.status_code == 401:
+            await self._refresh_access_token()
+            headers["Authorization"] = f"Bearer {self.data['access_token']}"
             r = await client.request(method, url, headers=headers, params=params, json=json_body)
-            if r.status_code == 401:
-                await self._refresh_access_token()
-                headers["Authorization"] = f"Bearer {self.data['access_token']}"
-                r = await client.request(method, url, headers=headers, params=params, json=json_body)
-            if r.status_code == 204:
-                return {"ok": True}
-            if r.status_code >= 400:
-                detail = r.text[:240]
-                try:
-                    detail = (r.json().get("error") or {}).get("message") or detail
-                except Exception:
-                    pass
-                raise RuntimeError(f"Spotify API ({r.status_code}): {detail}")
-            return r.json() if r.content else {"ok": True}
+        if r.status_code == 204:
+            return {"ok": True}
+        if r.status_code >= 400:
+            detail = r.text[:240]
+            try:
+                detail = (r.json().get("error") or {}).get("message") or detail
+            except Exception:
+                pass
+            raise RuntimeError(f"Spotify API ({r.status_code}): {detail}")
+        return r.json() if r.content else {"ok": True}
 
     async def refresh_profile(self) -> dict[str, Any]:
         prof = await self.api_request("GET", "/me")
@@ -281,6 +295,7 @@ class SpotifySessionManager:
                         "total_tracks": total_cnt,
                         "public": bool(pl.get("public")),
                         "thumbnail": imgs[0].get("url", "") if imgs else "",
+                        "cover_small": imgs[-1].get("url", "") if imgs else "",
                         "uri": pl.get("uri") or "",
                         "source_url": (pl.get("external_urls") or {}).get("spotify") or "",
                     }
@@ -405,6 +420,7 @@ class SpotifySessionManager:
                     "owner": (pl.get("owner") or {}).get("display_name") or "",
                     "total_tracks": int((pl_contents or {}).get("total") or 0),
                     "thumbnail": imgs[0].get("url", "") if imgs else "",
+                    "cover_small": imgs[-1].get("url", "") if imgs else "",
                     "uri": pl.get("uri") or "",
                 }
             )
@@ -422,6 +438,7 @@ class SpotifySessionManager:
                     "year": str(al.get("release_date") or "")[:4],
                     "total_tracks": int(al.get("total_tracks") or 0),
                     "thumbnail": imgs[0].get("url", "") if imgs else "",
+                    "cover_small": imgs[-1].get("url", "") if imgs else "",
                     "uri": al.get("uri") or "",
                 }
             )

@@ -29,6 +29,8 @@
     djTransitionRunning: false,
     likedOffset: 0,
     likedHasMore: false,
+    renderOffset: 0,
+    renderBatchSize: 60,
     pollTimer: null,
     progressTimer: null,
   };
@@ -50,6 +52,7 @@
     }
     const dot = el("navSpotifyDot");
     if (dot) dot.hidden = !playing;
+    syncProgressTicker();
     if (typeof window.notifyTaskbarPlaybackState === "function") {
       window.notifyTaskbarPlaybackState(
         playing,
@@ -168,7 +171,7 @@
         const row = document.createElement("div");
         row.className = "sp-pl-row";
         row.innerHTML = `
-          <img class="sp-pl-cov" src="${resolveCoverSrc(tr.cover_small || tr.thumbnail)}" alt="" loading="lazy" />
+          <img class="sp-pl-cov" src="${resolveCoverSrc(tr.cover_small || tr.thumbnail)}" alt="" loading="lazy" decoding="async" />
           <div style="min-width:0">
             <div class="sp-pl-name"></div>
             <div class="sp-pl-sub"></div>
@@ -247,18 +250,22 @@
 
   function updateSpProgressUI() {
     if (!sp.durationMs) {
-      el("spCurTime").textContent = "0:00";
-      el("spDurTime").textContent = "0:00";
-      el("spSeekRange").value = 0;
+      if (!document.hidden) {
+        el("spCurTime").textContent = "0:00";
+        el("spDurTime").textContent = "0:00";
+        el("spSeekRange").value = 0;
+      }
       return;
     }
     const cur = sp.isPlaying
       ? Math.min(sp.durationMs, sp.positionMs + (Date.now() - sp.lastSyncTs))
       : sp.positionMs;
-    el("spCurTime").textContent = formatDuration(cur / 1000);
-    el("spDurTime").textContent = formatDuration(sp.durationMs / 1000);
-    el("spSeekRange").value = ((cur / sp.durationMs) * 100).toFixed(2);
-    updateSpLyricsHighlight(cur / 1000);
+    if (!document.hidden) {
+      el("spCurTime").textContent = formatDuration(cur / 1000);
+      el("spDurTime").textContent = formatDuration(sp.durationMs / 1000);
+      el("spSeekRange").value = ((cur / sp.durationMs) * 100).toFixed(2);
+      updateSpLyricsHighlight(cur / 1000);
+    }
 
     // Spotify Live DJ Auto-Fade Transition when Mix mode is enabled
     if (
@@ -320,9 +327,18 @@
     } catch (_) {}
   }
 
+  function syncProgressTicker() {
+    const needTick = sp.isPlaying && (!document.hidden || sp.djMix);
+    if (needTick && !sp.progressTimer) {
+      sp.progressTimer = setInterval(updateSpProgressUI, document.hidden ? 950 : 450);
+    } else if (!needTick && sp.progressTimer) {
+      clearInterval(sp.progressTimer);
+      sp.progressTimer = null;
+    }
+  }
+
   function ensureProgressTicker() {
-    if (sp.progressTimer) return;
-    sp.progressTimer = setInterval(updateSpProgressUI, 420);
+    syncProgressTicker();
   }
 
   function highlightActiveRow() {
@@ -479,25 +495,11 @@
     handleAnalyze(tr.source_url);
   }
 
-  function renderSpTrackTable(tracks, opts = {}) {
+  function buildSpTrackFragment(tracks, startIdx, endIdx, opts = {}) {
     const { contextUri = "", allowPlayContext = false } = opts;
-    sp._lastRenderOpts = opts;
-    sp.currentTracks = tracks || [];
-    const wrap = el("spTracksContainer");
-    wrap.innerHTML = "";
-    if (!sp.currentTracks.length) {
-      wrap.innerHTML = `<div class="empty-box">Nu există melodii în această listă.</div>`;
-      return;
-    }
-
-    if (sp.djMix) {
-      const head = document.createElement("div");
-      head.className = "sp-track-head-dj";
-      head.innerHTML = `<span>#</span><span></span><span>Titlu</span><span>BPM</span><span>Key</span><span>Album</span><span></span>`;
-      wrap.appendChild(head);
-    }
-
-    sp.currentTracks.forEach((tr, idx) => {
+    const frag = document.createDocumentFragment();
+    for (let idx = startIdx; idx < endIdx; idx++) {
+      const tr = tracks[idx];
       const dj = sp.djMeta[tr.id] || {};
       const row = document.createElement("div");
       row.className = `sp-track-row ${sp.djMix ? "dj-mode" : ""}`;
@@ -511,7 +513,7 @@
         : "";
       row.innerHTML = `
         <span class="sp-tr-idx">${idx + 1}</span>
-        <img class="sp-tr-img" src="${resolveCoverSrc(tr.cover_small || tr.thumbnail)}" alt="" loading="lazy" />
+        <img class="sp-tr-img" src="${resolveCoverSrc(tr.cover_small || tr.thumbnail)}" alt="" loading="lazy" decoding="async" />
         <div style="min-width:0">
           <div class="sp-tr-title"></div>
           <div class="sp-tr-artist"></div>
@@ -580,9 +582,9 @@
         sendSingleSpotifyTrackToConverter(tr);
       };
 
-      wrap.appendChild(row);
+      frag.appendChild(row);
 
-      if (sp.djMix && idx < sp.currentTracks.length - 1) {
+      if (sp.djMix && idx < tracks.length - 1) {
         const autoRow = document.createElement("div");
         autoRow.className = "dj-auto-row";
         const modeTxt = sp.djFadeSec === 0 ? "Direct" : `Auto • ${sp.djFadeSec}s`;
@@ -593,10 +595,43 @@
           renderSpTrackTable(sp.currentTracks, sp._lastRenderOpts || {});
           showToast(sp.djFadeSec ? `Tranziție DJ Auto: ${sp.djFadeSec}s` : "Tranziție DJ: Direct (fără fade)");
         };
-        wrap.appendChild(autoRow);
+        frag.appendChild(autoRow);
       }
-    });
+    }
+    return frag;
+  }
+
+  function appendNextSpTrackBatch() {
+    if (!sp.currentTracks.length || sp.renderOffset >= sp.currentTracks.length) return;
+    const wrap = el("spTracksContainer");
+    if (!wrap) return;
+    const nextEnd = Math.min(sp.currentTracks.length, sp.renderOffset + sp.renderBatchSize);
+    const frag = buildSpTrackFragment(sp.currentTracks, sp.renderOffset, nextEnd, sp._lastRenderOpts || {});
+    sp.renderOffset = nextEnd;
+    wrap.appendChild(frag);
     highlightActiveRow();
+  }
+
+  function renderSpTrackTable(tracks, opts = {}) {
+    sp._lastRenderOpts = opts;
+    sp.currentTracks = tracks || [];
+    sp.renderOffset = 0;
+    const wrap = el("spTracksContainer");
+    wrap.innerHTML = "";
+    wrap.scrollTop = 0;
+    if (!sp.currentTracks.length) {
+      wrap.innerHTML = `<div class="empty-box">Nu există melodii în această listă.</div>`;
+      return;
+    }
+
+    if (sp.djMix) {
+      const head = document.createElement("div");
+      head.className = "sp-track-head-dj";
+      head.innerHTML = `<span>#</span><span></span><span>Titlu</span><span>BPM</span><span>Key</span><span>Album</span><span></span>`;
+      wrap.appendChild(head);
+    }
+
+    appendNextSpTrackBatch();
     if (sp.djMix) analyzeSpotifyDjTracks(sp.currentTracks);
   }
 
@@ -665,7 +700,13 @@
       };
       el("btnSpSendToConverter").hidden = !combined.length;
       el("spLoadMoreRow").hidden = !sp.likedHasMore;
-      renderSpTrackTable(combined);
+      if (append && sp.renderOffset > 0) {
+        sp.currentTracks = combined;
+        appendNextSpTrackBatch();
+        if (sp.djMix) analyzeSpotifyDjTracks(d.tracks || []);
+      } else {
+        renderSpTrackTable(combined);
+      }
     } catch (err) {
       el("spTracksContainer").innerHTML = `<div class="empty-box">${err.message}</div>`;
     }
@@ -721,12 +762,13 @@
         wrap.innerHTML = `<div class="empty-box" style="padding:14px;font-size:0.74rem">Niciun playlist găsit.</div>`;
         return;
       }
+      const frag = document.createDocumentFragment();
       for (const pl of sp.playlists) {
         const item = document.createElement("div");
         item.className = "sp-pl-row";
         item.dataset.plid = pl.id;
         item.innerHTML = `
-          <img class="sp-pl-cov" src="${resolveCoverSrc(pl.thumbnail)}" alt="" loading="lazy" />
+          <img class="sp-pl-cov" src="${resolveCoverSrc(pl.cover_small || pl.thumbnail)}" alt="" loading="lazy" decoding="async" />
           <div style="min-width:0">
             <div class="sp-pl-name"></div>
             <div class="sp-pl-sub"></div>
@@ -735,8 +777,9 @@
         item.querySelector(".sp-pl-name").textContent = pl.name;
         item.querySelector(".sp-pl-sub").textContent = `${pl.total_tracks} piese${pl.public ? "" : " • Privat"}`;
         item.onclick = () => loadSpPlaylist(pl.id);
-        wrap.appendChild(item);
+        frag.appendChild(item);
       }
+      wrap.appendChild(frag);
     } catch (_) {
       wrap.innerHTML = `<div class="empty-box" style="padding:14px;font-size:0.74rem">Nu s-au putut încărca playlist-urile.</div>`;
     }
@@ -763,7 +806,7 @@
       for (const al of albums.slice(0, 6)) {
         const c = document.createElement("div");
         c.className = "sp-mini-card";
-        c.innerHTML = `<img src="${resolveCoverSrc(al.thumbnail)}" alt="" loading="lazy" /><strong></strong><span></span>`;
+        c.innerHTML = `<img src="${resolveCoverSrc(al.cover_small || al.thumbnail)}" alt="" loading="lazy" decoding="async" /><strong></strong><span></span>`;
         c.querySelector("strong").textContent = al.name;
         c.querySelector("span").textContent = `Album • ${al.artist}`;
         c.onclick = () => loadSpAlbum(al.id);
@@ -772,7 +815,7 @@
       for (const pl of pls.slice(0, 6)) {
         const c = document.createElement("div");
         c.className = "sp-mini-card";
-        c.innerHTML = `<img src="${resolveCoverSrc(pl.thumbnail)}" alt="" loading="lazy" /><strong></strong><span></span>`;
+        c.innerHTML = `<img src="${resolveCoverSrc(pl.cover_small || pl.thumbnail)}" alt="" loading="lazy" decoding="async" /><strong></strong><span></span>`;
         c.querySelector("strong").textContent = pl.name;
         c.querySelector("span").textContent = `Playlist • ${pl.total_tracks} piese`;
         c.onclick = () => loadSpPlaylist(pl.id);
@@ -825,12 +868,35 @@
 
   window.onOpenSpotifyLiveTab = function () {
     refreshSpotifyStatus(true);
-    // Reclaim unused backend memory automatically when switching to Spotify Live
-    fetch("/api/system/trim-ram", { method: "POST" }).catch(() => {});
+    // Activate native WebView2 Low-Memory mode & trim unused working sets for Spotify Live
+    fetch("/api/system/trim-ram", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ low_memory: true, trim: true }),
+    }).catch(() => {});
   };
 
   document.addEventListener("DOMContentLoaded", () => {
     if (!el("viewSpotify")) return;
+
+    const tracksWrap = el("spTracksContainer");
+    if (tracksWrap) {
+      tracksWrap.addEventListener("scroll", () => {
+        if (sp.renderOffset >= sp.currentTracks.length) return;
+        if (tracksWrap.scrollTop + tracksWrap.clientHeight >= tracksWrap.scrollHeight - 260) {
+          appendNextSpTrackBatch();
+        }
+      }, { passive: true });
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (sp.progressTimer) {
+        clearInterval(sp.progressTimer);
+        sp.progressTimer = null;
+      }
+      syncProgressTicker();
+      if (!document.hidden && sp.isPlaying) updateSpProgressUI();
+    });
 
     el("btnSpCopyRedirect").onclick = async () => {
       const txt = el("spRedirectUriText").textContent.trim();
@@ -948,7 +1014,6 @@
       el("btnSpEcoMode").onclick = () => {
         if (typeof window.toggleEcoRamMode === "function") {
           window.toggleEcoRamMode();
-          showToast(state.ecoRamMode ? "Eco RAM activat — consum minim de memorie!" : "Eco RAM dezactivat.");
         }
       };
     }
