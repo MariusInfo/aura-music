@@ -152,7 +152,7 @@
           <div class="pr-sub" id="sidebarSubReadout">Audio Stereo • Artwork HD</div>
         </div>
 
-        <div class="folder-card">
+        <div class="folder-card" id="folderCard">
           <div class="fc-label">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
@@ -320,7 +320,7 @@
                   <div class="cover-actions">
                     <button type="button" class="chip-btn primary-soft" id="btnPreviewTrack">
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                      <span>Preview Live</span>
+                      <span id="previewTrackBtnText">Preview Live</span>
                     </button>
                     <button type="button" class="chip-btn" id="btnToggleAspect">
                       <span id="aspectBtnLabel">Artwork 1:1</span>
@@ -328,6 +328,17 @@
                     <button type="button" class="chip-btn" id="btnSaveCoverOnly">Salvează Coperta</button>
                     <button type="button" class="chip-btn" id="btnViewLyrics" hidden>Versuri</button>
                     <button type="button" class="chip-btn" id="btnSendLocalToStems" hidden>Separă Vocea AI</button>
+                  </div>
+
+                  <div class="preview-load-strip" id="studioPreviewProgress" hidden>
+                    <div class="pl-head">
+                      <span class="pl-dot"></span>
+                      <span id="studioPreviewStatus">Se încarcă stream-ul audio...</span>
+                      <b id="studioPreviewPct">0%</b>
+                    </div>
+                    <div class="pl-track">
+                      <div class="pl-fill" id="studioPreviewFill" style="width:0%"></div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -525,6 +536,17 @@
                     <span id="dlPreviewBtnText">Preview cu Efecte</span>
                   </button>
                   <button type="button" class="fx-expand-btn" id="btnToggleDlFxSliders">Reglaje ▾</button>
+                </div>
+              </div>
+
+              <div class="preview-load-strip compact" id="dlFxPreviewProgress" hidden>
+                <div class="pl-head">
+                  <span class="pl-dot"></span>
+                  <span id="dlFxPreviewStatus">Se pregătește preview-ul...</span>
+                  <b id="dlFxPreviewPct">0%</b>
+                </div>
+                <div class="pl-track">
+                  <div class="pl-fill" id="dlFxPreviewFill" style="width:0%"></div>
                 </div>
               </div>
 
@@ -1225,7 +1247,7 @@
           <label>Versiune & Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Studio Pro v1.1.0</strong>
+              <strong id="settingsAppVersion">Aura Studio Pro v1.2.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">
@@ -1243,6 +1265,9 @@
 
   <!-- Compact Mini-Player (Hidden automatically when viewing the full Music Player tab!) -->
   <footer class="docked-player" id="studioPlayer" hidden>
+    <div class="dp-load-bar" id="dpPreviewLoader" hidden>
+      <div class="dp-load-fill" id="dpPreviewLoaderFill" style="width:0%"></div>
+    </div>
     <div class="dp-left" id="dpLeftClickArea" title="Deschide Music Player">
       <img id="playerCover" src="" alt="" />
       <div class="dp-meta">

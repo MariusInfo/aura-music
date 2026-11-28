@@ -224,9 +224,10 @@ function stopAllAudioExcept(activeEngine = "none") {
     }
   }
 
-  // If user started playback in FX Studio or AI Stems, hide Mini-Player so two players never compete
-  if (activeEngine === "fxStudio" || activeEngine === "stemMixer") {
+  // If user stopped or started playback in another engine, clear any active studio preview loader
+  if (activeEngine !== "playerAudio") {
     state.previewingStudioMedia = false;
+    if (typeof finishPreviewLoader === "function") finishPreviewLoader(false);
     $("btnDlFxLivePreview").classList.remove("playing");
     $("dlPreviewBtnText").textContent = "Preview cu Efecte";
   }
@@ -267,6 +268,7 @@ function switchView(viewName) {
   // Context-aware top Omnibar: show ONLY in Convertor & Căutare for a clean, spacious desktop feel
   $("commandHeader").hidden = !["studio", "search"].includes(viewName);
 
+  applyReactiveTheme(viewName);
   syncMiniPlayerVisibility();
 
   if (viewName === "fx") requestAnimationFrame(drawFxWaveform);
@@ -362,6 +364,64 @@ function muffledPctToHz(pct) {
   return 18000 * Math.pow(260 / 18000, c / 100);
 }
 
+/* ==================== REACTIVE VIEW & PLATFORM GLOW THEMES ==================== */
+const VIEW_THEMES = {
+  studio:  { c1: [99, 102, 241],  c2: [139, 92, 246] },  // Studio Electric Indigo
+  player:  { c1: [6, 182, 212],   c2: [59, 130, 246] },  // Midnight Ocean Cyan
+  fx:      { c1: [168, 85, 247],  c2: [236, 72, 153] },  // Synthwave Neon Violet/Pink
+  stems:   { c1: [16, 185, 129],  c2: [20, 184, 166] },  // Neural Matrix Emerald
+  search:  { c1: [244, 63, 94],   c2: [251, 146, 60] },  // Crimson/Amber Discovery
+  queue:   { c1: [56, 189, 248],  c2: [99, 102, 241] },  // Electric Cobalt Transfer
+  library: { c1: [245, 158, 11],  c2: [234, 88, 12] },   // Warm Vinyl Amber Gold
+};
+
+const PLATFORM_THEMES = {
+  youtube:     { c1: [255, 42, 75],   c2: [225, 29, 72] },   // YouTube Crimson Red Glow
+  spotify:     { c1: [29, 185, 84],   c2: [16, 185, 129] },  // Spotify Emerald Glow
+  soundcloud:  { c1: [255, 85, 0],    c2: [249, 115, 22] },  // SoundCloud Sunset Orange Glow
+  tiktok:      { c1: [0, 242, 234],   c2: [255, 0, 80] },    // TikTok Cyber Cyan/Magenta Glow
+  instagram:   { c1: [225, 48, 108],  c2: [247, 119, 55] },  // Instagram Sunset Rose/Orange Glow
+  apple_music: { c1: [250, 36, 60],   c2: [251, 113, 133] }, // Apple Music Ruby Glow
+  deezer:      { c1: [162, 56, 255],  c2: [192, 132, 252] }, // Deezer Ultraviolet Glow
+  local:       { c1: [245, 158, 11],  c2: [251, 191, 36] },  // Local Studio Mastering Gold
+};
+
+function setCssAccentPalette(c1, c2) {
+  const root = document.documentElement;
+  root.style.setProperty("--ac-r", String(c1[0]));
+  root.style.setProperty("--ac-g", String(c1[1]));
+  root.style.setProperty("--ac-b", String(c1[2]));
+  root.style.setProperty("--ac2-r", String(c2[0]));
+  root.style.setProperty("--ac2-g", String(c2[1]));
+  root.style.setProperty("--ac2-b", String(c2[2]));
+  state.targetColor1 = [...c1];
+  state.targetColor2 = [...c2];
+}
+
+function applyReactiveTheme(viewName = state.activeView, platformOverride = null) {
+  const v = viewName || "studio";
+  document.body.dataset.view = v;
+
+  let plat = platformOverride;
+  if (!plat && (v === "studio" || v === "search")) {
+    const typedPlat = detectPlatform($("urlInput") ? $("urlInput").value : "");
+    if (PLATFORM_THEMES[typedPlat]) {
+      plat = typedPlat;
+    } else if (v === "studio" && state.currentMedia && PLATFORM_THEMES[state.currentMedia.platform]) {
+      plat = state.currentMedia.platform;
+    }
+  }
+
+  document.body.dataset.platform = plat || "idle";
+
+  if (plat && PLATFORM_THEMES[plat] && (v === "studio" || v === "search")) {
+    setCssAccentPalette(PLATFORM_THEMES[plat].c1, PLATFORM_THEMES[plat].c2);
+  } else {
+    const vt = VIEW_THEMES[v] || VIEW_THEMES.studio;
+    setCssAccentPalette(vt.c1, vt.c2);
+  }
+}
+
 function initAurora() {
   const canvas = $("auroraCanvas");
   const ctx = canvas.getContext("2d");
@@ -371,10 +431,10 @@ function initAurora() {
 
   let t = 0;
   function draw() {
-    t += 0.004;
+    t += 0.005;
     for (let i = 0; i < 3; i++) {
-      state.curColor1[i] += (state.targetColor1[i] - state.curColor1[i]) * 0.035;
-      state.curColor2[i] += (state.targetColor2[i] - state.curColor2[i]) * 0.035;
+      state.curColor1[i] += (state.targetColor1[i] - state.curColor1[i]) * 0.055;
+      state.curColor2[i] += (state.targetColor2[i] - state.curColor2[i]) * 0.055;
     }
     const [r1, g1, b1] = state.curColor1.map(Math.round);
     const [r2, g2, b2] = state.curColor2.map(Math.round);
@@ -382,18 +442,22 @@ function initAurora() {
     const w = canvas.width, h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
+    // Rich top-left ambient wash
     const gA = ctx.createRadialGradient(
-      w * (0.28 + Math.sin(t) * 0.08), h * (0.22 + Math.cos(t * 0.8) * 0.08), 10,
-      w * 0.3, h * 0.3, Math.max(w, h) * 0.55
+      w * (0.24 + Math.sin(t) * 0.09), h * (0.16 + Math.cos(t * 0.8) * 0.08), 12,
+      w * 0.28, h * 0.24, Math.max(w, h) * 0.62
     );
-    gA.addColorStop(0, `rgba(${r1},${g1},${b1},0.10)`);
+    gA.addColorStop(0, `rgba(${r1},${g1},${b1},0.23)`);
+    gA.addColorStop(0.55, `rgba(${r1},${g1},${b1},0.07)`);
     gA.addColorStop(1, "rgba(8,10,15,0)");
 
+    // Rich bottom-right counter-glow
     const gB = ctx.createRadialGradient(
-      w * (0.78 + Math.cos(t * 0.9) * 0.08), h * (0.72 + Math.sin(t * 1.1) * 0.08), 10,
-      w * 0.75, h * 0.7, Math.max(w, h) * 0.5
+      w * (0.8 + Math.cos(t * 0.9) * 0.08), h * (0.78 + Math.sin(t * 1.1) * 0.08), 12,
+      w * 0.76, h * 0.74, Math.max(w, h) * 0.56
     );
-    gB.addColorStop(0, `rgba(${r2},${g2},${b2},0.08)`);
+    gB.addColorStop(0, `rgba(${r2},${g2},${b2},0.18)`);
+    gB.addColorStop(0.55, `rgba(${r2},${g2},${b2},0.05)`);
     gB.addColorStop(1, "rgba(8,10,15,0)");
 
     ctx.fillStyle = gA;
@@ -406,6 +470,7 @@ function initAurora() {
 }
 
 function extractPalette(imgEl) {
+  if (state.activeView !== "player") return;
   try {
     const c = document.createElement("canvas");
     const ctx = c.getContext("2d", { willReadFrequently: true });
@@ -426,10 +491,10 @@ function extractPalette(imgEl) {
     if (list.length > 3) {
       list.sort((a, b) => b.s - a.s);
       const p1 = list[0];
-      // Blend 45% with clean Studio Indigo [99, 102, 241] so muddy brown/yellow covers never ruin UI contrast
-      const blend = (c, base) => Math.round(c * 0.55 + base * 0.45);
-      state.targetColor1 = [blend(p1.r, 99), blend(p1.g, 102), blend(p1.b, 241)];
-      state.targetColor2 = [blend(p1.r, 139), blend(p1.g, 92), blend(p1.b, 246)];
+      const blend = (cVal, base) => Math.round(cVal * 0.65 + base * 0.35);
+      const c1 = [blend(p1.r, 6), blend(p1.g, 182), blend(p1.b, 212)];
+      const c2 = [blend(p1.r, 59), blend(p1.g, 130), blend(p1.b, 246)];
+      setCssAccentPalette(c1, c2);
     }
   } catch (_) {}
 }
@@ -1153,6 +1218,7 @@ function renderSingleMediaLeft(media) {
   $("sourcePlatformPill").textContent = (platLabels[media.platform] || media.platform).toUpperCase();
 
   refreshArtwork(true);
+  applyReactiveTheme("studio", media.platform);
   renderQualityController();
 }
 
@@ -1191,6 +1257,7 @@ function renderCollectionLeft(col) {
 
   state.selectedTrackIndices = new Set(col.tracks.map((t) => t.index));
   $("colFilterInput").value = "";
+  applyReactiveTheme("studio", col.platform);
   renderCollectionRows();
   renderQualityController();
 }
@@ -1268,16 +1335,20 @@ function renderSearchView(results) {
     `;
     card.querySelector(".sc-title").textContent = it.title;
     card.querySelector(".sc-chan").textContent = it.channel || "YouTube";
-    card.querySelector(".sc-preview-btn").onclick = (e) => {
+    const prevBtn = card.querySelector(".sc-preview-btn");
+    prevBtn.onclick = (e) => {
       e.stopPropagation();
-      previewOnlineItemWithLiveFx({
-        platform: "youtube",
-        source_url: it.url,
-        title: it.title,
-        artist: it.channel || "YouTube",
-        duration: it.duration,
-        thumbnail: it.thumbnail,
-      });
+      previewOnlineItemWithLiveFx(
+        {
+          platform: "youtube",
+          source_url: it.url,
+          title: it.title,
+          artist: it.channel || "YouTube",
+          duration: it.duration,
+          thumbnail: it.thumbnail,
+        },
+        prevBtn
+      );
     };
     card.onclick = () => {
       $("urlInput").value = it.url;
@@ -1288,8 +1359,135 @@ function renderSearchView(results) {
   }
 }
 
-/* ==================== LIVE PREVIEW WITH FX (BEFORE DOWNLOAD) ==================== */
-async function previewOnlineItemWithLiveFx(mediaObj) {
+/* ==================== LIVE PREVIEW WITH FX & REAL-TIME LOADING PROGRESS ==================== */
+const previewLoader = {
+  active: false,
+  pct: 0,
+  target: 0,
+  timer: null,
+  hideTimeout: null,
+  token: 0,
+  triggerBtn: null,
+  origBtnText: "",
+};
+
+function renderPreviewLoaderBars(pct, label) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const sWrap = $("studioPreviewProgress");
+  const dWrap = $("dlFxPreviewProgress");
+  const dpBar = $("dpPreviewLoader");
+
+  if (sWrap && !sWrap.hidden) {
+    $("studioPreviewFill").style.width = `${clamped}%`;
+    $("studioPreviewPct").textContent = `${clamped}%`;
+    if (label) $("studioPreviewStatus").textContent = label;
+  }
+  if (dWrap && !dWrap.hidden) {
+    $("dlFxPreviewFill").style.width = `${clamped}%`;
+    $("dlFxPreviewPct").textContent = `${clamped}%`;
+    if (label) $("dlFxPreviewStatus").textContent = label;
+  }
+  if (dpBar && !dpBar.hidden) {
+    $("dpPreviewLoaderFill").style.width = `${clamped}%`;
+  }
+}
+
+function startPreviewLoader(token, title, triggerBtn = null) {
+  finishPreviewLoader(false);
+  previewLoader.active = true;
+  previewLoader.token = token;
+  previewLoader.pct = 10;
+  previewLoader.target = 74;
+  previewLoader.triggerBtn = triggerBtn;
+
+  if (triggerBtn) {
+    previewLoader.origBtnText = triggerBtn.textContent;
+    triggerBtn.textContent = "Se încarcă...";
+    triggerBtn.classList.add("is-loading-preview");
+  }
+
+  if ($("btnPreviewTrack")) $("btnPreviewTrack").classList.add("is-loading-preview");
+  if ($("previewTrackBtnText")) $("previewTrackBtnText").textContent = "Se încarcă...";
+  if ($("btnDlFxLivePreview")) $("btnDlFxLivePreview").classList.add("is-loading-preview");
+  if ($("dlPreviewBtnText")) $("dlPreviewBtnText").textContent = "Se încarcă...";
+
+  const showStudioBars = state.activeView === "studio" && state.currentMedia;
+  if ($("studioPreviewProgress")) $("studioPreviewProgress").hidden = !showStudioBars;
+  if ($("dlFxPreviewProgress")) $("dlFxPreviewProgress").hidden = !showStudioBars;
+  if ($("dpPreviewLoader")) $("dpPreviewLoader").hidden = false;
+
+  if ($("playerArtist")) $("playerArtist").textContent = "Se încarcă stream-ul audio...";
+  renderPreviewLoaderBars(10, "Se conectează la sursa audio...");
+
+  previewLoader.timer = setInterval(() => {
+    if (!previewLoader.active || previewLoader.token !== state.audioSessionToken) {
+      finishPreviewLoader(false);
+      return;
+    }
+    const diff = previewLoader.target - previewLoader.pct;
+    if (diff > 0.4) {
+      previewLoader.pct += Math.max(0.7, diff * 0.14);
+    } else if (previewLoader.pct < 92) {
+      previewLoader.pct += 0.35;
+    }
+    let msg = "Se conectează la sursa audio...";
+    if (previewLoader.pct >= 72) msg = "Se pregătește buffer-ul & efectele DSP...";
+    else if (previewLoader.pct >= 36) msg = "Se încarcă melodia pentru preview...";
+    renderPreviewLoaderBars(previewLoader.pct, msg);
+  }, 140);
+}
+
+function advancePreviewLoader(token, targetPct, label) {
+  if (!previewLoader.active || previewLoader.token !== token) return;
+  previewLoader.target = Math.max(previewLoader.target, targetPct);
+  if (previewLoader.pct < targetPct * 0.65) previewLoader.pct = targetPct * 0.65;
+  renderPreviewLoaderBars(previewLoader.pct, label);
+}
+
+function finishPreviewLoader(success = true, finalArtist = "") {
+  if (previewLoader.timer) {
+    clearInterval(previewLoader.timer);
+    previewLoader.timer = null;
+  }
+  if (previewLoader.hideTimeout) {
+    clearTimeout(previewLoader.hideTimeout);
+    previewLoader.hideTimeout = null;
+  }
+
+  const restoreButtons = () => {
+    if ($("btnPreviewTrack")) $("btnPreviewTrack").classList.remove("is-loading-preview");
+    if ($("previewTrackBtnText")) {
+      $("previewTrackBtnText").textContent = success && state.previewingStudioMedia ? "Se redă Live" : "Preview Live";
+    }
+    if ($("btnDlFxLivePreview")) $("btnDlFxLivePreview").classList.remove("is-loading-preview");
+    if (previewLoader.triggerBtn) {
+      previewLoader.triggerBtn.classList.remove("is-loading-preview");
+      previewLoader.triggerBtn.textContent = previewLoader.origBtnText || "Preview";
+      previewLoader.triggerBtn = null;
+    }
+  };
+
+  if (success && previewLoader.active) {
+    previewLoader.active = false;
+    previewLoader.pct = 100;
+    renderPreviewLoaderBars(100, "Se redă live!");
+    if (finalArtist && $("playerArtist")) $("playerArtist").textContent = finalArtist;
+    restoreButtons();
+    previewLoader.hideTimeout = setTimeout(() => {
+      if ($("studioPreviewProgress")) $("studioPreviewProgress").hidden = true;
+      if ($("dlFxPreviewProgress")) $("dlFxPreviewProgress").hidden = true;
+      if ($("dpPreviewLoader")) $("dpPreviewLoader").hidden = true;
+    }, 550);
+  } else {
+    previewLoader.active = false;
+    restoreButtons();
+    if ($("studioPreviewProgress")) $("studioPreviewProgress").hidden = true;
+    if ($("dlFxPreviewProgress")) $("dlFxPreviewProgress").hidden = true;
+    if ($("dpPreviewLoader")) $("dpPreviewLoader").hidden = true;
+  }
+}
+
+async function previewOnlineItemWithLiveFx(mediaObj, triggerBtn = null) {
   if (!mediaObj) return;
   const myToken = ++state.audioSessionToken;
   stopAllAudioExcept("playerAudio");
@@ -1302,8 +1500,13 @@ async function previewOnlineItemWithLiveFx(mediaObj) {
   syncMpFxControlsUI();
   renderPlayerPlaylist();
 
+  const fxName = describeFxShort(state.playerFx);
+  const artistLabel = `${mediaObj.artist || "Studio"} • Preview`;
+  startPreviewLoader(myToken, mediaObj.title || "Preview", triggerBtn);
+
   await ensurePlayerDsp();
   if (myToken !== state.audioSessionToken) return;
+  advancePreviewLoader(myToken, 38, "Se extrage stream-ul audio...");
 
   let streamSrc = "";
   if (mediaObj.platform === "local" || (mediaObj.local_path && !mediaObj.source_url.startsWith("http"))) {
@@ -1322,15 +1525,38 @@ async function previewOnlineItemWithLiveFx(mediaObj) {
     streamSrc = `/api/preview-stream?${params.toString()}`;
   }
 
-  const fxName = describeFxShort(state.playerFx);
-  showToast(`Preview Live (${fxName}) — modifică efectele din dreapta pentru a le auzi pe loc.`);
+  if (!streamSrc) {
+    finishPreviewLoader(false);
+    showToast("Această sursă nu are preview disponibil în modul browser.");
+    return;
+  }
 
   const audio = $("audioElement");
+  audio.onloadstart = () => advancePreviewLoader(myToken, 52, "Se conectează la serverul audio...");
+  audio.onloadedmetadata = () => advancePreviewLoader(myToken, 78, "Stream găsit! Se încarcă audio...");
+  audio.oncanplay = () => advancePreviewLoader(myToken, 95, "Gata! Pornire redare live...");
+  audio.onplaying = () => {
+    if (myToken !== state.audioSessionToken) return;
+    finishPreviewLoader(true, artistLabel);
+    $("btnDlFxLivePreview").classList.add("playing");
+    $("dlPreviewBtnText").textContent = `Live: ${describeFxShort(state.dlFx)}`;
+  };
+  audio.onwaiting = () => {
+    if (myToken !== state.audioSessionToken || !state.previewingStudioMedia) return;
+    if ($("dpPreviewLoader")) $("dpPreviewLoader").hidden = false;
+    renderPreviewLoaderBars(68, "Se încarcă buffer-ul audio...");
+  };
   audio.onerror = () => {
     if (myToken !== state.audioSessionToken) return;
-    if (mediaObj.preview_url && !audio.src.includes("proxy-image")) {
+    if (mediaObj.preview_url && !audio.src.includes(mediaObj.preview_url) && !audio.src.includes("proxy-image")) {
+      advancePreviewLoader(myToken, 65, "Se încearcă stream-ul alternativ...");
       audio.src = resolveCoverSrc(mediaObj.preview_url);
       audio.play().catch(() => {});
+    } else {
+      finishPreviewLoader(false);
+      $("btnDlFxLivePreview").classList.remove("playing");
+      $("dlPreviewBtnText").textContent = "Preview cu Efecte";
+      showToast("Nu s-a putut încărca stream-ul de preview.");
     }
   };
 
@@ -1338,16 +1564,13 @@ async function previewOnlineItemWithLiveFx(mediaObj) {
     token: myToken,
     streamUrl: streamSrc,
     title: mediaObj.title || "Preview Live",
-    artist: `${mediaObj.artist || "Studio"} • Preview`,
+    artist: "Se încarcă preview-ul...",
     cover: mediaObj.cover_square || mediaObj.thumbnail || "",
     lyricsSynced: mediaObj.lyrics_synced || "",
     lyricsPlain: mediaObj.lyrics_plain || "",
     isVideo: false,
     formatBadge: `PREVIEW • ${fxName.toUpperCase()}`,
   });
-
-  $("btnDlFxLivePreview").classList.add("playing");
-  $("dlPreviewBtnText").textContent = `Live: ${fxName}`;
 }
 
 /* ==================== DOWNLOAD / CONVERSION QUEUE ==================== */
@@ -2707,6 +2930,7 @@ function updatePlatformBadge(val) {
   $("analyzeForm").dataset.detected = p;
   $("btnClearInput").hidden = !val;
   $("platformBadge").innerHTML = ICONS[p] || ICONS.idle;
+  applyReactiveTheme(state.activeView, PLATFORM_THEMES[p] ? p : null);
 }
 
 async function pasteAndAnalyze() {
@@ -2790,6 +3014,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initParticles();
   initTilt();
   initGlobalDragAndDrop();
+  applyReactiveTheme("studio");
   updatePlatformBadge("");
   loadInitialSettings();
   loadCustomFxPresets();

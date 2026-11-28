@@ -71,12 +71,15 @@
   function syncWebSidebarUI() {
     const ed = document.querySelector(".brand-edition");
     const dlCard = document.getElementById("webDesktopAppCard");
+    const folderCard = document.getElementById("folderCard");
     if (bridgedBackendBase) {
       if (ed) ed.textContent = "WEB • DESKTOP LINKED";
       if (dlCard) dlCard.hidden = true;
+      if (folderCard) folderCard.hidden = false;
     } else {
       if (ed) ed.textContent = "WEB STUDIO • PAGES";
       if (dlCard) dlCard.hidden = false;
+      if (folderCard) folderCard.hidden = true;
     }
   }
 
