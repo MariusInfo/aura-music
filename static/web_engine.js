@@ -764,6 +764,25 @@
       }
       return jsonResp({ exported });
     }
+    if (path === "/api/playlist/enrich-covers" && bodyObj) {
+      const ids = (bodyObj.track_ids || []).slice(0, 25);
+      const covers = {};
+      await Promise.all(
+        ids.map(async (tid) => {
+          try {
+            const r = await nativeFetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/track/${tid}`)}`);
+            if (r.ok) {
+              const d = await r.json();
+              if (d.thumbnail_url) covers[tid] = d.thumbnail_url.replace("ab67616d00001e02", "ab67616d0000b273");
+            }
+          } catch (_) {}
+        })
+      );
+      return jsonResp({ covers });
+    }
+    if (path === "/api/jobs/cancel-all" || path === "/api/jobs/retry-failed") {
+      return jsonResp({ cancelled: 0, jobs: [] });
+    }
     if (path === "/api/download-batch" && bodyObj) {
       return jsonResp(
         {

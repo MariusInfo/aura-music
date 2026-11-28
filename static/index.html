@@ -322,6 +322,13 @@
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                       <span id="previewTrackBtnText">Preview Live</span>
                     </button>
+                    <button type="button" class="chip-btn primary-soft" id="btnLoadFullPlaylist" hidden>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                        <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
+                        <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+                      </svg>
+                      <span>Încarcă tot Playlist-ul</span>
+                    </button>
                     <button type="button" class="chip-btn" id="btnToggleAspect">
                       <span id="aspectBtnLabel">Artwork 1:1</span>
                     </button>
@@ -396,8 +403,17 @@
                 <div class="col-btns">
                   <button type="button" class="mini-btn" id="btnSelectAllTracks">Selectează Tot</button>
                   <button type="button" class="mini-btn ghost" id="btnDeselectAllTracks">Nimic</button>
+                  <label class="sw-item col-sync-sw" title="Sari peste melodiile deja descărcate în folder">
+                    <input type="checkbox" id="chkColSkipExisting" checked />
+                    <span class="sw-slider"></span>
+                    <span>Sync (Sari existente)</span>
+                  </label>
                 </div>
                 <input type="text" id="colFilterInput" placeholder="Filtrează piese..." />
+              </div>
+
+              <div class="col-limit-notice" id="colLimitNotice" hidden>
+                Spotify public oferă primele 100 de piese dintr-un playlist. Coperțile individuale se încarcă automat pentru fiecare melodie.
               </div>
 
               <div class="col-tracks-scroll" id="collectionTracklist"></div>
@@ -1140,10 +1156,28 @@
         <div class="pane-head">
           <div>
             <h2>Descărcări Active & Recente</h2>
-            <p>Monitorizare progres, anulare rapidă și reîncercare</p>
+            <p>Monitorizare progres playlist, anulare rapidă și reîncercare</p>
           </div>
-          <button type="button" class="bar-btn subtle" id="btnClearFinished">Curăță Finalizate</button>
+          <div class="queue-head-actions">
+            <button type="button" class="bar-btn subtle" id="btnRetryFailedJobs" hidden>Reîncearcă Eșuate</button>
+            <button type="button" class="bar-btn danger-soft" id="btnCancelAllJobs" hidden>Anulează Tot</button>
+            <button type="button" class="bar-btn subtle" id="btnClearFinished">Curăță Finalizate</button>
+          </div>
         </div>
+
+        <div class="batch-progress-card" id="batchProgressCard" hidden>
+          <div class="bpc-top">
+            <div class="bpc-title-wrap">
+              <strong id="batchProgressTitle">Progres Descărcări</strong>
+              <span id="batchProgressStats">0 / 0 finalizate</span>
+            </div>
+            <span class="bpc-pct" id="batchProgressPct">0%</span>
+          </div>
+          <div class="bpc-track">
+            <div class="bpc-fill" id="batchProgressFill" style="width:0%"></div>
+          </div>
+        </div>
+
         <div class="jobs-stack" id="activeJobsList"></div>
       </section>
 
@@ -1230,7 +1264,21 @@
           </select>
         </div>
 
+        <div class="sel-box">
+          <label for="setMaxConcurrent">Viteză Descărcare Playlist (Simultan)</label>
+          <select id="setMaxConcurrent">
+            <option value="2">2 melodii în paralel (Standard — stabil)</option>
+            <option value="3">3 melodii în paralel (Rapid)</option>
+            <option value="4">4 melodii în paralel (Turbo)</option>
+          </select>
+        </div>
+
         <div class="toggles-grid single-col-toggles">
+          <label class="sw-item">
+            <input type="checkbox" id="setSkipExisting" checked />
+            <span class="sw-slider"></span>
+            <span><strong>Sync Playlist:</strong> sari automat peste melodiile deja descărcate în folder</span>
+          </label>
           <label class="sw-item">
             <input type="checkbox" id="setGenerateM3u" checked />
             <span class="sw-slider"></span>
@@ -1247,7 +1295,7 @@
           <label>Versiune & Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Studio Pro v1.2.1</strong>
+              <strong id="settingsAppVersion">Aura Studio Pro v1.3.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">

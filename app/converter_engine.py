@@ -69,6 +69,8 @@ def load_settings() -> dict[str, Any]:
         "subfolder_mode": "collection",
         "filename_template": "artist_title",
         "generate_m3u": True,
+        "skip_existing": True,
+        "max_concurrent": 2,
         "cookies_browser": "none",
         "subtitles_mode": "none",
     }
@@ -372,10 +374,37 @@ class DownloadManager:
     def __init__(self) -> None:
         self.jobs: dict[str, dict[str, Any]] = {}
         self.subscribers: set[asyncio.Queue] = set()
-        self.semaphore = asyncio.Semaphore(2)
+        self._active_workers = 0
+        self._slot_cond: Optional[asyncio.Condition] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self.cancel_flags: set[str] = set()
         self.active_procs: dict[str, subprocess.Popen] = {}
+
+    def _get_slot_cond(self) -> asyncio.Condition:
+        if self._slot_cond is None:
+            self._slot_cond = asyncio.Condition()
+        return self._slot_cond
+
+    async def _acquire_slot(self) -> None:
+        cond = self._get_slot_cond()
+        async with cond:
+            while True:
+                limit = max(1, min(6, int(load_settings().get("max_concurrent") or 2)))
+                if self._active_workers < limit:
+                    self._active_workers += 1
+                    return
+                await cond.wait()
+
+    async def _release_slot(self) -> None:
+        cond = self._get_slot_cond()
+        async with cond:
+            self._active_workers = max(0, self._active_workers - 1)
+            cond.notify_all()
+
+    async def notify_concurrency_changed(self) -> None:
+        if self._slot_cond is not None:
+            async with self._slot_cond:
+                self._slot_cond.notify_all()
 
     def set_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -442,6 +471,9 @@ class DownloadManager:
             "subfolder_mode": str(req.get("subfolder_mode") or settings.get("subfolder_mode") or "collection"),
             "filename_template": str(req.get("filename_template") or settings.get("filename_template") or "artist_title"),
             "generate_m3u": bool(req.get("generate_m3u", settings.get("generate_m3u", True))),
+            "skip_existing": bool(
+                req["skip_existing"] if req.get("skip_existing") is not None else settings.get("skip_existing", True)
+            ),
             "is_collection_item": bool(req.get("is_collection_item", False)),
             "audio_fx": fx_norm,
             "output_dir": req.get("output_dir") or settings["output_dir"],
@@ -503,6 +535,78 @@ class DownloadManager:
         self.cancel_flags.discard(job_id)
         return self.create_job(raw_req)
 
+    async def cancel_all_jobs(self) -> int:
+        active_ids = [
+            jid
+            for jid, j in list(self.jobs.items())
+            if j.get("status") in ("queued", "preparing", "downloading", "converting")
+        ]
+        for jid in active_ids:
+            await self.cancel_job(jid)
+        return len(active_ids)
+
+    async def retry_failed_jobs(self) -> list[dict[str, Any]]:
+        failed_ids = [
+            jid
+            for jid, j in list(self.jobs.items())
+            if j.get("status") in ("error", "cancelled")
+        ]
+        created: list[dict[str, Any]] = []
+        for jid in failed_ids:
+            j = await self.retry_job(jid)
+            if j:
+                created.append(j)
+        return created
+
+    def _find_existing_output(self, job: dict[str, Any], meta: dict[str, Any]) -> Optional[Path]:
+        try:
+            root_out_dir = Path(job["output_dir"])
+            out_dir = _resolve_output_subfolder(
+                root_out_dir,
+                job.get("subfolder_mode", "collection"),
+                meta,
+                bool(job.get("is_collection_item")),
+            )
+            if not out_dir.exists():
+                return None
+            artist = (meta.get("artist") or job.get("artist") or "").strip()
+            title = (meta.get("title") or job.get("title") or "Media").strip()
+            fx_cfg = normalize_fx_params(job.get("audio_fx"))
+            fx_suffix = (
+                describe_fx_suffix(fx_cfg)
+                if (fx_cfg["enabled"] and fx_cfg["preset"] != "none" or (fx_cfg["enabled"] and not fx_cfg["loudnorm"]))
+                else ""
+            )
+            if fx_cfg["enabled"] and fx_suffix and fx_suffix != "Normalized" and fx_suffix.lower() not in title.lower():
+                title_for_file = f"{title} ({fx_suffix})"
+            else:
+                title_for_file = title
+
+            base_human = _format_base_filename(
+                job.get("filename_template", "artist_title"),
+                artist,
+                title_for_file,
+                str(meta.get("track_number") or ""),
+            )
+            mode = job["mode"]
+            fmt = (job["format"] or "mp3").lower().lstrip(".")
+            qual = str(job["quality"])
+            q_tag = (
+                f"{qual}kbps"
+                if (mode == "audio" and qual.isdigit())
+                else (f"{qual}p" if (mode == "video" and qual.isdigit()) else qual)
+            )
+            ext = f".{fmt}"
+            for cand in (
+                out_dir / f"{base_human}{ext}",
+                out_dir / f"{base_human} [{q_tag}]{ext}",
+            ):
+                if cand.exists() and cand.is_file() and cand.stat().st_size > 30_000:
+                    return cand
+        except Exception:
+            pass
+        return None
+
     def _run_ffmpeg_checked(self, job_id: str, cmd: list[str]) -> subprocess.CompletedProcess:
         if job_id in self.cancel_flags:
             raise JobCancelledError("Anulat de utilizator")
@@ -528,16 +632,45 @@ class DownloadManager:
         if not job or job_id in self.cancel_flags:
             return
 
-        async with self.semaphore:
+        await self._acquire_slot()
+        try:
             if job_id in self.cancel_flags or job["status"] == "cancelled":
                 return
             try:
+                meta = dict(job["metadata"] or {})
+
+                # Smart Playlist Sync: skip tracks that already exist in the target folder!
+                if job.get("skip_existing", True):
+                    existing = self._find_existing_output(job, meta)
+                    if existing:
+                        size_mb = round(existing.stat().st_size / (1024 * 1024), 2)
+                        job["file_path"] = str(existing)
+                        job["file_name"] = existing.name
+                        job["file_size_mb"] = size_mb
+                        job["progress"] = 100.0
+                        job["status"] = "completed"
+                        job["skipped"] = True
+                        job["stage"] = "Există deja (sărit — Sync)"
+                        job["eta"] = ""
+                        job["speed"] = ""
+                        if job.get("is_collection_item") and job.get("generate_m3u", True) and job["mode"] == "audio":
+                            col_name = meta.get("collection_name") or meta.get("album") or existing.parent.name
+                            append_to_m3u8(
+                                existing.parent,
+                                col_name,
+                                existing,
+                                (meta.get("artist") or job.get("artist") or "").strip(),
+                                (meta.get("title") or job.get("title") or existing.stem).strip(),
+                                int(meta.get("duration") or 0),
+                            )
+                        await self.broadcast(job)
+                        return
+
                 job["status"] = "preparing"
                 job["stage"] = "Se pregătește extracția..."
                 job["progress"] = 3.0
                 await self.broadcast(job)
 
-                meta = dict(job["metadata"] or {})
                 target_url = job["source_url"]
                 plat = job["platform"]
                 is_local = plat == "local" or (not target_url.startswith("http") and Path(target_url).exists())
@@ -670,6 +803,8 @@ class DownloadManager:
                 await self.broadcast(job)
             finally:
                 self.cancel_flags.discard(job_id)
+        finally:
+            await self._release_slot()
 
     def _cleanup_temp_files(self, out_dir: Path, temp_stem: str) -> None:
         for f in out_dir.glob(f"{temp_stem}*"):

@@ -1209,6 +1209,15 @@ function renderSingleMediaLeft(media) {
 
   $("btnPreviewTrack").hidden = false;
   $("btnViewLyrics").hidden = !(media.lyrics_plain || media.lyrics_synced);
+  if ($("btnLoadFullPlaylist")) {
+    $("btnLoadFullPlaylist").hidden = !media.playlist_url;
+    $("btnLoadFullPlaylist").onclick = () => {
+      if (!media.playlist_url) return;
+      $("urlInput").value = media.playlist_url;
+      updatePlatformBadge(media.playlist_url);
+      handleAnalyze(media.playlist_url);
+    };
+  }
   $("btnSendLocalToStems").hidden = media.platform !== "local";
   if (media.platform === "local") {
     $("btnSendLocalToStems").onclick = () => sendPathToStemSplitter(media.local_path || media.source_url, media.title);
@@ -1257,9 +1266,52 @@ function renderCollectionLeft(col) {
 
   state.selectedTrackIndices = new Set(col.tracks.map((t) => t.index));
   $("colFilterInput").value = "";
+  if ($("colLimitNotice")) $("colLimitNotice").hidden = !col.spotify_embed_capped;
+  if ($("chkColSkipExisting")) $("chkColSkipExisting").checked = state.skipExisting !== false;
   applyReactiveTheme("studio", col.platform);
   renderCollectionRows();
   renderQualityController();
+  if (col.platform === "spotify") {
+    enrichPlaylistCoversInBackground(col);
+  }
+}
+
+let activeCoverEnrichToken = 0;
+async function enrichPlaylistCoversInBackground(col) {
+  if (!col || !col.tracks || !col.tracks.length) return;
+  const myToken = ++activeCoverEnrichToken;
+  const pending = col.tracks.filter((t) => !t.cover_enriched && t.id && t.id.length === 22);
+  if (!pending.length) return;
+
+  const batchSize = 20;
+  for (let i = 0; i < pending.length; i += batchSize) {
+    if (myToken !== activeCoverEnrichToken || state.currentMedia !== col) return;
+    const slice = pending.slice(i, i + batchSize);
+    try {
+      const res = await fetch("/api/playlist/enrich-covers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform: col.platform || "spotify",
+          track_ids: slice.map((t) => t.id),
+        }),
+      });
+      if (!res.ok) continue;
+      const d = await res.json();
+      const covers = d.covers || {};
+      if (myToken !== activeCoverEnrichToken || state.currentMedia !== col) return;
+
+      for (const tr of slice) {
+        const hd = covers[tr.id];
+        if (hd) {
+          tr.thumbnail = hd;
+          tr.cover_enriched = true;
+          const img = document.querySelector(`#collectionTracklist img.tr-thumb[data-track-id="${CSS.escape(tr.id)}"]`);
+          if (img) img.src = resolveCoverSrc(hd);
+        }
+      }
+    } catch (_) {}
+  }
 }
 
 function renderCollectionRows() {
@@ -1275,7 +1327,7 @@ function renderCollectionRows() {
     row.className = "track-row";
     row.innerHTML = `
       <input type="checkbox" ${state.selectedTrackIndices.has(tr.index) ? "checked" : ""} />
-      <img class="tr-thumb" src="${resolveCoverSrc(tr.thumbnail || col.thumbnail)}" alt="" loading="lazy" />
+      <img class="tr-thumb" data-track-id="${tr.id || ""}" src="${resolveCoverSrc(tr.thumbnail || col.thumbnail)}" alt="" loading="lazy" />
       <div style="min-width:0">
         <div class="tr-title"></div>
         <div class="tr-artist"></div>
@@ -1293,18 +1345,23 @@ function renderCollectionRows() {
       else state.selectedTrackIndices.delete(tr.index);
       renderQualityController();
     };
-    row.querySelector(".tr-prev-btn").onclick = (e) => {
+    const rowPrevBtn = row.querySelector(".tr-prev-btn");
+    rowPrevBtn.onclick = (e) => {
       e.stopPropagation();
-      previewOnlineItemWithLiveFx({
-        platform: col.platform,
-        source_url: tr.source_url,
-        title: tr.title,
-        artist: tr.artist,
-        duration: tr.duration,
-        isrc: tr.isrc || "",
-        preview_url: tr.preview_url || "",
-        cover_square: tr.thumbnail || col.thumbnail,
-      });
+      previewOnlineItemWithLiveFx(
+        {
+          platform: col.platform,
+          source_url: tr.source_url,
+          title: tr.title,
+          artist: tr.artist,
+          duration: tr.duration,
+          isrc: tr.isrc || "",
+          preview_url: tr.preview_url || "",
+          cover_square: tr.thumbnail || col.thumbnail,
+          thumbnail: tr.thumbnail || col.thumbnail,
+        },
+        rowPrevBtn
+      );
     };
     wrap.appendChild(row);
   }
@@ -1401,8 +1458,10 @@ function startPreviewLoader(token, title, triggerBtn = null) {
   previewLoader.triggerBtn = triggerBtn;
 
   if (triggerBtn) {
-    previewLoader.origBtnText = triggerBtn.textContent;
-    triggerBtn.textContent = "Se încarcă...";
+    previewLoader.origBtnHtml = triggerBtn.innerHTML;
+    if (!triggerBtn.classList.contains("icon-btn")) {
+      triggerBtn.textContent = "Se încarcă...";
+    }
     triggerBtn.classList.add("is-loading-preview");
   }
 
@@ -1462,7 +1521,9 @@ function finishPreviewLoader(success = true, finalArtist = "") {
     if ($("btnDlFxLivePreview")) $("btnDlFxLivePreview").classList.remove("is-loading-preview");
     if (previewLoader.triggerBtn) {
       previewLoader.triggerBtn.classList.remove("is-loading-preview");
-      previewLoader.triggerBtn.textContent = previewLoader.origBtnText || "Preview";
+      if (previewLoader.origBtnHtml !== undefined) {
+        previewLoader.triggerBtn.innerHTML = previewLoader.origBtnHtml;
+      }
       previewLoader.triggerBtn = null;
     }
   };
@@ -1603,6 +1664,7 @@ async function triggerMasterDownload() {
     save_artwork_file: $("chkSaveArtworkFile").checked,
     square_cover: state.useSquareCover,
     embed_lyrics: $("chkEmbedLyrics").checked,
+    skip_existing: $("chkColSkipExisting") ? $("chkColSkipExisting").checked : (state.skipExisting !== false),
     audio_fx: fxActive ? { ...state.dlFx, enabled: true } : { enabled: false },
   };
 
@@ -1642,7 +1704,8 @@ async function triggerMasterDownload() {
       d.jobs.forEach((j) => state.jobs.set(j.id, j));
       if (d.jobs[0]) state.latestInlineJobId = d.jobs[0].id;
       renderQueue();
-      showToast(`Pornit: ${d.jobs.length} piese la ${fmt.toUpperCase()} (${qual})`);
+      showToast(`Pornit: ${d.jobs.length} piese la ${fmt.toUpperCase()} (${qual}) — vezi progresul în Descărcări!`);
+      switchView("queue");
     } else {
       showError(d.detail || "Nu s-a putut porni descărcarea lotului.");
     }
@@ -1869,8 +1932,38 @@ async function triggerAppUpdateInstall() {
 function renderQueue() {
   const arr = Array.from(state.jobs.values()).sort((a, b) => b.created_at - a.created_at);
   const activeCount = arr.filter((j) => !["completed", "error", "cancelled"].includes(j.status)).length;
+  const doneCount = arr.filter((j) => j.status === "completed").length;
+  const skippedCount = arr.filter((j) => j.status === "completed" && j.skipped).length;
+  const failedCount = arr.filter((j) => j.status === "error" || j.status === "cancelled").length;
+
   $("navQueueCount").textContent = activeCount;
   $("navQueueCount").hidden = activeCount === 0;
+
+  if ($("btnCancelAllJobs")) $("btnCancelAllJobs").hidden = activeCount === 0;
+  if ($("btnRetryFailedJobs")) $("btnRetryFailedJobs").hidden = failedCount === 0;
+
+  const bpc = $("batchProgressCard");
+  if (bpc) {
+    if (arr.length > 0) {
+      bpc.hidden = false;
+      const totalProg = arr.reduce((acc, j) => {
+        if (j.status === "completed") return acc + 100;
+        if (j.status === "error" || j.status === "cancelled") return acc + 100;
+        return acc + Number(j.progress || 0);
+      }, 0);
+      const overallPct = Math.round(totalProg / arr.length);
+      $("batchProgressTitle").textContent =
+        activeCount > 0 ? `Descărcare în curs (${activeCount} active)` : "Toate descărcările din lot sunt finalizate";
+      const statParts = [`${doneCount} / ${arr.length} finalizate`];
+      if (skippedCount > 0) statParts.push(`${skippedCount} sărite (Sync)`);
+      if (failedCount > 0) statParts.push(`${failedCount} eșuate/anulate`);
+      $("batchProgressStats").textContent = statParts.join(" • ");
+      $("batchProgressPct").textContent = `${overallPct}%`;
+      $("batchProgressFill").style.width = `${overallPct}%`;
+    } else {
+      bpc.hidden = true;
+    }
+  }
 
   const wrap = $("activeJobsList");
   if (!arr.length) {
@@ -2979,6 +3072,8 @@ async function loadInitialSettings() {
     state.cookiesBrowser = s.cookies_browser || "none";
     state.generateM3u = s.generate_m3u !== false;
     state.saveLrcFile = Boolean(s.save_lrc_file);
+    state.skipExisting = s.skip_existing !== false;
+    state.maxConcurrent = Number(s.max_concurrent || 2);
 
     $("selSampleRate").value = state.sampleRate;
     $("selChannels").value = state.channels;
@@ -2994,6 +3089,9 @@ async function loadInitialSettings() {
     $("setCookiesBrowser").value = state.cookiesBrowser;
     $("setGenerateM3u").checked = state.generateM3u;
     $("setSaveLrc").checked = state.saveLrcFile;
+    if ($("setSkipExisting")) $("setSkipExisting").checked = state.skipExisting;
+    if ($("chkColSkipExisting")) $("chkColSkipExisting").checked = state.skipExisting;
+    if ($("setMaxConcurrent")) $("setMaxConcurrent").value = String(state.maxConcurrent);
 
     const resSettings = await fetch("/api/settings");
     const sFull = await resSettings.json();
@@ -3615,6 +3713,52 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Queue & Library
   $("libSearchInput").oninput = renderHistoryList;
+  if ($("btnCancelAllJobs")) {
+    $("btnCancelAllJobs").onclick = async () => {
+      const res = await fetch("/api/jobs/cancel-all", { method: "POST" });
+      const d = await res.json();
+      showToast(`Anulate: ${d.cancelled || 0} descărcări.`);
+      renderQueue();
+    };
+  }
+  if ($("btnRetryFailedJobs")) {
+    $("btnRetryFailedJobs").onclick = async () => {
+      const res = await fetch("/api/jobs/retry-failed", { method: "POST" });
+      const d = await res.json();
+      if (d.jobs && d.jobs.length) {
+        for (const [jid, j] of Array.from(state.jobs.entries())) {
+          if (j.status === "error" || j.status === "cancelled") state.jobs.delete(jid);
+        }
+        d.jobs.forEach((j) => state.jobs.set(j.id, j));
+        renderQueue();
+        showToast(`Repornite: ${d.jobs.length} descărcări.`);
+      }
+    };
+  }
+  if ($("setMaxConcurrent")) {
+    $("setMaxConcurrent").onchange = async () => {
+      state.maxConcurrent = Number($("setMaxConcurrent").value || 2);
+      await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ max_concurrent: state.maxConcurrent }),
+      });
+      showToast(`Descărcări simultane: ${state.maxConcurrent} în paralel.`);
+    };
+  }
+  const syncSkipSetting = async (checked) => {
+    state.skipExisting = checked;
+    if ($("setSkipExisting")) $("setSkipExisting").checked = checked;
+    if ($("chkColSkipExisting")) $("chkColSkipExisting").checked = checked;
+    await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ skip_existing: checked }),
+    });
+  };
+  if ($("setSkipExisting")) $("setSkipExisting").onchange = () => syncSkipSetting($("setSkipExisting").checked);
+  if ($("chkColSkipExisting")) $("chkColSkipExisting").onchange = () => syncSkipSetting($("chkColSkipExisting").checked);
+
   $("btnClearFinished").onclick = async () => {
     await fetch("/api/jobs", { method: "DELETE" });
     for (const [id, j] of state.jobs.entries()) {

@@ -46,6 +46,7 @@ from .metadata_engine import (
     HEADERS,
     analyze_any_url,
     detect_platform,
+    fetch_spotify_track_covers_batch,
     search_youtube,
 )
 from .paths import RUNTIME_DIR, STATIC_DIR
@@ -153,6 +154,7 @@ class DownloadRequest(BaseModel):
     subfolder_mode: Optional[str] = None
     filename_template: Optional[str] = None
     generate_m3u: Optional[bool] = None
+    skip_existing: Optional[bool] = None
     is_collection_item: bool = False
     audio_fx: Optional[dict[str, Any]] = None
     output_dir: Optional[str] = None
@@ -186,8 +188,15 @@ class SettingsUpdateRequest(BaseModel):
     subfolder_mode: Optional[str] = None
     filename_template: Optional[str] = None
     generate_m3u: Optional[bool] = None
+    skip_existing: Optional[bool] = None
+    max_concurrent: Optional[int] = None
     cookies_browser: Optional[str] = None
     subtitles_mode: Optional[str] = None
+
+
+class PlaylistCoversRequest(BaseModel):
+    platform: str = "spotify"
+    track_ids: list[str] = Field(default_factory=list)
 
 
 @app.get("/api/health")
@@ -483,10 +492,30 @@ async def api_download(req: DownloadRequest) -> dict[str, Any]:
     return {"job": job}
 
 
+@app.post("/api/playlist/enrich-covers")
+async def api_playlist_enrich_covers(req: PlaylistCoversRequest) -> dict[str, Any]:
+    if req.platform == "spotify" and req.track_ids:
+        covers = await fetch_spotify_track_covers_batch(req.track_ids[:40], concurrency=12)
+        return {"covers": covers}
+    return {"covers": {}}
+
+
 @app.post("/api/download-batch")
 async def api_download_batch(req: BatchDownloadRequest) -> dict[str, Any]:
     created = [manager.create_job(item.model_dump()) for item in req.items]
     return {"jobs": created}
+
+
+@app.post("/api/jobs/cancel-all")
+async def api_cancel_all_jobs() -> dict[str, Any]:
+    count = await manager.cancel_all_jobs()
+    return {"cancelled": count}
+
+
+@app.post("/api/jobs/retry-failed")
+async def api_retry_failed_jobs() -> dict[str, Any]:
+    jobs = await manager.retry_failed_jobs()
+    return {"jobs": jobs}
 
 
 @app.get("/api/jobs")
@@ -668,7 +697,10 @@ async def api_clear_cookies_file() -> dict[str, Any]:
 @app.post("/api/settings")
 async def api_update_settings(req: SettingsUpdateRequest) -> dict[str, Any]:
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
-    return save_settings(updates)
+    saved = save_settings(updates)
+    if "max_concurrent" in updates:
+        await manager.notify_concurrency_changed()
+    return saved
 
 
 @app.post("/api/pick-folder")

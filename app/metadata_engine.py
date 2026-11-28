@@ -277,6 +277,50 @@ async def fetch_lyrics(
     return {"plain": "", "synced": ""}
 
 
+_SPOTIFY_COVER_CACHE: dict[str, str] = {}
+
+
+async def fetch_spotify_track_covers_batch(
+    track_ids: list[str],
+    concurrency: int = 12,
+) -> dict[str, str]:
+    """Fetch individual HD album covers for Spotify track IDs via official oEmbed."""
+    out: dict[str, str] = {}
+    missing: list[str] = []
+    for tid in track_ids:
+        t = (tid or "").strip()
+        if not t or len(t) != 22:
+            continue
+        if t in _SPOTIFY_COVER_CACHE:
+            out[t] = _SPOTIFY_COVER_CACHE[t]
+        elif t not in missing:
+            missing.append(t)
+
+    if not missing:
+        return out
+
+    sem = asyncio.Semaphore(max(1, concurrency))
+    async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=6.5) as client:
+        async def _one(tid: str) -> None:
+            async with sem:
+                try:
+                    r = await client.get(
+                        "https://open.spotify.com/oembed",
+                        params={"url": f"https://open.spotify.com/track/{tid}"},
+                    )
+                    if r.status_code == 200:
+                        raw = (r.json() or {}).get("thumbnail_url") or ""
+                        if raw:
+                            hd = upgrade_spotify_image(raw)
+                            _SPOTIFY_COVER_CACHE[tid] = hd
+                            out[tid] = hd
+                except Exception:
+                    pass
+
+        await asyncio.gather(*[_one(tid) for tid in missing])
+    return out
+
+
 def parse_spotify_url(raw: str) -> tuple[str, str]:
     s = raw.strip()
     if s.startswith("spotify:"):
@@ -418,8 +462,21 @@ async def analyze_spotify(url: str) -> dict[str, Any]:
                     "explicit": bool(t.get("isExplicit")),
                     "preview_url": t_prev,
                     "thumbnail": best_img,
+                    "cover_enriched": kind == "album",
                 }
             )
+
+        # For Spotify playlists/artists, immediately fetch real individual album covers
+        # for the first 18 visible tracks so every song displays its own cover right away!
+        if kind != "album" and tracks:
+            initial_ids = [tr["id"] for tr in tracks[:18] if len(tr.get("id") or "") == 22]
+            if initial_ids:
+                covers_map = await fetch_spotify_track_covers_batch(initial_ids, concurrency=12)
+                for tr in tracks:
+                    cid = tr.get("id") or ""
+                    if cid in covers_map:
+                        tr["thumbnail"] = covers_map[cid]
+                        tr["cover_enriched"] = True
 
         return {
             "platform": "spotify",
@@ -448,6 +505,7 @@ async def analyze_spotify(url: str) -> dict[str, Any]:
             "video_qualities": [],
             "subtitles": [],
             "audio_only": True,
+            "spotify_embed_capped": bool(kind == "playlist" and len(tracks) >= 100),
             "tracks": tracks,
         }
 
@@ -745,7 +803,7 @@ def _extract_yt_sync(
 
     if is_playlist_only:
         opts["extract_flat"] = "in_playlist"
-        opts["playlistend"] = 120
+        opts["playlistend"] = 500
     else:
         opts["noplaylist"] = True
 
@@ -988,6 +1046,14 @@ async def analyze_youtube(
     cover_wide, cover_square = _select_best_yt_thumbnail(info, plat)
     video_qualities = _build_video_qualities(info.get("formats") or [], duration)
     subtitles = _extract_available_subtitles(info)
+
+    qs = parse_qs(parsed.query)
+    embedded_list_id = (qs.get("list") or [""])[0].strip() if plat == "youtube" else ""
+    embedded_playlist_url = (
+        f"https://www.youtube.com/playlist?list={embedded_list_id}"
+        if embedded_list_id and len(embedded_list_id) >= 8
+        else ""
+    )
     audio_only = len(video_qualities) == 0 or plat in ("soundcloud", "bandcamp")
 
     categories = [c.lower() for c in (info.get("categories") or [])]
@@ -1036,6 +1102,8 @@ async def analyze_youtube(
         "content_type": "track" if audio_only else "video",
         "id": str(info.get("id") or ""),
         "source_url": info.get("webpage_url") or url,
+        "playlist_url": embedded_playlist_url,
+        "playlist_id": embedded_list_id,
         "raw_title": raw_title,
         "channel": uploader,
         "view_count": info.get("view_count") or 0,
