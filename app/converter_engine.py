@@ -28,15 +28,12 @@ from .metadata_engine import (
     prepare_cover_jpeg,
 )
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-BIN_DIR = ROOT_DIR / ".runtime" / "bin"
-FFMPEG_EXE = BIN_DIR / "ffmpeg.exe"
-DEFAULT_DOWNLOAD_DIR = ROOT_DIR / "downloads"
-HISTORY_FILE = ROOT_DIR / ".runtime" / "history.json"
-SETTINGS_FILE = ROOT_DIR / ".runtime" / "settings.json"
-COOKIES_TXT_FILE = ROOT_DIR / ".runtime" / "cookies.txt"
+from .paths import BIN_DIR, DEFAULT_DOWNLOAD_DIR, ROOT_DIR, RUNTIME_DIR
 
-os.environ["PATH"] = f"{BIN_DIR}{os.pathsep}{os.environ.get('PATH', '')}"
+FFMPEG_EXE = BIN_DIR / "ffmpeg.exe"
+HISTORY_FILE = RUNTIME_DIR / "history.json"
+SETTINGS_FILE = RUNTIME_DIR / "settings.json"
+COOKIES_TXT_FILE = RUNTIME_DIR / "cookies.txt"
 
 _PREVIEW_STREAM_CACHE: dict[str, tuple[float, str, dict[str, str]]] = {}
 

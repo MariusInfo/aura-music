@@ -240,6 +240,59 @@ input, pre { user-select: text; }
   gap: 8px;
 }
 
+.web-app-dl-card {
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, rgba(99, 102, 241, 0.14), rgba(139, 92, 246, 0.08));
+  border: 1px solid rgba(99, 102, 241, 0.32);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wad-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #c7d2fe;
+}
+.wad-sub {
+  font-size: 0.68rem;
+  line-height: 1.35;
+  color: var(--txt-secondary);
+}
+.web-dl-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #fff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: filter 0.18s ease, transform 0.15s ease;
+}
+.web-dl-cta:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+.wad-alt-link {
+  text-align: center;
+  font-size: 0.65rem;
+  color: var(--txt-muted);
+  text-decoration: none;
+}
+.wad-alt-link:hover {
+  color: var(--txt-primary);
+  text-decoration: underline;
+}
+
 .preset-readout {
   padding: 10px 12px;
   border-radius: 12px;

@@ -48,17 +48,17 @@ from .metadata_engine import (
     detect_platform,
     search_youtube,
 )
+from .paths import RUNTIME_DIR, STATIC_DIR
 from .stem_engine import (
     export_custom_stem_mix_sync,
     get_active_compute_device,
     stem_manager,
 )
 
-STATIC_DIR = ROOT_DIR / "static"
-STAGED_DIR = ROOT_DIR / ".runtime" / "staged_inputs"
-STEMS_CACHE_DIR = ROOT_DIR / ".runtime" / "stems_cache"
-PLAYER_TRACKS_FILE = ROOT_DIR / ".runtime" / "player_tracks.json"
-PLAYER_EXCLUDED_FILE = ROOT_DIR / ".runtime" / "player_excluded.json"
+STAGED_DIR = RUNTIME_DIR / "staged_inputs"
+STEMS_CACHE_DIR = RUNTIME_DIR / "stems_cache"
+PLAYER_TRACKS_FILE = RUNTIME_DIR / "player_tracks.json"
+PLAYER_EXCLUDED_FILE = RUNTIME_DIR / "player_excluded.json"
 
 AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".opus", ".ogg", ".aac", ".wma"}
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi"}

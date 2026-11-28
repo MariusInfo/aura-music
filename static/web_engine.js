@@ -68,8 +68,36 @@
     };
   }
 
-  // Probe local desktop backend on startup (allows GitHub Pages UI to drive local yt-dlp + RTX GPU if running!)
-  const probePromise = (async () => {
+  function syncWebSidebarUI() {
+    const ed = document.querySelector(".brand-edition");
+    const dlCard = document.getElementById("webDesktopAppCard");
+    if (bridgedBackendBase) {
+      if (ed) ed.textContent = "WEB • DESKTOP LINKED";
+      if (dlCard) dlCard.hidden = true;
+    } else {
+      if (ed) ed.textContent = "WEB STUDIO • PAGES";
+      if (dlCard) dlCard.hidden = false;
+    }
+  }
+
+  let desktopWsConnected = false;
+  function connectBridgedWebSocket() {
+    if (!bridgedBackendBase || desktopWsConnected) return;
+    desktopWsConnected = true;
+    const wsUrl = bridgedBackendBase.replace(/^http/, "ws") + "/ws";
+    const ws = new WebSocket(wsUrl);
+    ws.onmessage = (e) => {
+      try { emitWs(JSON.parse(e.data)); } catch (_) {}
+    };
+    ws.onclose = () => {
+      desktopWsConnected = false;
+      bridgedBackendBase = "";
+      syncWebSidebarUI();
+    };
+  }
+
+  async function tryProbeLocalDesktop() {
+    if (bridgedBackendBase) return true;
     const candidate = localStorage.getItem("aura_backend_url") || "http://127.0.0.1:8765";
     try {
       const ctrl = new AbortController();
@@ -78,14 +106,27 @@
       clearTimeout(t);
       if (r.ok) {
         bridgedBackendBase = candidate.replace(/\/+$/, "");
-        const ed = document.querySelector(".brand-edition");
-        if (ed) ed.textContent = "WEB • DESKTOP LINKED";
-        return;
+        syncWebSidebarUI();
+        connectBridgedWebSocket();
+        return true;
       }
     } catch (_) {}
-    const ed = document.querySelector(".brand-edition");
-    if (ed) ed.textContent = "WEB STUDIO • PAGES";
-  })();
+    syncWebSidebarUI();
+    return false;
+  }
+
+  // Probe local desktop backend on startup & re-probe cleanly if user launches Aura Studio.exe later
+  const probePromise = tryProbeLocalDesktop();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", syncWebSidebarUI);
+  } else {
+    syncWebSidebarUI();
+  }
+  setInterval(() => {
+    if (!bridgedBackendBase && document.visibilityState === "visible") {
+      tryProbeLocalDesktop();
+    }
+  }, 5000);
 
   /* ---------- Media & Image URL Resolvers for GitHub Pages ---------- */
   window.AURA_RESOLVE_IMG_URL = function (url, fallbackSvg) {
@@ -137,9 +178,7 @@
     wsSubscribers.add(onMessage);
     probePromise.then(() => {
       if (bridgedBackendBase) {
-        const wsUrl = bridgedBackendBase.replace(/^http/, "ws") + "/ws";
-        const ws = new WebSocket(wsUrl);
-        ws.onmessage = (e) => { try { onMessage(JSON.parse(e.data)); } catch (_) {} };
+        connectBridgedWebSocket();
       } else {
         setTimeout(() => onMessage({ type: "snapshot", jobs: [], stem_jobs: [] }), 60);
       }
@@ -722,26 +761,28 @@
       }
       return jsonResp({ exported });
     }
+    if (path === "/api/download-batch" && bodyObj) {
+      return jsonResp(
+        {
+          detail:
+            "[DESKTOP_REQ] Descărcarea integrală de playlist-uri/albume la calitate maximă necesită aplicația Aura Studio pentru Windows (.exe). Instaleaz-o și deschide-o pe PC — se conectează automat și la această pagină!",
+        },
+        400
+      );
+    }
     if (path === "/api/download" && bodyObj) {
       const meta = bodyObj.metadata || {};
       let srcAudioBuffer = null;
 
       if (webFiles.has(bodyObj.source_url)) {
         srcAudioBuffer = webFiles.get(bodyObj.source_url).audioBuffer;
-      } else if (meta.preview_url) {
-        try {
-          if (!decodeCtx) decodeCtx = new (window.AudioContext || window.webkitAudioContext)();
-          const r = await nativeFetch(meta.preview_url);
-          const arr = await r.arrayBuffer();
-          srcAudioBuffer = await decodeCtx.decodeAudioData(arr);
-        } catch (_) {}
       }
 
       if (!srcAudioBuffer) {
         return jsonResp(
           {
             detail:
-              "În versiunea statică GitHub Pages, descărcarea integrală YouTube/TikTok/Instagram necesită rularea Aura Studio.exe pe PC (se conectează automat la 127.0.0.1:8765!). Pentru fișiere locale și preview-uri funcționează direct în browser.",
+              "[DESKTOP_REQ] Pe GitHub Pages (browser static, fără server FFmpeg/yt-dlp și restricționat de CORS), platformele expun doar preview-uri de 30s. Pentru a descărca melodia integrală la calitate maximă (FLAC 24-bit, MP3 320kbps, Video 4K), descarcă și pornește Aura Studio (.exe) pe Windows!",
           },
           400
         );

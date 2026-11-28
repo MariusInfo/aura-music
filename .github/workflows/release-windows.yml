@@ -1,0 +1,136 @@
+name: Build Windows Installer & Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish/update"
+        required: false
+        default: "v1.0.0"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies & PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          python -m pip install -r requirements.txt "yt-dlp[default]"
+
+      - name: Download FFmpeg, FFprobe & Deno binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "stage_runtime\bin" | Out-Null
+
+          Write-Host "Downloading FFmpeg Win64 GPL static build..."
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile "ffmpeg.zip"
+          7z x "ffmpeg.zip" -o"ffmpeg_ext" -y | Out-Null
+          $ffBin = Get-ChildItem -Path "ffmpeg_ext" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $fpBin = Get-ChildItem -Path "ffmpeg_ext" -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          Copy-Item $ffBin.FullName "stage_runtime\bin\ffmpeg.exe" -Force
+          Copy-Item $fpBin.FullName "stage_runtime\bin\ffprobe.exe" -Force
+
+          Write-Host "Downloading Deno Win64 runtime for yt-dlp..."
+          Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile "deno.zip"
+          7z x "deno.zip" -o"stage_runtime\bin" -y | Out-Null
+
+          Remove-Item "ffmpeg.zip", "ffmpeg_ext", "deno.zip" -Recurse -Force
+
+      - name: Freeze Aura Studio.exe with PyInstaller
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pyinstaller --noconfirm --clean --onedir --windowed `
+            --name "Aura Studio" `
+            --icon "assets/aura_studio.ico" `
+            --collect-all webview `
+            --collect-all pythonnet `
+            --collect-all clr_loader `
+            --collect-all yt_dlp `
+            --collect-all yt_dlp_ejs `
+            --collect-all onnxruntime `
+            --collect-submodules uvicorn `
+            --collect-submodules websockets `
+            --hidden-import multipart `
+            --hidden-import python_multipart `
+            --hidden-import scipy._cyutility `
+            --hidden-import scipy.special._cdflib `
+            app/desktop_app.py
+
+          Copy-Item -Recurse -Force "static" "dist\Aura Studio\static"
+          Copy-Item -Recurse -Force "assets" "dist\Aura Studio\assets"
+          New-Item -ItemType Directory -Force -Path "dist\Aura Studio\.runtime\bin" | Out-Null
+          Copy-Item -Force "stage_runtime\bin\*" "dist\Aura Studio\.runtime\bin\"
+          Copy-Item -Force "assets\aura_studio.ico" "dist\Aura Studio\.runtime\aura_studio.ico"
+
+      - name: Smoke-test compiled Aura Studio.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $p = Start-Process -FilePath "dist\Aura Studio\Aura Studio.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            $logFile = Join-Path $env:LOCALAPPDATA "AuraStudioPro\.runtime\desktop.log"
+            if (Test-Path $logFile) { Get-Content $logFile }
+            throw "Aura Studio.exe --self-test failed with exit code $($p.ExitCode)"
+          }
+          Write-Host "Self-test passed!"
+
+      - name: Compile Inno Setup Installer & Portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "release_out" | Out-Null
+
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
+
+          Set-Content -Path "dist\Aura Studio\.portable" -Value "portable" -Encoding UTF8
+          Push-Location "dist"
+          7z a -tzip -mx=5 "..\release_out\Aura-Studio-Pro-Portable-Win64.zip" "Aura Studio" | Out-Null
+          Pop-Location
+
+          Get-ChildItem "release_out" | Format-Table Name, Length
+
+      - name: Publish to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "v1.0.0" }
+          $title = "Aura Studio Pro $tag — Windows 10/11 (64-bit)"
+          $notes = @"
+          ## Descarcă Aura Studio Pro pentru Windows 10 / 11 (64-bit)
+
+          - **Recomandat (1-Click Installer):** descarcă **`Aura-Studio-Pro-Setup.exe`** de mai jos, deschide-l și urmează pașii (nu necesită Python sau drepturi de Administrator).
+          - **Versiune Portabilă (fără instalare):** descarcă **`Aura-Studio-Pro-Portable-Win64.zip`**, dezarhivează folderul oriunde pe PC și pornește **`Aura Studio.exe`**.
+
+          > **Notă Windows SmartScreen:** Dacă apare mesajul *Windows protected your PC*, apasă **More info** (*Mai multe informații*) -> **Run anyway** (*Executare oricum*).
+          "@
+
+          $exists = $true
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) { $exists = $false }
+
+          if ($exists) {
+            gh release upload $tag "release_out\Aura-Studio-Pro-Setup.exe" "release_out\Aura-Studio-Pro-Portable-Win64.zip" --clobber
+            gh release edit $tag --title $title --notes $notes --latest
+          } else {
+            gh release create $tag "release_out\Aura-Studio-Pro-Setup.exe" "release_out\Aura-Studio-Pro-Portable-Win64.zip" --title $title --notes $notes --latest
+          }

@@ -40,6 +40,8 @@ from mutagen.oggvorbis import OggVorbis
 from mutagen.wave import WAVE
 from PIL import Image
 
+from .paths import RUNTIME_DIR
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -729,7 +731,7 @@ def _extract_yt_sync(
     cookies_browser: str = "",
 ) -> dict[str, Any]:
     clean_url = re.sub(r"instagram\.com/reels/", "instagram.com/reel/", url, flags=re.IGNORECASE)
-    cookies_txt = Path(__file__).resolve().parent.parent / ".runtime" / "cookies.txt"
+    cookies_txt = RUNTIME_DIR / "cookies.txt"
 
     opts: dict[str, Any] = {
         "quiet": True,

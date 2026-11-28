@@ -17,14 +17,13 @@ from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
 from .metadata_engine import embed_rich_metadata
+from .paths import BIN_DIR, ROOT_DIR, RUNTIME_DIR
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-BIN_DIR = ROOT_DIR / ".runtime" / "bin"
 FFMPEG_EXE = BIN_DIR / "ffmpeg.exe"
 FFPROBE_EXE = BIN_DIR / "ffprobe.exe"
-IR_WAV_PATH = ROOT_DIR / ".runtime" / "studio_hall_ir.wav"
-VINYL_WAV_PATH = ROOT_DIR / ".runtime" / "lofi_vinyl_loop.wav"
-CUSTOM_PRESETS_FILE = ROOT_DIR / ".runtime" / "fx_presets.json"
+IR_WAV_PATH = RUNTIME_DIR / "studio_hall_ir.wav"
+VINYL_WAV_PATH = RUNTIME_DIR / "lofi_vinyl_loop.wav"
+CUSTOM_PRESETS_FILE = RUNTIME_DIR / "fx_presets.json"
 
 EQ_FREQS = (60, 250, 1000, 4000, 12000)
 

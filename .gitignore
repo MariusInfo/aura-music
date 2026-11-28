@@ -7,6 +7,11 @@ __pycache__/
 
 # User downloads & temporary staged media
 downloads/
+build/
+dist/
+release_out/
+stage_runtime/
+*.spec
 *.tmp_*
 *.log
 cookies.txt

@@ -9,12 +9,12 @@ import time
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-BIN_DIR = ROOT / ".runtime" / "bin"
-ICO_PATH = ROOT / ".runtime" / "aura_studio.ico"
-os.environ["PATH"] = f"{BIN_DIR}{os.pathsep}{os.environ.get('PATH', '')}"
+if not getattr(sys, "frozen", False):
+    _dev_root = Path(__file__).resolve().parent.parent
+    if str(_dev_root) not in sys.path:
+        sys.path.insert(0, str(_dev_root))
+
+from app.paths import BIN_DIR, ICO_PATH, RUNTIME_DIR  # noqa: E402
 
 WINDOW_TITLE = "AURA STUDIO PRO — Convertor Universal • Music Player • AI Stems & Efecte"
 APP_ID = "AuraStudio.Pro.DesktopConverter.2"
@@ -80,7 +80,8 @@ def wait_for_backend(port: int) -> None:
 
 
 def main() -> None:
-    log_path = ROOT / ".runtime" / "desktop.log"
+    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = RUNTIME_DIR / "desktop.log"
     if sys.stdout is None or sys.stderr is None:
         lf = open(log_path, "a", encoding="utf-8")
         sys.stdout = lf
@@ -96,6 +97,20 @@ def main() -> None:
     server_thread = threading.Thread(target=start_backend, args=(port,), daemon=True)
     server_thread.start()
     wait_for_backend(port)
+
+    if "--self-test" in sys.argv:
+        import onnxruntime  # noqa: F401
+        import webview as _wv  # noqa: F401
+        import yt_dlp  # noqa: F401
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=3.0) as r:
+            assert r.status == 200
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3.0) as r:
+            assert r.status == 200
+        assert (BIN_DIR / "ffmpeg.exe").exists(), f"Missing ffmpeg in {BIN_DIR}"
+        (RUNTIME_DIR / "selftest_ok.txt").write_text("SELF_TEST_OK\n", encoding="utf-8")
+        print("SELF_TEST_OK")
+        os._exit(0)
 
     import webview
 

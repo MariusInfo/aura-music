@@ -22,10 +22,10 @@ from .audio_fx import (
 )
 from .converter_engine import load_settings, sanitize_filename
 from .metadata_engine import embed_rich_metadata
+from .paths import ROOT_DIR, RUNTIME_DIR
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-MODELS_DIR = ROOT_DIR / ".runtime" / "models"
-STEMS_CACHE_DIR = ROOT_DIR / ".runtime" / "stems_cache"
+MODELS_DIR = RUNTIME_DIR / "models"
+STEMS_CACHE_DIR = RUNTIME_DIR / "stems_cache"
 UVR_RELEASE_BASE = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models"
 
 # Exact verified UVR5 MDX-Net ONNX specifications

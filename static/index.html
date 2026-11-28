@@ -97,6 +97,33 @@
       </nav>
 
       <div class="sidebar-bottom">
+        <div class="web-app-dl-card" id="webDesktopAppCard" hidden>
+          <div class="wad-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+            </svg>
+            <span>WINDOWS 10 / 11</span>
+          </div>
+          <div class="wad-sub">Pentru descărcări integrale FLAC 24-bit, MP3 320kbps, 4K &amp; AI GPU</div>
+          <a
+            class="web-dl-cta"
+            href="https://github.com/MariusInfo/aura-studio/releases/latest/download/Aura-Studio-Pro-Setup.exe"
+            target="_blank"
+            rel="noopener"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/>
+            </svg>
+            <span>Descarcă Aplicația (.exe)</span>
+          </a>
+          <a
+            class="wad-alt-link"
+            href="https://github.com/MariusInfo/aura-studio/releases/latest"
+            target="_blank"
+            rel="noopener"
+          >Vezi și versiunea portabilă (.zip)</a>
+        </div>
+
         <div class="preset-readout">
           <div class="pr-head">
             <span class="led-dot"></span>
@@ -176,6 +203,15 @@
         <div class="error-strip" id="errorBanner" hidden>
           <span id="errorText"></span>
           <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+            <a
+              class="bar-btn primary"
+              id="btnErrorDownloadExe"
+              href="https://github.com/MariusInfo/aura-studio/releases/latest/download/Aura-Studio-Pro-Setup.exe"
+              target="_blank"
+              rel="noopener"
+              hidden
+              style="text-decoration:none"
+            >Descarcă Aura Studio (.exe)</a>
             <button type="button" class="bar-btn primary" id="btnErrorConnectIg" hidden>Conectează Instagram</button>
             <button type="button" class="icon-btn" id="btnDismissError">✕</button>
           </div>

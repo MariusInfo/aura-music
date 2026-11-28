@@ -1050,10 +1050,13 @@ async function handleAnalyze(rawInput) {
 }
 
 function showError(msg) {
-  const isIgAuth = String(msg || "").includes("[IG_AUTH]");
-  const cleanMsg = String(msg || "").replace("[IG_AUTH]", "").trim();
+  const raw = String(msg || "");
+  const isIgAuth = raw.includes("[IG_AUTH]");
+  const isDesktopReq = raw.includes("[DESKTOP_REQ]");
+  const cleanMsg = raw.replace("[IG_AUTH]", "").replace("[DESKTOP_REQ]", "").trim();
   $("errorText").textContent = cleanMsg;
   $("btnErrorConnectIg").hidden = !isIgAuth;
+  if ($("btnErrorDownloadExe")) $("btnErrorDownloadExe").hidden = !isDesktopReq;
   $("errorBanner").hidden = false;
 }
 
@@ -1417,6 +1420,8 @@ async function triggerMasterDownload() {
       if (d.jobs[0]) state.latestInlineJobId = d.jobs[0].id;
       renderQueue();
       showToast(`Pornit: ${d.jobs.length} piese la ${fmt.toUpperCase()} (${qual})`);
+    } else {
+      showError(d.detail || "Nu s-a putut porni descărcarea lotului.");
     }
     return;
   }
@@ -1449,6 +1454,8 @@ async function triggerMasterDownload() {
     renderQueue();
     updateInlineJobStrip(d.job);
     showToast(`Conversie pornită: ${fmt.toUpperCase()} • ${qual}`);
+  } else {
+    showError(d.detail || "Nu s-a putut porni descărcarea.");
   }
 }
 
