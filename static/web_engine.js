@@ -967,6 +967,24 @@
     if (path === "/api/jobs") {
       return jsonResp({ jobs: [], ok: true });
     }
+    if (path.startsWith("/api/spotify/")) {
+      if (path === "/api/spotify/status") {
+        return jsonResp({
+          connected: false,
+          client_id: "",
+          redirect_uri: "http://127.0.0.1:8765/api/spotify/callback",
+          is_web_pages: true,
+          user: null,
+        });
+      }
+      return jsonResp(
+        {
+          detail:
+            "Conectarea oficială Spotify Live necesită aplicația Aura Studio (.exe) pornită pe Windows (pentru callback local 127.0.0.1:8765).",
+        },
+        400
+      );
+    }
     if (path === "/api/app/version" || path === "/api/app/update-status" || path === "/api/app/check-update") {
       return jsonResp({
         current_version: "Web",

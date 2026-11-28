@@ -12,7 +12,7 @@ from typing import Any, Optional
 import httpx
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -55,6 +55,7 @@ from .stem_engine import (
     get_active_compute_device,
     stem_manager,
 )
+from .spotify_oauth import spotify_session
 from .updater import updater
 from .version import APP_VERSION
 
@@ -199,6 +200,28 @@ class PlaylistCoversRequest(BaseModel):
     track_ids: list[str] = Field(default_factory=list)
 
 
+class SpotifyLoginRequest(BaseModel):
+    client_id: str
+    redirect_uri: Optional[str] = None
+
+
+class SpotifyPlayRequest(BaseModel):
+    device_id: str = ""
+    uris: list[str] = Field(default_factory=list)
+    context_uri: str = ""
+    offset_uri: str = ""
+
+
+class SpotifyLikeRequest(BaseModel):
+    track_id: str
+    like: bool = True
+
+
+class SpotifyTransferRequest(BaseModel):
+    device_id: str
+    play: bool = False
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {
@@ -227,6 +250,147 @@ async def api_app_check_update() -> dict[str, Any]:
 @app.post("/api/app/install-update")
 async def api_app_install_update() -> dict[str, Any]:
     return await updater.start_install()
+
+
+# ==================== OFFICIAL SPOTIFY LIVE (OAUTH PKCE + WEB API + SDK) ====================
+def _spotify_redirect_uri(request: Request) -> str:
+    port = request.url.port or 8765
+    return f"http://127.0.0.1:{port}/api/spotify/callback"
+
+
+@app.get("/api/spotify/status")
+async def api_spotify_status(request: Request) -> dict[str, Any]:
+    return spotify_session.get_public_status(_spotify_redirect_uri(request))
+
+
+@app.post("/api/spotify/login")
+async def api_spotify_login(req: SpotifyLoginRequest, request: Request) -> dict[str, Any]:
+    redir = (req.redirect_uri or "").strip() or _spotify_redirect_uri(request)
+    try:
+        return spotify_session.start_oauth(req.client_id, redir, open_browser=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/callback")
+async def api_spotify_callback(
+    code: str = Query(""),
+    state: str = Query(""),
+    error: str = Query(""),
+):
+    if error:
+        return HTMLResponse(
+            f"""<!doctype html><html lang="ro"><body style="background:#080a0f;color:#f8fafc;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0">
+            <div style="text-align:center;max-width:440px;padding:32px;border-radius:16px;background:#10141f;border:1px solid #ef4444">
+            <h2 style="color:#f87171;margin:0 0 10px">Autorizare anulată</h2>
+            <p style="color:#94a3b8;font-size:14px">Spotify a returnat: {error}. Poți închide această pagină.</p>
+            </div></body></html>""",
+            status_code=400,
+        )
+    try:
+        info = await spotify_session.handle_callback(code, state)
+        uname = (info.get("user") or {}).get("display_name") or "Spotify"
+        return HTMLResponse(
+            f"""<!doctype html><html lang="ro"><body style="background:#080a0f;color:#f8fafc;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0">
+            <div style="text-align:center;max-width:440px;padding:34px;border-radius:18px;background:#10141f;border:1px solid #1db954;box-shadow:0 0 40px rgba(29,185,84,0.22)">
+            <h2 style="color:#34d399;margin:0 0 10px">Conectat la Spotify!</h2>
+            <p style="color:#cbd5e1;font-size:14px;line-height:1.5">Bun venit, <strong>{uname}</strong>! Contul tău este conectat în <strong>Aura Studio Pro</strong>.<br>Poți închide această fereastră și reveni în aplicație.</p>
+            <script>setTimeout(()=>window.close(), 1800);</script>
+            </div></body></html>"""
+        )
+    except Exception as exc:
+        return HTMLResponse(
+            f"""<!doctype html><html lang="ro"><body style="background:#080a0f;color:#f8fafc;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0">
+            <div style="text-align:center;max-width:460px;padding:32px;border-radius:16px;background:#10141f;border:1px solid #ef4444">
+            <h2 style="color:#f87171;margin:0 0 10px">Eroare conectare Spotify</h2>
+            <p style="color:#94a3b8;font-size:13px">{exc}</p>
+            </div></body></html>""",
+            status_code=400,
+        )
+
+
+@app.post("/api/spotify/disconnect")
+async def api_spotify_disconnect() -> dict[str, Any]:
+    spotify_session.disconnect()
+    return {"ok": True}
+
+
+@app.get("/api/spotify/token")
+async def api_spotify_token() -> dict[str, Any]:
+    try:
+        tok = await spotify_session.get_valid_token()
+        return {"access_token": tok}
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+
+
+@app.get("/api/spotify/home")
+async def api_spotify_home() -> dict[str, Any]:
+    try:
+        return await spotify_session.get_home_feed()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/playlists")
+async def api_spotify_playlists() -> dict[str, Any]:
+    try:
+        return {"playlists": await spotify_session.get_playlists()}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/playlist/{playlist_id}")
+async def api_spotify_playlist_detail(playlist_id: str) -> dict[str, Any]:
+    try:
+        return await spotify_session.get_playlist_full(playlist_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/liked")
+async def api_spotify_liked(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=50)) -> dict[str, Any]:
+    try:
+        return await spotify_session.get_liked_tracks(limit=limit, offset=offset)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/search")
+async def api_spotify_search(q: str = Query(..., min_length=1)) -> dict[str, Any]:
+    try:
+        return await spotify_session.search_catalog(q)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/like")
+async def api_spotify_like(req: SpotifyLikeRequest) -> dict[str, Any]:
+    try:
+        return await spotify_session.toggle_like(req.track_id, req.like)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/play")
+async def api_spotify_play(req: SpotifyPlayRequest) -> dict[str, Any]:
+    try:
+        return await spotify_session.play_on_device(
+            device_id=req.device_id,
+            uris=req.uris or None,
+            context_uri=req.context_uri,
+            offset_uri=req.offset_uri,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/transfer")
+async def api_spotify_transfer(req: SpotifyTransferRequest) -> dict[str, Any]:
+    try:
+        return await spotify_session.transfer_device(req.device_id, req.play)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/analyze")

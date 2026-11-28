@@ -56,6 +56,17 @@
           <span class="playing-eq-dot" id="navPlayingDot" hidden></span>
         </button>
 
+        <button type="button" class="nav-item" data-view="spotify" id="navSpotify">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="M7.5 10.2c3-.9 6.6-.6 9.3.9"/>
+            <path d="M8.3 13.3c2.4-.7 5.2-.5 7.3.7"/>
+            <path d="M9.1 16.2c1.8-.5 3.9-.3 5.5.6"/>
+          </svg>
+          <span>Spotify Live</span>
+          <span class="playing-eq-dot" id="navSpotifyDot" hidden></span>
+        </button>
+
         <button type="button" class="nav-item" data-view="fx" id="navFx">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
             <path d="M2 12h3l3-8 4 16 3-8h7"/>
@@ -1138,6 +1149,196 @@
         </div>
       </section>
 
+      <!-- ==================== VIEW SPOTIFY LIVE (OFFICIAL PREMIUM SDK) ==================== -->
+      <section class="view-pane" id="viewSpotify" hidden>
+        <!-- Setup & Client ID Tutorial Gate -->
+        <div class="bento-card sp-auth-card" id="spAuthGate">
+          <div class="sp-auth-hero">
+            <div class="sp-logo-orb">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"/>
+                <path d="M7.2 10.1c3.2-.95 7-.65 9.8.95"/>
+                <path d="M8.1 13.2c2.5-.7 5.5-.5 7.7.75"/>
+                <path d="M9 16.2c1.9-.5 4.1-.35 5.8.6"/>
+              </svg>
+            </div>
+            <div>
+              <div class="sp-req-pill">NECESITĂ CONT SPOTIFY PREMIUM • WEB PLAYBACK SDK OFICIAL</div>
+              <h2>Ascultă direct din contul tău Spotify în Aura Studio</h2>
+              <p>Conectează-ți contul prin OAuth oficial (fără să introduci parola aici). Vei avea acces la <strong>Melodii Apreciate</strong>, toate <strong>Playlist-urile tale (inclusiv private &amp; &gt;100 piese)</strong>, <strong>Căutare Spotify</strong>, redare directă și <strong>Descărcare 1-Click</strong>.</p>
+            </div>
+          </div>
+
+          <div class="sp-setup-grid">
+            <div class="sp-tutorial-box">
+              <div class="sp-tut-head">
+                <span>Tutorial Rapid — Cum obții gratuit Client ID (1 minut)</span>
+                <a class="mini-btn primary-accent" href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener" style="text-decoration:none">Deschide Spotify Dashboard</a>
+              </div>
+              <ol class="sp-tut-steps">
+                <li>Intră pe <strong>Spotify Developer Dashboard</strong>, loghează-te cu contul tău Spotify Premium și apasă <strong>Create app</strong>.</li>
+                <li>La <strong>App name</strong> scrie <code>Aura Studio Pro</code>, iar la <strong>App description</strong> scrie <code>Personal desktop player</code>.</li>
+                <li>
+                  La <strong>Redirect URIs</strong> adaugă exact adresa de mai jos și apasă <strong>Add</strong>:
+                  <div class="sp-redir-copy-row">
+                    <code id="spRedirectUriText">http://127.0.0.1:8765/api/spotify/callback</code>
+                    <button type="button" class="mini-btn" id="btnSpCopyRedirect">Copiază URI</button>
+                  </div>
+                </li>
+                <li>Bifează <strong>Web API</strong> și <strong>Web Playback SDK</strong>, acceptă termenii și apasă <strong>Save</strong>.</li>
+                <li>Apasă pe <strong>Settings</strong> (dreapta sus), copiază <strong>Client ID</strong> și lipește-l în câmpul din dreapta.</li>
+              </ol>
+            </div>
+
+            <div class="sp-connect-box">
+              <h3>Conectare Cont Spotify</h3>
+              <p class="sp-connect-note">Aplicația folosește <strong>OAuth 2.0 PKCE</strong> (nu ai nevoie de Client Secret). Token-ul se salvează local pe PC-ul tău și se reînnoiește automat.</p>
+
+              <div class="inp-cell">
+                <label for="spClientIdInput">Spotify Client ID</label>
+                <input type="text" id="spClientIdInput" placeholder="ex: 8f3b2c1a9d4e5f6a7b8c9d0e1f2a3b4c" spellcheck="false" />
+              </div>
+
+              <button type="button" class="sp-connect-btn" id="btnSpConnect">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                  <circle cx="12" cy="12" r="10"/>
+                  <path d="M7.5 10.2c3-.9 6.6-.6 9.3.9"/>
+                  <path d="M8.3 13.3c2.4-.7 5.2-.5 7.3.7"/>
+                  <path d="M9.1 16.2c1.8-.5 3.9-.3 5.5.6"/>
+                </svg>
+                <span id="spConnectBtnLabel">Conectează Contul Spotify</span>
+              </button>
+
+              <div class="sp-auth-status" id="spAuthStatusText"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Connected Official Spotify Workspace -->
+        <div class="sp-workspace" id="spWorkspace" hidden>
+          <div class="sp-shell">
+            <!-- Left Spotify Library Column -->
+            <div class="bento-card sp-lib-pane">
+              <div class="sp-user-card">
+                <img id="spUserAvatar" class="sp-user-avatar" src="" alt="" />
+                <div class="sp-user-meta">
+                  <div class="sp-user-name" id="spUserName">Utilizator Spotify</div>
+                  <span class="sp-plan-badge" id="spPlanBadge">PREMIUM</span>
+                </div>
+                <button type="button" class="icon-btn danger-hover" id="btnSpDisconnect" title="Deconectează contul Spotify">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="sp-quick-nav">
+                <button type="button" class="sp-nav-btn active" id="btnSpTabHome">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                  <span>Acasă &amp; Recente</span>
+                </button>
+                <button type="button" class="sp-nav-btn" id="btnSpTabLiked">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+                  <span>Melodii Apreciate</span>
+                </button>
+                <button type="button" class="sp-nav-btn" id="btnSpTabSearch">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  <span>Caută pe Spotify</span>
+                </button>
+              </div>
+
+              <div class="sp-pl-divider">
+                <span>PLAYLIST-URILE TALE</span>
+                <button type="button" class="icon-btn" id="btnSpRefreshLib" title="Reîncarcă biblioteca">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                </button>
+              </div>
+
+              <div class="sp-playlists-scroll" id="spPlaylistsList"></div>
+            </div>
+
+            <!-- Right Spotify Content Stage -->
+            <div class="bento-card sp-main-pane">
+              <div class="sp-free-warn" id="spFreeAccountWarn" hidden>
+                Contul conectat este Spotify Free — redarea directă prin Web Playback SDK cere Spotify Premium, însă poți explora biblioteca și trimite orice melodie/playlist în Convertor.
+              </div>
+
+              <form class="sp-search-bar" id="spSearchForm" hidden>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="spSearchInput" placeholder="Caută melodii, artiști sau playlist-uri pe Spotify..." />
+                <button type="submit" class="mini-btn primary-accent">Caută</button>
+              </form>
+
+              <div class="sp-content-hero" id="spContentHero">
+                <img id="spHeroCover" class="sp-hero-cover" src="" alt="" />
+                <div class="sp-hero-meta">
+                  <span class="sp-hero-type" id="spHeroType">SPOTIFY LIVE</span>
+                  <h2 id="spHeroTitle">Acasă &amp; Ascultate Recent</h2>
+                  <p id="spHeroSub">Redare oficială direct din contul tău Spotify</p>
+                  <div class="sp-hero-actions">
+                    <button type="button" class="sp-play-all-btn" id="btnSpPlayAll">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      <span>Redă Tot</span>
+                    </button>
+                    <button type="button" class="bar-btn subtle" id="btnSpSendToConverter" hidden>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>
+                      <span>Descarcă tot în Convertor</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sp-tracks-scroll" id="spTracksContainer">
+                <div class="empty-box">Se încarcă biblioteca ta Spotify...</div>
+              </div>
+
+              <div class="sp-load-more-row" id="spLoadMoreRow" hidden>
+                <button type="button" class="bar-btn subtle" id="btnSpLoadMoreLiked">Încarcă mai multe melodii apreciate</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dedicated Spotify Live Player Bar -->
+          <div class="sp-player-bar" id="spPlayerBar">
+            <div class="sp-pb-left">
+              <img id="spNowCover" class="sp-now-cov" src="" alt="" />
+              <div class="sp-now-meta">
+                <div class="sp-now-title" id="spNowTitle">Nicio melodie pe Spotify</div>
+                <div class="sp-now-artist" id="spNowArtist">Apasă pe o piesă pentru redare directă</div>
+              </div>
+              <button type="button" class="icon-btn" id="btnSpNowDownload" title="Descarcă această piesă în Convertor" hidden>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>
+              </button>
+            </div>
+
+            <div class="sp-pb-center">
+              <div class="sp-pb-controls">
+                <button type="button" class="mp-ctrl-btn" id="btnSpPrev" title="Anterioara">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.2"/></svg>
+                </button>
+                <button type="button" class="sp-main-play-btn" id="btnSpTogglePlay" title="Play / Pause">
+                  <svg id="spIconPlay" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+                  <svg id="spIconPause" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                </button>
+                <button type="button" class="mp-ctrl-btn" id="btnSpNext" title="Următoarea">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.2"/></svg>
+                </button>
+              </div>
+              <div class="sp-pb-seek">
+                <span class="dp-time" id="spCurTime">0:00</span>
+                <input type="range" class="pro-range" id="spSeekRange" min="0" max="100" value="0" step="0.2" />
+                <span class="dp-time align-right" id="spDurTime">0:00</span>
+              </div>
+            </div>
+
+            <div class="sp-pb-right">
+              <span class="sp-device-pill" id="spDeviceStatus">Se pornește SDK...</span>
+              <input type="range" class="pro-range sp-vol-range" id="spVolRange" min="0" max="1" step="0.02" value="0.85" />
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== VIEW SEARCH ==================== -->
       <section class="view-pane" id="viewSearch" hidden>
         <div class="pane-head">
@@ -1295,7 +1496,7 @@
           <label>Versiune & Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Studio Pro v1.3.0</strong>
+              <strong id="settingsAppVersion">Aura Studio Pro v1.4.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">
@@ -1360,5 +1561,6 @@
   <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
   <script src="./web_engine.js"></script>
   <script src="./app.js"></script>
+  <script src="./spotify_live.js"></script>
 </body>
 </html>

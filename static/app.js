@@ -231,6 +231,9 @@ function stopAllAudioExcept(activeEngine = "none") {
     $("btnDlFxLivePreview").classList.remove("playing");
     $("dlPreviewBtnText").textContent = "Preview cu Efecte";
   }
+  if (activeEngine !== "spotifySdk" && typeof window.pauseSpotifyLiveSdk === "function") {
+    window.pauseSpotifyLiveSdk();
+  }
 
   syncMiniPlayerVisibility();
 }
@@ -244,9 +247,10 @@ function syncMiniPlayerVisibility() {
   // Show green indicator dot on sidebar Music Player tab when playing
   $("navPlayingDot").hidden = !playerPlaying;
 
-  // NEVER show bottom Mini-Player when on the full Music Player view, or when FX/Stem deck is actively playing
+  // NEVER show bottom Mini-Player when on the full Music Player or Spotify Live view, or when FX/Stem deck is actively playing
   const hideForActiveDeck =
     state.activeView === "player" ||
+    state.activeView === "spotify" ||
     (state.activeView === "fx" && (fxPlaying || !playerPlaying)) ||
     (state.activeView === "stems" && (state.stemPlaying || !playerPlaying));
 
@@ -257,7 +261,7 @@ function syncMiniPlayerVisibility() {
 
 function switchView(viewName) {
   state.activeView = viewName;
-  const allViews = ["studio", "player", "fx", "stems", "search", "queue", "library"];
+  const allViews = ["studio", "player", "spotify", "fx", "stems", "search", "queue", "library"];
   for (const v of allViews) {
     const pane = $(`view${v.charAt(0).toUpperCase() + v.slice(1)}`);
     const btn = $(`nav${v.charAt(0).toUpperCase() + v.slice(1)}`);
@@ -274,6 +278,9 @@ function switchView(viewName) {
   if (viewName === "fx") requestAnimationFrame(drawFxWaveform);
   if (viewName === "stems") requestAnimationFrame(drawStemsWaveform);
   if (viewName === "player") loadPlayerLibrary(false);
+  if (viewName === "spotify" && typeof window.onOpenSpotifyLiveTab === "function") {
+    window.onOpenSpotifyLiveTab();
+  }
 }
 
 /* ==================== HELPERS & SUBTLE AMBIENT SHADER ==================== */
@@ -368,6 +375,7 @@ function muffledPctToHz(pct) {
 const VIEW_THEMES = {
   studio:  { c1: [99, 102, 241],  c2: [139, 92, 246] },  // Studio Electric Indigo
   player:  { c1: [6, 182, 212],   c2: [59, 130, 246] },  // Midnight Ocean Cyan
+  spotify: { c1: [29, 185, 84],   c2: [16, 185, 129] },  // Official Spotify Emerald Glow
   fx:      { c1: [168, 85, 247],  c2: [236, 72, 153] },  // Synthwave Neon Violet/Pink
   stems:   { c1: [16, 185, 129],  c2: [20, 184, 166] },  // Neural Matrix Emerald
   search:  { c1: [244, 63, 94],   c2: [251, 146, 60] },  // Crimson/Amber Discovery
@@ -3135,7 +3143,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fxAudio.addEventListener("play", () => stopAllAudioExcept("fxStudio"));
 
   // Sidebar navigation
-  for (const v of ["studio", "player", "fx", "stems", "search", "queue", "library"]) {
+  for (const v of ["studio", "player", "spotify", "fx", "stems", "search", "queue", "library"]) {
     const navBtn = $(`nav${v.charAt(0).toUpperCase() + v.slice(1)}`);
     if (navBtn) navBtn.onclick = () => switchView(v);
   }

@@ -87,9 +87,12 @@ def main() -> None:
         sys.stdout = lf
         sys.stderr = lf
 
+    _mutex_handle = None
     if os.name == "nt":
         try:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+            # Named mutex so Inno Setup knows cleanly when Aura Studio has fully exited during updates
+            _mutex_handle = ctypes.windll.kernel32.CreateMutexW(None, False, "AuraStudioProSingleInstanceMutex")
         except Exception:
             pass
 
@@ -114,6 +117,10 @@ def main() -> None:
 
     import webview
 
+    # Store Edge WebView2 cache inside LOCALAPPDATA runtime (never inside install dir!) so updates never lock DLLs
+    wv_storage = RUNTIME_DIR / "webview2"
+    wv_storage.mkdir(parents=True, exist_ok=True)
+
     win = webview.create_window(
         WINDOW_TITLE,
         url=f"http://127.0.0.1:{port}",
@@ -124,7 +131,12 @@ def main() -> None:
         text_select=False,
     )
     win.events.shown += lambda: apply_windows_dark_chrome(win)
-    webview.start(gui="edgechromium", debug=False)
+    webview.start(gui="edgechromium", debug=False, private_mode=False, storage_path=str(wv_storage))
+    if _mutex_handle and os.name == "nt":
+        try:
+            ctypes.windll.kernel32.CloseHandle(_mutex_handle)
+        except Exception:
+            pass
     os._exit(0)
 
 

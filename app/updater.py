@@ -240,34 +240,49 @@ class AppUpdater:
                         subprocess.Popen(["explorer.exe", f"/select,{str(dest_file)}"])
                     return
 
-                # Installed Windows .exe mode: hand off silently to Inno Setup and auto-restart
+                # Installed Windows .exe mode: hand off cleanly to a PowerShell updater in %TEMP%
+                # - Runs from %TEMP% so it NEVER locks the install directory
+                # - Waits for Aura Studio.exe + WebView2 handles to completely exit
+                # - Shows the visible Inno Setup progress bar (/SILENT, NO hidden window!) so the user sees progress
+                # - Guarantees Aura Studio.exe relaunches cleanly once installation finishes
                 exe_path = Path(sys.executable).resolve()
                 install_dir = exe_path.parent
                 pid = os.getpid()
-                bat_path = dest_dir / "apply_update.bat"
+                ps1_path = dest_dir / "apply_update.ps1"
 
-                bat_content = (
-                    "@echo off\r\n"
-                    "setlocal\r\n"
-                    f'set "TARGET_PID={pid}"\r\n'
-                    "for /L %%i in (1,1,30) do (\r\n"
-                    '  tasklist /FI "PID eq %TARGET_PID%" 2>NUL | find /I "%TARGET_PID%" >NUL\r\n'
-                    "  if errorlevel 1 goto :run_setup\r\n"
-                    "  ping 127.0.0.1 -n 2 >NUL\r\n"
-                    ")\r\n"
-                    ":run_setup\r\n"
-                    f'start "" /wait "{dest_file}" /SILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS /DIR="{install_dir}"\r\n'
-                    f'start "" "{exe_path}"\r\n'
-                    f'del /f /q "{dest_file}" >NUL 2>&1\r\n'
+                def _ps_esc(s: str) -> str:
+                    return s.replace("'", "''")
+
+                ps1_content = (
+                    "$ErrorActionPreference = 'SilentlyContinue'\n"
+                    f"$targetPid = {pid}\n"
+                    f"$setupExe = '{_ps_esc(str(dest_file))}'\n"
+                    f"$installDir = '{_ps_esc(str(install_dir))}'\n"
+                    f"$appExe = '{_ps_esc(str(exe_path))}'\n"
+                    "Wait-Process -Id $targetPid -Timeout 15\n"
+                    "Start-Sleep -Milliseconds 1800\n"
+                    "# Ensure no stray Aura Studio process holds DLL locks before wiping _internal\n"
+                    "Get-Process -Name 'Aura Studio' | Stop-Process -Force\n"
+                    "Start-Sleep -Milliseconds 800\n"
+                    "$setupArgs = @('/SILENT', '/NORESTART', '/SP-', '/CLOSEAPPLICATIONS', \"/DIR=`\"$installDir`\"\")\n"
+                    "$proc = Start-Process -FilePath $setupExe -ArgumentList $setupArgs -WorkingDirectory $env:TEMP -PassThru\n"
+                    "if ($proc) { $proc.WaitForExit() }\n"
+                    "Start-Sleep -Milliseconds 900\n"
+                    "# Relaunch Aura Studio.exe if Inno [Run] didn't already start it\n"
+                    "$running = Get-Process -Name 'Aura Studio'\n"
+                    "if (-not $running -and (Test-Path $appExe)) {\n"
+                    "  Start-Process -FilePath $appExe -WorkingDirectory $installDir\n"
+                    "}\n"
+                    "Remove-Item -Path $setupExe -Force\n"
                 )
-                bat_path.write_text(bat_content, encoding="utf-8")
+                ps1_path.write_text(ps1_content, encoding="utf-8")
 
                 self.state.update(
                     {
                         "status": "installing",
                         "progress": 100.0,
                         "downloaded_path": str(dest_file),
-                        "stage": f"Se instalează v{latest_ver}... aplicația va reporni automat.",
+                        "stage": f"Se pornește instalarea v{latest_ver}... aplicația va reporni automat.",
                     }
                 )
                 self._emit()
@@ -279,11 +294,21 @@ class AppUpdater:
                     | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                 )
                 subprocess.Popen(
-                    ["cmd.exe", "/c", str(bat_path)],
+                    [
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-File",
+                        str(ps1_path),
+                    ],
+                    cwd=str(dest_dir),
                     creationflags=flags,
                     close_fds=True,
                 )
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.35)
                 os._exit(0)
             except Exception as exc:
                 self.state.update(
