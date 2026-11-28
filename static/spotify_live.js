@@ -6,15 +6,21 @@
     user: null,
     player: null,
     deviceId: "",
+    activeDeviceName: "Aura Studio Pro",
     sdkReady: false,
     sdkLoaded: false,
     isPlaying: false,
+    shuffle: false,
+    repeatMode: "off", // off | context | track
     positionMs: 0,
     durationMs: 0,
     lastSyncTs: 0,
     currentTrack: null,
+    lastLyricsTrackId: "",
+    parsedLyrics: [],
+    drawerTab: "", // "" | lyrics | queue | friends
     playlists: [],
-    activeTab: "home", // home | liked | search | playlist:<id>
+    activeTab: "home", // home | liked | search | playlist:<id> | album:<id>
     currentTracks: [],
     currentCollectionObj: null,
     likedOffset: 0,
@@ -25,6 +31,7 @@
 
   const SVG_HEART_OFF = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
   const SVG_HEART_ON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
+  const SVG_QUEUE_ADD = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
   const SVG_DL_MINI = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>`;
 
   function el(id) {
@@ -41,12 +48,183 @@
     if (dot) dot.hidden = !playing;
   }
 
+  function syncShuffleRepeatUI() {
+    if (el("btnSpShuffle")) el("btnSpShuffle").classList.toggle("active", Boolean(sp.shuffle));
+    if (el("btnSpRepeat")) el("btnSpRepeat").classList.toggle("active", sp.repeatMode !== "off");
+    if (el("spRepOneDot")) el("spRepOneDot").hidden = sp.repeatMode !== "track";
+  }
+
   window.pauseSpotifyLiveSdk = function () {
     if (sp.player && sp.isPlaying) {
       sp.player.pause().catch(() => {});
       setSpPlayIcons(false);
     }
   };
+
+  function updateSpLyricsHighlight(curSec) {
+    if (!sp.parsedLyrics.length || sp.drawerTab !== "lyrics") return;
+    let activeIdx = -1;
+    for (let i = 0; i < sp.parsedLyrics.length; i++) {
+      if (curSec + 0.2 >= sp.parsedLyrics[i].time) activeIdx = i;
+      else break;
+    }
+    const nodes = el("spLyricsContainer").querySelectorAll(".k-line");
+    nodes.forEach((n, idx) => {
+      const act = idx === activeIdx;
+      if (act && !n.classList.contains("active")) {
+        n.classList.add("active");
+        n.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (!act) {
+        n.classList.remove("active");
+      }
+    });
+  }
+
+  async function loadLyricsForCurrentSpotifyTrack(tr) {
+    if (!tr || !tr.title) return;
+    const key = tr.id || `${tr.artist}_${tr.title}`;
+    if (sp.lastLyricsTrackId === key) return;
+    sp.lastLyricsTrackId = key;
+    const box = el("spLyricsContainer");
+    if (!box) return;
+    box.innerHTML = `<div class="mp-lyrics-empty">Se caută versurile pentru ${tr.title}...</div>`;
+    try {
+      const qs = new URLSearchParams({
+        artist: tr.artist || "",
+        title: tr.title || "",
+        duration: String(Math.round((sp.durationMs || 0) / 1000)),
+      });
+      const r = await fetch(`/api/spotify/lyrics?${qs.toString()}`);
+      const d = await r.json();
+      sp.parsedLyrics = typeof parseLrcLyrics === "function" ? parseLrcLyrics(d.synced || "") : [];
+      box.innerHTML = "";
+      if (sp.parsedLyrics.length) {
+        sp.parsedLyrics.forEach((ln) => {
+          const div = document.createElement("div");
+          div.className = "k-line";
+          div.textContent = ln.text;
+          div.onclick = () => {
+            if (sp.player) {
+              const ms = Math.round(ln.time * 1000);
+              sp.positionMs = ms;
+              sp.lastSyncTs = Date.now();
+              sp.player.seek(ms).catch(() => {});
+            }
+          };
+          box.appendChild(div);
+        });
+      } else if (d.plain) {
+        for (const ln of d.plain.split(/\r?\n/)) {
+          const div = document.createElement("div");
+          div.className = "k-line active";
+          div.style.fontSize = "0.86rem";
+          div.textContent = ln || " ";
+          box.appendChild(div);
+        }
+      } else {
+        box.innerHTML = `<div class="mp-lyrics-empty">Nu s-au găsit versuri sincronizate pentru această melodie.</div>`;
+      }
+    } catch (_) {
+      box.innerHTML = `<div class="mp-lyrics-empty">Nu s-au putut încărca versurile momentan.</div>`;
+    }
+  }
+
+  async function loadSpotifyQueue() {
+    const box = el("spQueueList");
+    if (!box) return;
+    box.innerHTML = `<div class="empty-box" style="padding:14px">Se încarcă coada...</div>`;
+    try {
+      const r = await fetch("/api/spotify/queue");
+      const d = await r.json();
+      const q = d.queue || [];
+      box.innerHTML = "";
+      if (!q.length) {
+        box.innerHTML = `<div class="empty-box" style="padding:16px">Coada de redare este goală.</div>`;
+        return;
+      }
+      q.forEach((tr) => {
+        const row = document.createElement("div");
+        row.className = "sp-pl-row";
+        row.innerHTML = `
+          <img class="sp-pl-cov" src="${resolveCoverSrc(tr.cover_small || tr.thumbnail)}" alt="" loading="lazy" />
+          <div style="min-width:0">
+            <div class="sp-pl-name"></div>
+            <div class="sp-pl-sub"></div>
+          </div>
+        `;
+        row.querySelector(".sp-pl-name").textContent = tr.title;
+        row.querySelector(".sp-pl-sub").textContent = tr.artist;
+        row.onclick = () => playSpotifyTracks({ uris: [tr.uri] });
+        box.appendChild(row);
+      });
+    } catch (_) {
+      box.innerHTML = `<div class="empty-box" style="padding:16px">Nu s-a putut citi coada Spotify.</div>`;
+    }
+  }
+
+  function openSpDrawer(tab) {
+    const shell = document.querySelector(".sp-shell");
+    if (sp.drawerTab === tab) {
+      sp.drawerTab = "";
+      el("spSideDrawer").hidden = true;
+      if (shell) shell.classList.remove("has-drawer");
+    } else {
+      sp.drawerTab = tab;
+      el("spSideDrawer").hidden = false;
+      if (shell) shell.classList.add("has-drawer");
+    }
+    el("spDrawerLyricsPane").hidden = sp.drawerTab !== "lyrics";
+    el("spDrawerQueuePane").hidden = sp.drawerTab !== "queue";
+    el("spDrawerFriendsPane").hidden = sp.drawerTab !== "friends";
+
+    el("btnSpDrawerLyrics").classList.toggle("active", sp.drawerTab === "lyrics");
+    el("btnSpDrawerQueue").classList.toggle("active", sp.drawerTab === "queue");
+    el("btnSpDrawerFriends").classList.toggle("active", sp.drawerTab === "friends");
+
+    el("btnSpOpenLyrics").classList.toggle("active", sp.drawerTab === "lyrics");
+    el("btnSpOpenQueue").classList.toggle("active", sp.drawerTab === "queue");
+    el("btnSpOpenFriends").classList.toggle("active", sp.drawerTab === "friends");
+
+    if (sp.drawerTab === "lyrics" && sp.currentTrack) loadLyricsForCurrentSpotifyTrack(sp.currentTrack);
+    if (sp.drawerTab === "queue") loadSpotifyQueue();
+  }
+
+  async function refreshDevicesMenu() {
+    const list = el("spDevicesList");
+    list.innerHTML = `<div style="padding:8px;font-size:0.74rem;color:var(--txt-secondary)">Se caută dispozitive...</div>`;
+    try {
+      const r = await fetch("/api/spotify/devices");
+      const d = await r.json();
+      const devs = d.devices || [];
+      list.innerHTML = "";
+      if (!devs.length) {
+        list.innerHTML = `<div style="padding:8px;font-size:0.74rem;color:var(--txt-secondary)">Niciun dispozitiv activ găsit.</div>`;
+        return;
+      }
+      for (const dev of devs) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `sp-dev-item ${dev.is_active ? "active" : ""}`;
+        b.innerHTML = `<span></span><small>${dev.type || ""}</small>`;
+        b.querySelector("span").textContent = dev.name || "Spotify Device";
+        b.onclick = async () => {
+          sp.deviceId = dev.id;
+          sp.activeDeviceName = dev.name || "Spotify";
+          el("spDevicesMenu").hidden = true;
+          el("spDeviceStatus").textContent = dev.name === "Aura Studio Pro" ? "AAC 256k • Aura" : `Connect • ${dev.name}`;
+          await fetch("/api/spotify/transfer", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ device_id: dev.id, play: sp.isPlaying }),
+          });
+          showToast(`Redare mutată pe: ${dev.name}`);
+        };
+        list.appendChild(b);
+      }
+    } catch (_) {
+      list.innerHTML = `<div style="padding:8px;font-size:0.74rem;color:#f87171">Nu s-au putut încărca dispozitivele.</div>`;
+    }
+  }
 
   function updateSpProgressUI() {
     if (!sp.durationMs) {
@@ -61,11 +239,12 @@
     el("spCurTime").textContent = formatDuration(cur / 1000);
     el("spDurTime").textContent = formatDuration(sp.durationMs / 1000);
     el("spSeekRange").value = ((cur / sp.durationMs) * 100).toFixed(2);
+    updateSpLyricsHighlight(cur / 1000);
   }
 
   function ensureProgressTicker() {
     if (sp.progressTimer) return;
-    sp.progressTimer = setInterval(updateSpProgressUI, 450);
+    sp.progressTimer = setInterval(updateSpProgressUI, 420);
   }
 
   function highlightActiveRow() {
@@ -101,7 +280,7 @@
       sp.player.addListener("ready", ({ device_id }) => {
         sp.deviceId = device_id;
         sp.sdkReady = true;
-        el("spDeviceStatus").textContent = "Spotify Connect • Activ";
+        el("spDeviceStatus").textContent = "AAC 256k • Aura";
         fetch("/api/spotify/transfer", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -135,8 +314,11 @@
         sp.positionMs = st.position || 0;
         sp.durationMs = st.duration || (tr ? tr.duration_ms : 0) || 0;
         sp.lastSyncTs = Date.now();
-        const playing = !st.paused;
+        sp.shuffle = Boolean(st.shuffle);
+        sp.repeatMode = st.repeat_mode === 2 ? "track" : (st.repeat_mode === 1 ? "context" : "off");
+        syncShuffleRepeatUI();
 
+        const playing = !st.paused;
         if (playing && typeof stopAllAudioExcept === "function") {
           stopAllAudioExcept("spotifySdk");
         }
@@ -146,18 +328,23 @@
           const imgs = (tr.album && tr.album.images) || [];
           const cov = imgs[0] ? imgs[0].url : "";
           const artists = (tr.artists || []).map((a) => a.name).join(", ");
+          const changed = !sp.currentTrack || sp.currentTrack.id !== tr.id;
           sp.currentTrack = {
             id: tr.id,
             uri: tr.uri,
             title: tr.name,
             artist: artists,
             cover: cov,
+            duration: Math.round((tr.duration_ms || 0) / 1000),
             source_url: tr.id ? `https://open.spotify.com/track/${tr.id}` : "",
           };
           el("spNowCover").src = resolveCoverSrc(cov);
           el("spNowTitle").textContent = tr.name;
           el("spNowArtist").textContent = artists;
           el("btnSpNowDownload").hidden = !tr.id;
+          el("btnSpNowDsp").hidden = !tr.id;
+          if (changed && sp.drawerTab === "lyrics") loadLyricsForCurrentSpotifyTrack(sp.currentTrack);
+          if (changed && sp.drawerTab === "queue") loadSpotifyQueue();
         }
         updateSpProgressUI();
         highlightActiveRow();
@@ -237,6 +424,7 @@
         <div class="sp-tr-album"></div>
         <div class="sp-tr-actions">
           <button type="button" class="icon-btn sp-like-btn ${tr.liked ? "liked" : ""}" title="Apreciază pe Spotify">${tr.liked ? SVG_HEART_ON : SVG_HEART_OFF}</button>
+          <button type="button" class="icon-btn sp-q-btn" title="Adaugă în coada Spotify">${SVG_QUEUE_ADD}</button>
           <button type="button" class="icon-btn sp-dl-btn" title="Trimite în Convertor">${SVG_DL_MINI}</button>
           <span class="tr-dur">${formatDuration(tr.duration)}</span>
         </div>
@@ -274,6 +462,23 @@
         } catch (_) {}
       };
 
+      row.querySelector(".sp-q-btn").onclick = async (e) => {
+        e.stopPropagation();
+        try {
+          const r = await fetch("/api/spotify/queue/add", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ uri: tr.uri, device_id: sp.deviceId || "" }),
+          });
+          if (r.ok) {
+            showToast(`Adăugat în coadă: ${tr.title}`);
+            if (sp.drawerTab === "queue") loadSpotifyQueue();
+          } else {
+            showToast("Pornește mai întâi o melodie ca să poți adăuga în coadă.");
+          }
+        } catch (_) {}
+      };
+
       row.querySelector(".sp-dl-btn").onclick = (e) => {
         e.stopPropagation();
         sendSingleSpotifyTrackToConverter(tr);
@@ -290,6 +495,7 @@
     el("btnSpTabLiked").classList.toggle("active", tabKey === "liked");
     el("btnSpTabSearch").classList.toggle("active", tabKey === "search");
     el("spSearchForm").hidden = tabKey !== "search";
+    el("spSearchCards").hidden = true;
     el("spLoadMoreRow").hidden = true;
     document.querySelectorAll("#spPlaylistsList .sp-pl-row").forEach((r) => {
       r.classList.toggle("active", `playlist:${r.dataset.plid}` === tabKey);
@@ -373,6 +579,25 @@
     }
   }
 
+  async function loadSpAlbum(albumId) {
+    setActiveSpNav(`album:${albumId}`);
+    el("spTracksContainer").innerHTML = `<div class="empty-box">Se încarcă albumul...</div>`;
+    try {
+      const r = await fetch(`/api/spotify/album/${encodeURIComponent(albumId)}`);
+      const al = await r.json();
+      if (!r.ok) throw new Error(al.detail || "Nu s-a putut încărca albumul.");
+      sp.currentCollectionObj = al;
+      el("spHeroType").textContent = "ALBUM SPOTIFY";
+      el("spHeroTitle").textContent = al.title;
+      el("spHeroSub").textContent = `${al.artist} • ${al.tracks.length} piese • ${formatDuration(al.duration)}`;
+      el("spHeroCover").src = resolveCoverSrc(al.thumbnail);
+      el("btnSpSendToConverter").hidden = !al.tracks.length;
+      renderSpTrackTable(al.tracks, { contextUri: al.uri, allowPlayContext: true });
+    } catch (err) {
+      el("spTracksContainer").innerHTML = `<div class="empty-box">${err.message}</div>`;
+    }
+  }
+
   async function loadSpPlaylistsSidebar() {
     const wrap = el("spPlaylistsList");
     wrap.innerHTML = `<div class="empty-box" style="padding:14px;font-size:0.74rem">Se încarcă playlist-urile...</div>`;
@@ -410,14 +635,40 @@
     if (!q.trim()) return;
     el("spHeroType").textContent = "CĂUTARE SPOTIFY";
     el("spHeroTitle").textContent = `Rezultate pentru „${q}”`;
-    el("spHeroSub").textContent = "Catalog oficial Spotify";
+    el("spHeroSub").textContent = "Melodii, albume și playlist-uri din catalogul oficial Spotify";
     el("btnSpSendToConverter").hidden = true;
+    el("spSearchCards").hidden = true;
     el("spTracksContainer").innerHTML = `<div class="empty-box">Se caută pe Spotify...</div>`;
     try {
       const r = await fetch(`/api/spotify/search?q=${encodeURIComponent(q.trim())}`);
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Eroare la căutare.");
       const tracks = d.tracks || [];
+      const albums = d.albums || [];
+      const pls = d.playlists || [];
+
+      const cardsWrap = el("spSearchCards");
+      cardsWrap.innerHTML = "";
+      for (const al of albums.slice(0, 6)) {
+        const c = document.createElement("div");
+        c.className = "sp-mini-card";
+        c.innerHTML = `<img src="${resolveCoverSrc(al.thumbnail)}" alt="" loading="lazy" /><strong></strong><span></span>`;
+        c.querySelector("strong").textContent = al.name;
+        c.querySelector("span").textContent = `Album • ${al.artist}`;
+        c.onclick = () => loadSpAlbum(al.id);
+        cardsWrap.appendChild(c);
+      }
+      for (const pl of pls.slice(0, 6)) {
+        const c = document.createElement("div");
+        c.className = "sp-mini-card";
+        c.innerHTML = `<img src="${resolveCoverSrc(pl.thumbnail)}" alt="" loading="lazy" /><strong></strong><span></span>`;
+        c.querySelector("strong").textContent = pl.name;
+        c.querySelector("span").textContent = `Playlist • ${pl.total_tracks} piese`;
+        c.onclick = () => loadSpPlaylist(pl.id);
+        cardsWrap.appendChild(c);
+      }
+      cardsWrap.hidden = !cardsWrap.children.length;
+
       if (tracks[0]) el("spHeroCover").src = resolveCoverSrc(tracks[0].thumbnail);
       renderSpTrackTable(tracks);
     } catch (err) {
@@ -566,6 +817,52 @@
     el("btnSpNowDownload").onclick = () => {
       if (sp.currentTrack) sendSingleSpotifyTrackToConverter(sp.currentTrack);
     };
+    el("btnSpNowDsp").onclick = () => {
+      if (!sp.currentTrack) return;
+      window.pauseSpotifyLiveSdk();
+      if (typeof previewOnlineItemWithLiveFx === "function") {
+        previewOnlineItemWithLiveFx({
+          platform: "spotify",
+          source_url: sp.currentTrack.source_url,
+          title: sp.currentTrack.title,
+          artist: sp.currentTrack.artist,
+          duration: sp.currentTrack.duration || 0,
+          cover_square: sp.currentTrack.cover,
+          thumbnail: sp.currentTrack.cover,
+        });
+        showToast("Redare pornită prin Aura DSP — poți aplica Slowed, 8D, Bass sau EQ din Player!");
+      }
+    };
+
+    el("btnSpShuffle").onclick = async () => {
+      const next = !sp.shuffle;
+      const r = await fetch("/api/spotify/shuffle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ state: next, device_id: sp.deviceId || "" }),
+      });
+      if (r.ok) {
+        sp.shuffle = next;
+        syncShuffleRepeatUI();
+        showToast(next ? "Shuffle activat" : "Shuffle dezactivat");
+      }
+    };
+
+    el("btnSpRepeat").onclick = async () => {
+      const order = ["off", "context", "track"];
+      const next = order[(order.indexOf(sp.repeatMode) + 1) % order.length];
+      const r = await fetch("/api/spotify/repeat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: next, device_id: sp.deviceId || "" }),
+      });
+      if (r.ok) {
+        sp.repeatMode = next;
+        syncShuffleRepeatUI();
+        const labels = { off: "Repeat oprit", context: "Repeat: Playlist", track: "Repeat: 1 piesă" };
+        showToast(labels[next]);
+      }
+    };
 
     el("btnSpTogglePlay").onclick = async () => {
       if (!sp.player) {
@@ -591,5 +888,26 @@
     el("spVolRange").oninput = () => {
       if (sp.player) sp.player.setVolume(Number(el("spVolRange").value)).catch(() => {});
     };
+
+    el("btnSpOpenLyrics").onclick = () => openSpDrawer("lyrics");
+    el("btnSpOpenQueue").onclick = () => openSpDrawer("queue");
+    el("btnSpOpenFriends").onclick = () => openSpDrawer("friends");
+    el("btnSpDrawerLyrics").onclick = () => { if (sp.drawerTab !== "lyrics") openSpDrawer("lyrics"); };
+    el("btnSpDrawerQueue").onclick = () => { if (sp.drawerTab !== "queue") openSpDrawer("queue"); };
+    el("btnSpDrawerFriends").onclick = () => { if (sp.drawerTab !== "friends") openSpDrawer("friends"); };
+    el("btnSpCloseDrawer").onclick = () => { if (sp.drawerTab) openSpDrawer(sp.drawerTab); };
+
+    el("spDeviceStatus").onclick = (e) => {
+      e.stopPropagation();
+      const menu = el("spDevicesMenu");
+      menu.hidden = !menu.hidden;
+      if (!menu.hidden) refreshDevicesMenu();
+    };
+    document.addEventListener("click", (e) => {
+      const menu = el("spDevicesMenu");
+      if (menu && !menu.hidden && !e.target.closest(".sp-devices-wrap")) {
+        menu.hidden = true;
+      }
+    });
   });
 })();

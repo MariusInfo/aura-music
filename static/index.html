@@ -1288,12 +1288,51 @@
                 </div>
               </div>
 
+              <div class="sp-search-cards" id="spSearchCards" hidden></div>
+
               <div class="sp-tracks-scroll" id="spTracksContainer">
                 <div class="empty-box">Se încarcă biblioteca ta Spotify...</div>
               </div>
 
               <div class="sp-load-more-row" id="spLoadMoreRow" hidden>
                 <button type="button" class="bar-btn subtle" id="btnSpLoadMoreLiked">Încarcă mai multe melodii apreciate</button>
+              </div>
+            </div>
+
+            <!-- Collapsible Right Drawer: Live Karaoke Lyrics, Spotify Queue & Friends Info -->
+            <div class="bento-card sp-side-drawer" id="spSideDrawer" hidden>
+              <div class="sp-drawer-head">
+                <div class="mp-mode-tabs">
+                  <button type="button" class="mp-tab active" id="btnSpDrawerLyrics">Versuri</button>
+                  <button type="button" class="mp-tab" id="btnSpDrawerQueue">Coadă</button>
+                  <button type="button" class="mp-tab" id="btnSpDrawerFriends">Prieteni</button>
+                </div>
+                <button type="button" class="icon-btn" id="btnSpCloseDrawer" title="Închide panoul">✕</button>
+              </div>
+
+              <div class="sp-drawer-body" id="spDrawerLyricsPane">
+                <div class="mp-karaoke-box" id="spLyricsContainer">
+                  <div class="mp-lyrics-empty">Pornește o melodie pe Spotify pentru versuri sincronizate live.</div>
+                </div>
+              </div>
+
+              <div class="sp-drawer-body" id="spDrawerQueuePane" hidden>
+                <div class="sp-queue-list" id="spQueueList">
+                  <div class="empty-box" style="padding:18px">Coada de redare este goală.</div>
+                </div>
+              </div>
+
+              <div class="sp-drawer-body" id="spDrawerFriendsPane" hidden>
+                <div class="sp-friends-info-card">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                  </svg>
+                  <h4>Activitatea Prietenilor (Restricție Spotify API)</h4>
+                  <p>Spotify nu expune oficial <strong>Friend Activity</strong> prin Web API către aplicații externe, din motive de confidențialitate.</p>
+                  <p>Pentru a vedea ce ascultă prietenii tăi în timp real, poți deschide rapid aplicația oficială Spotify — iar din selectorul <strong>Dispozitive</strong> de jos poți controla redarea sincronizat între ambele!</p>
+                  <a class="mini-btn primary-accent" href="https://open.spotify.com/" target="_blank" rel="noopener" style="text-decoration:none">Deschide Spotify Web</a>
+                </div>
               </div>
             </div>
           </div>
@@ -1306,6 +1345,9 @@
                 <div class="sp-now-title" id="spNowTitle">Nicio melodie pe Spotify</div>
                 <div class="sp-now-artist" id="spNowArtist">Apasă pe o piesă pentru redare directă</div>
               </div>
+              <button type="button" class="icon-btn" id="btnSpNowDsp" title="Redă cu Efecte Live (Slowed / 8D / Bass)" hidden>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M2 12h3l3-8 4 16 3-8h7"/></svg>
+              </button>
               <button type="button" class="icon-btn" id="btnSpNowDownload" title="Descarcă această piesă în Convertor" hidden>
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>
               </button>
@@ -1313,6 +1355,9 @@
 
             <div class="sp-pb-center">
               <div class="sp-pb-controls">
+                <button type="button" class="mp-ctrl-btn" id="btnSpShuffle" title="Shuffle">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+                </button>
                 <button type="button" class="mp-ctrl-btn" id="btnSpPrev" title="Anterioara">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.2"/></svg>
                 </button>
@@ -1323,6 +1368,10 @@
                 <button type="button" class="mp-ctrl-btn" id="btnSpNext" title="Următoarea">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.2"/></svg>
                 </button>
+                <button type="button" class="mp-ctrl-btn" id="btnSpRepeat" title="Repeat">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                  <span class="rep-one-dot" id="spRepOneDot" hidden>1</span>
+                </button>
               </div>
               <div class="sp-pb-seek">
                 <span class="dp-time" id="spCurTime">0:00</span>
@@ -1332,7 +1381,25 @@
             </div>
 
             <div class="sp-pb-right">
-              <span class="sp-device-pill" id="spDeviceStatus">Se pornește SDK...</span>
+              <button type="button" class="icon-btn" id="btnSpOpenLyrics" title="Versuri Live Karaoke">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="btnSpOpenQueue" title="Coada de redare">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="btnSpOpenFriends" title="Prieteni / Activitate">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              </button>
+              <div class="sp-devices-wrap">
+                <button type="button" class="sp-device-pill" id="spDeviceStatus" title="Alege dispozitivul Spotify Connect & vezi calitatea">AAC 256k • SDK</button>
+                <div class="sp-devices-menu" id="spDevicesMenu" hidden>
+                  <div class="sp-dm-head">
+                    <span>Dispozitive Spotify Connect</span>
+                    <small>Web SDK: AAC 256 kbps (Maxim)</small>
+                  </div>
+                  <div id="spDevicesList"></div>
+                </div>
+              </div>
               <input type="range" class="pro-range sp-vol-range" id="spVolRange" min="0" max="1" step="0.02" value="0.85" />
             </div>
           </div>
@@ -1496,7 +1563,7 @@
           <label>Versiune & Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Studio Pro v1.4.1</strong>
+              <strong id="settingsAppVersion">Aura Studio Pro v1.5.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">

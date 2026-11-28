@@ -46,6 +46,7 @@ from .metadata_engine import (
     HEADERS,
     analyze_any_url,
     detect_platform,
+    fetch_lyrics,
     fetch_spotify_track_covers_batch,
     search_youtube,
 )
@@ -222,6 +223,21 @@ class SpotifyTransferRequest(BaseModel):
     play: bool = False
 
 
+class SpotifyShuffleRequest(BaseModel):
+    state: bool
+    device_id: str = ""
+
+
+class SpotifyRepeatRequest(BaseModel):
+    mode: str = "off"
+    device_id: str = ""
+
+
+class SpotifyQueueAddRequest(BaseModel):
+    uri: str
+    device_id: str = ""
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {
@@ -391,6 +407,64 @@ async def api_spotify_transfer(req: SpotifyTransferRequest) -> dict[str, Any]:
         return await spotify_session.transfer_device(req.device_id, req.play)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/album/{album_id}")
+async def api_spotify_album_detail(album_id: str) -> dict[str, Any]:
+    try:
+        return await spotify_session.get_album_full(album_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/devices")
+async def api_spotify_devices() -> dict[str, Any]:
+    try:
+        return {"devices": await spotify_session.get_devices()}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/queue")
+async def api_spotify_queue() -> dict[str, Any]:
+    try:
+        return await spotify_session.get_queue()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/queue/add")
+async def api_spotify_queue_add(req: SpotifyQueueAddRequest) -> dict[str, Any]:
+    try:
+        return await spotify_session.add_to_queue(req.uri, req.device_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/shuffle")
+async def api_spotify_shuffle(req: SpotifyShuffleRequest) -> dict[str, Any]:
+    try:
+        return await spotify_session.set_shuffle(req.state, req.device_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/repeat")
+async def api_spotify_repeat(req: SpotifyRepeatRequest) -> dict[str, Any]:
+    try:
+        return await spotify_session.set_repeat(req.mode, req.device_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/lyrics")
+async def api_spotify_lyrics(
+    artist: str = Query(""),
+    title: str = Query(""),
+    duration: int = Query(0),
+) -> dict[str, Any]:
+    async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True) as client:
+        return await fetch_lyrics(client, artist, title, duration=duration)
 
 
 @app.post("/api/analyze")

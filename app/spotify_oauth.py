@@ -408,16 +408,108 @@ class SpotifySessionManager:
                     "uri": pl.get("uri") or "",
                 }
             )
-        return {"tracks": tracks, "playlists": playlists}
+        albums: list[dict[str, Any]] = []
+        for al in (d.get("albums") or {}).get("items") or []:
+            if not al:
+                continue
+            imgs = al.get("images") or []
+            arts = ", ".join(a.get("name") for a in (al.get("artists") or []) if a.get("name"))
+            albums.append(
+                {
+                    "id": al.get("id") or "",
+                    "name": al.get("name") or "Album",
+                    "artist": arts,
+                    "year": str(al.get("release_date") or "")[:4],
+                    "total_tracks": int(al.get("total_tracks") or 0),
+                    "thumbnail": imgs[0].get("url", "") if imgs else "",
+                    "uri": al.get("uri") or "",
+                }
+            )
+        return {"tracks": tracks, "playlists": playlists, "albums": albums}
+
+    async def get_album_full(self, album_id: str) -> dict[str, Any]:
+        meta = await self.api_request("GET", f"/albums/{album_id}")
+        imgs = meta.get("images") or []
+        cover = imgs[0].get("url", "") if imgs else ""
+        album_name = meta.get("name") or "Album"
+        rel_year = str(meta.get("release_date") or "")[:4]
+        album_artists = ", ".join(a.get("name") for a in (meta.get("artists") or []) if a.get("name"))
+        tracks: list[dict[str, Any]] = []
+        page = meta.get("tracks") or {}
+        idx = 1
+        while page:
+            for raw in page.get("items") or []:
+                if not isinstance(raw, dict):
+                    continue
+                enriched = dict(raw)
+                enriched["album"] = {"name": album_name, "images": imgs, "release_date": rel_year}
+                tr = _normalize_track(enriched, idx)
+                if tr:
+                    tracks.append(tr)
+                    idx += 1
+            nxt = page.get("next")
+            if not nxt or len(tracks) >= 200:
+                break
+            page = await self.api_request("GET", nxt)
+        return {
+            "platform": "spotify",
+            "content_type": "album",
+            "id": meta.get("id") or album_id,
+            "uri": meta.get("uri") or f"spotify:album:{album_id}",
+            "source_url": (meta.get("external_urls") or {}).get("spotify") or f"https://open.spotify.com/album/{album_id}",
+            "title": album_name,
+            "artist": album_artists or "Spotify",
+            "thumbnail": cover,
+            "cover_square": cover,
+            "cover_wide": cover,
+            "duration": sum(t["duration"] for t in tracks),
+            "audio_only": True,
+            "tracks": tracks,
+        }
 
     async def toggle_like(self, track_id: str, like: bool) -> dict[str, Any]:
         method = "PUT" if like else "DELETE"
-        # Spotify 2026 Web API uses unified /me/library with Spotify URIs (fallback to legacy /me/tracks)
         try:
             await self.api_request(method, "/me/library", params={"uris": f"spotify:track:{track_id}"})
         except Exception:
             await self.api_request(method, "/me/tracks", params={"ids": track_id})
         return {"ok": True, "liked": like}
+
+    async def get_devices(self) -> list[dict[str, Any]]:
+        d = await self.api_request("GET", "/me/player/devices")
+        return list(d.get("devices") or [])
+
+    async def get_queue(self) -> dict[str, Any]:
+        d = await self.api_request("GET", "/me/player/queue")
+        cur = _normalize_track(d.get("currently_playing"), 0) if d.get("currently_playing") else None
+        nxt = []
+        for i, raw in enumerate(d.get("queue") or [], start=1):
+            tr = _normalize_track(raw, i)
+            if tr:
+                nxt.append(tr)
+        return {"currently_playing": cur, "queue": nxt[:30]}
+
+    async def add_to_queue(self, uri: str, device_id: str = "") -> dict[str, Any]:
+        params: dict[str, Any] = {"uri": uri}
+        if device_id:
+            params["device_id"] = device_id
+        await self.api_request("POST", "/me/player/queue", params=params)
+        return {"ok": True}
+
+    async def set_shuffle(self, state: bool, device_id: str = "") -> dict[str, Any]:
+        params: dict[str, Any] = {"state": "true" if state else "false"}
+        if device_id:
+            params["device_id"] = device_id
+        await self.api_request("PUT", "/me/player/shuffle", params=params)
+        return {"ok": True, "shuffle": state}
+
+    async def set_repeat(self, mode: str, device_id: str = "") -> dict[str, Any]:
+        clean = mode if mode in ("off", "context", "track") else "off"
+        params: dict[str, Any] = {"state": clean}
+        if device_id:
+            params["device_id"] = device_id
+        await self.api_request("PUT", "/me/player/repeat", params=params)
+        return {"ok": True, "repeat": clean}
 
     async def play_on_device(
         self,

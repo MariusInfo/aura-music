@@ -240,40 +240,63 @@ class AppUpdater:
                         subprocess.Popen(["explorer.exe", f"/select,{str(dest_file)}"])
                     return
 
-                # Installed Windows .exe mode: hand off cleanly to a PowerShell updater in %TEMP%
-                # - Runs from %TEMP% so it NEVER locks the install directory
-                # - Waits for Aura Studio.exe + WebView2 handles to completely exit
-                # - Shows the visible Inno Setup progress bar (/SILENT, NO hidden window!) so the user sees progress
-                # - Guarantees Aura Studio.exe relaunches cleanly once installation finishes
+                # Installed Windows .exe mode: hand off cleanly to an elevation-aware PowerShell updater in %TEMP%
                 exe_path = Path(sys.executable).resolve()
                 install_dir = exe_path.parent
                 pid = os.getpid()
                 ps1_path = dest_dir / "apply_update.ps1"
+                log_path = dest_dir / "update.log"
+
+                # Detect whether the installation folder requires Administrator (e.g. C:\Program Files\Aura Studio Pro)
+                needs_admin = False
+                try:
+                    probe = install_dir / f".aura_write_probe_{pid}"
+                    probe.write_text("ok", encoding="utf-8")
+                    probe.unlink(missing_ok=True)
+                except Exception:
+                    needs_admin = True
 
                 def _ps_esc(s: str) -> str:
                     return s.replace("'", "''")
 
+                scope_flag = "/ALLUSERS" if needs_admin else "/CURRENTUSER"
+                start_line = (
+                    "$proc = Start-Process -FilePath $setupExe -ArgumentList $setupArgs -Verb RunAs -WorkingDirectory $env:TEMP -PassThru\n"
+                    if needs_admin
+                    else "$proc = Start-Process -FilePath $setupExe -ArgumentList $setupArgs -WorkingDirectory $env:TEMP -PassThru\n"
+                )
+
                 ps1_content = (
-                    "$ErrorActionPreference = 'SilentlyContinue'\n"
+                    "$ErrorActionPreference = 'Continue'\n"
+                    f"$log = '{_ps_esc(str(log_path))}'\n"
+                    "function Log($m) { Add-Content -Path $log -Value \"$(Get-Date -Format 'HH:mm:ss') $m\" -ErrorAction SilentlyContinue }\n"
+                    f"Log 'Updater started (needs_admin={needs_admin})'\n"
                     f"$targetPid = {pid}\n"
                     f"$setupExe = '{_ps_esc(str(dest_file))}'\n"
                     f"$installDir = '{_ps_esc(str(install_dir))}'\n"
                     f"$appExe = '{_ps_esc(str(exe_path))}'\n"
-                    "Wait-Process -Id $targetPid -Timeout 15\n"
+                    "Wait-Process -Id $targetPid -Timeout 15 -ErrorAction SilentlyContinue\n"
                     "Start-Sleep -Milliseconds 1800\n"
-                    "# Ensure no stray Aura Studio process holds DLL locks before wiping _internal\n"
-                    "Get-Process -Name 'Aura Studio' | Stop-Process -Force\n"
+                    "Get-Process -Name 'Aura Studio' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
                     "Start-Sleep -Milliseconds 800\n"
-                    "$setupArgs = @('/SILENT', '/NORESTART', '/SP-', '/CLOSEAPPLICATIONS', \"/DIR=`\"$installDir`\"\")\n"
-                    "$proc = Start-Process -FilePath $setupExe -ArgumentList $setupArgs -WorkingDirectory $env:TEMP -PassThru\n"
-                    "if ($proc) { $proc.WaitForExit() }\n"
-                    "Start-Sleep -Milliseconds 900\n"
-                    "# Relaunch Aura Studio.exe if Inno [Run] didn't already start it\n"
-                    "$running = Get-Process -Name 'Aura Studio'\n"
+                    f"$setupArgs = @('{scope_flag}', '/SILENT', '/NORESTART', '/SP-', '/CLOSEAPPLICATIONS', \"/DIR=`\"$installDir`\"\")\n"
+                    "Log \"Launching installer: $setupExe $($setupArgs -join ' ')\"\n"
+                    "try {\n"
+                    f"  {start_line}"
+                    "  if ($proc) {\n"
+                    "    $proc.WaitForExit()\n"
+                    "    Log \"Installer exited with code $($proc.ExitCode)\"\n"
+                    "  }\n"
+                    "} catch {\n"
+                    "  Log \"Installer launch failed: $($_.Exception.Message)\"\n"
+                    "}\n"
+                    "Start-Sleep -Milliseconds 2200\n"
+                    "$running = Get-Process -Name 'Aura Studio' -ErrorAction SilentlyContinue\n"
                     "if (-not $running -and (Test-Path $appExe)) {\n"
+                    "  Log 'Relaunching Aura Studio.exe'\n"
                     "  Start-Process -FilePath $appExe -WorkingDirectory $installDir\n"
                     "}\n"
-                    "Remove-Item -Path $setupExe -Force\n"
+                    "Remove-Item -Path $setupExe -Force -ErrorAction SilentlyContinue\n"
                 )
                 ps1_path.write_text(ps1_content, encoding="utf-8")
 
@@ -282,15 +305,18 @@ class AppUpdater:
                         "status": "installing",
                         "progress": 100.0,
                         "downloaded_path": str(dest_file),
-                        "stage": f"Se pornește instalarea v{latest_ver}... aplicația va reporni automat.",
+                        "stage": (
+                            f"Se deschide installer-ul v{latest_ver} (acceptă cererea Administrator)..."
+                            if needs_admin
+                            else f"Se instalează v{latest_ver}... aplicația va reporni automat."
+                        ),
                     }
                 )
                 self._emit()
-                await asyncio.sleep(0.75)
+                await asyncio.sleep(0.85)
 
                 flags = (
-                    getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                    | getattr(subprocess, "DETACHED_PROCESS", 0)
+                    getattr(subprocess, "DETACHED_PROCESS", 0)
                     | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                 )
                 subprocess.Popen(
@@ -308,6 +334,17 @@ class AppUpdater:
                     creationflags=flags,
                     close_fds=True,
                 )
+                await asyncio.sleep(0.35)
+                # Gracefully close pywebview windows first so WebView2 releases handles cleanly
+                try:
+                    import webview
+                    for w in list(getattr(webview, "windows", []) or []):
+                        try:
+                            w.destroy()
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
                 await asyncio.sleep(0.35)
                 os._exit(0)
             except Exception as exc:
