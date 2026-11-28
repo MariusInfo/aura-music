@@ -106,6 +106,9 @@ class SpotifySessionManager:
         profile = self.data.get("profile") or {}
         connected = bool(self.data.get("access_token") and self.data.get("client_id"))
         product = str(profile.get("product") or "").lower()
+        # In Spotify 2026 Dev Mode, /me may omit `product` (and Dev Mode already requires Premium);
+        # only treat as Free when Spotify explicitly reports "free" / "open".
+        is_premium = product not in ("free", "open")
         return {
             "connected": connected,
             "client_id": str(self.data.get("client_id") or ""),
@@ -114,8 +117,8 @@ class SpotifySessionManager:
                 "id": profile.get("id") or "",
                 "display_name": profile.get("display_name") or profile.get("id") or "",
                 "email": profile.get("email") or "",
-                "product": product or "unknown",
-                "is_premium": product == "premium",
+                "product": product or "premium",
+                "is_premium": is_premium,
                 "avatar": (profile.get("images") or [{}])[0].get("url", "") if profile.get("images") else "",
                 "country": profile.get("country") or "",
             }
@@ -266,13 +269,16 @@ class SpotifySessionManager:
                 if not pl:
                     continue
                 imgs = pl.get("images") or []
+                # Spotify 2026 Web API renamed playlist.tracks -> playlist.items
+                pl_contents = pl.get("items") if isinstance(pl.get("items"), dict) else (pl.get("tracks") or {})
+                total_cnt = int((pl_contents or {}).get("total") or 0)
                 out.append(
                     {
                         "id": pl.get("id") or "",
                         "name": pl.get("name") or "Playlist",
                         "description": pl.get("description") or "",
                         "owner": (pl.get("owner") or {}).get("display_name") or "",
-                        "total_tracks": int((pl.get("tracks") or {}).get("total") or 0),
+                        "total_tracks": total_cnt,
                         "public": bool(pl.get("public")),
                         "thumbnail": imgs[0].get("url", "") if imgs else "",
                         "uri": pl.get("uri") or "",
@@ -289,11 +295,24 @@ class SpotifySessionManager:
         imgs = meta.get("images") or []
         cover = imgs[0].get("url", "") if imgs else ""
         tracks: list[dict[str, Any]] = []
-        page = meta.get("tracks") or {}
+        # Spotify 2026 Web API uses `items` paging object (with entry["item"]) instead of `tracks` (entry["track"])
+        page = meta.get("items") if isinstance(meta.get("items"), dict) else (meta.get("tracks") or {})
+        if not page or not isinstance(page.get("items"), list):
+            try:
+                page = await self.api_request("GET", f"/playlists/{playlist_id}/items", params={"limit": 100})
+            except Exception:
+                try:
+                    page = await self.api_request("GET", f"/playlists/{playlist_id}/tracks", params={"limit": 100})
+                except Exception:
+                    page = {}
+
         idx = 1
         while page and len(tracks) < max_tracks:
-            for item in page.get("items") or []:
-                tr = _normalize_track((item or {}).get("track"), idx)
+            for entry in page.get("items") or []:
+                if not isinstance(entry, dict):
+                    continue
+                raw_tr = entry.get("item") or entry.get("track")
+                tr = _normalize_track(raw_tr, idx)
                 if tr:
                     tracks.append(tr)
                     idx += 1
@@ -304,6 +323,7 @@ class SpotifySessionManager:
                 break
             page = await self.api_request("GET", nxt)
 
+        total_obj = meta.get("items") if isinstance(meta.get("items"), dict) else (meta.get("tracks") or {})
         return {
             "platform": "spotify",
             "content_type": "playlist",
@@ -314,7 +334,7 @@ class SpotifySessionManager:
             "title": meta.get("name") or "Spotify Playlist",
             "artist": (meta.get("owner") or {}).get("display_name") or "Spotify",
             "description": meta.get("description") or "",
-            "total_tracks": int((meta.get("tracks") or {}).get("total") or len(tracks)),
+            "total_tracks": int((total_obj or {}).get("total") or len(tracks)),
             "thumbnail": cover,
             "cover_square": cover,
             "cover_wide": cover,
@@ -365,7 +385,7 @@ class SpotifySessionManager:
         d = await self.api_request(
             "GET",
             "/search",
-            params={"q": query, "type": "track,playlist,album", "limit": 20},
+            params={"q": query, "type": "track,playlist,album", "limit": 10},
         )
         tracks: list[dict[str, Any]] = []
         for i, raw in enumerate((d.get("tracks") or {}).get("items") or [], start=1):
@@ -377,12 +397,13 @@ class SpotifySessionManager:
             if not pl:
                 continue
             imgs = pl.get("images") or []
+            pl_contents = pl.get("items") if isinstance(pl.get("items"), dict) else (pl.get("tracks") or {})
             playlists.append(
                 {
                     "id": pl.get("id") or "",
                     "name": pl.get("name") or "Playlist",
                     "owner": (pl.get("owner") or {}).get("display_name") or "",
-                    "total_tracks": int((pl.get("tracks") or {}).get("total") or 0),
+                    "total_tracks": int((pl_contents or {}).get("total") or 0),
                     "thumbnail": imgs[0].get("url", "") if imgs else "",
                     "uri": pl.get("uri") or "",
                 }
@@ -391,7 +412,11 @@ class SpotifySessionManager:
 
     async def toggle_like(self, track_id: str, like: bool) -> dict[str, Any]:
         method = "PUT" if like else "DELETE"
-        await self.api_request(method, "/me/tracks", params={"ids": track_id})
+        # Spotify 2026 Web API uses unified /me/library with Spotify URIs (fallback to legacy /me/tracks)
+        try:
+            await self.api_request(method, "/me/library", params={"uris": f"spotify:track:{track_id}"})
+        except Exception:
+            await self.api_request(method, "/me/tracks", params={"ids": track_id})
         return {"ok": True, "liked": like}
 
     async def play_on_device(
