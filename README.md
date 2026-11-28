@@ -25,6 +25,7 @@ Nu ai nevoie de Python sau linii de comandă. Alege una dintre opțiunile de mai
 - **Metadate Complete & Artwork HD**: copertă 1000×1000, artist, album, an, gen, BPM, ISRC și versuri sincronizate `.lrc` încorporate direct în fișier.
 - **Separare AI pe Placa Video (UVR MDX-Net GPU DirectML)**: extrage Voce + Instrumental sau 4 canale (*Vocals, Drums, Bass, Other*) la calitate de studio.
 - **Bridge Automat cu Browserul**: cât timp `Aura Studio.exe` este pornit pe PC, chiar și pagina web de pe GitHub Pages capătă acces automat la descărcări integrale și AI pe GPU!
+- **Auto-Update 1-Click Integrat**: aplicația verifică automat versiunile noi de pe GitHub Releases și se actualizează singură printr-un singur click (păstrând toate setările, playlist-urile și melodiile).
 
 ### 2. Versiunea Web pe GitHub Pages (`Web Studio Mode`)
 - **Music Player complet** pentru melodii și foldere din PC, cu Visualizer 60fps, Karaoke `.lrc` și efecte live.

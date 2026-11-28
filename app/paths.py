@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))
+IS_PORTABLE = False
 
 if IS_FROZEN:
     EXE_DIR = Path(sys.executable).resolve().parent
@@ -12,6 +13,7 @@ if IS_FROZEN:
     ASSET_ROOT = EXE_DIR if (EXE_DIR / "static").exists() else MEI_DIR
 
     if (EXE_DIR / ".portable").exists():
+        IS_PORTABLE = True
         DATA_ROOT = EXE_DIR
         RUNTIME_DIR = DATA_ROOT / ".runtime"
         DEFAULT_DOWNLOAD_DIR = DATA_ROOT / "downloads"

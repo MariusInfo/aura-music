@@ -945,6 +945,20 @@
     if (path === "/api/jobs") {
       return jsonResp({ jobs: [], ok: true });
     }
+    if (path === "/api/app/version" || path === "/api/app/update-status" || path === "/api/app/check-update") {
+      return jsonResp({
+        current_version: "Web",
+        latest_version: "Web",
+        has_update: false,
+        status: "up_to_date",
+        is_web_pages: true,
+        stage: "Versiunea Web de pe GitHub Pages se actualizează automat.",
+      });
+    }
+    if (path === "/api/app/install-update") {
+      window.open("https://github.com/MariusInfo/aura-studio/releases/latest", "_blank", "noopener");
+      return jsonResp({ status: "up_to_date", is_web_pages: true });
+    }
     if (path === "/api/reveal" || path === "/api/pick-folder") {
       return jsonResp({ ok: true, chosen: "", settings: getWebSettings() });
     }

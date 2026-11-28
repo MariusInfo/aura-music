@@ -1,5 +1,7 @@
 #define MyAppName "Aura Studio Pro"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.1.0"
+#endif
 #define MyAppPublisher "MariusInfo"
 #define MyAppURL "https://github.com/MariusInfo/aura-studio"
 #define MyAppExeName "Aura Studio.exe"
@@ -17,6 +19,8 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+CloseApplications=force
+RestartApplications=no
 OutputDir=release_out
 OutputBaseFilename=Aura-Studio-Pro-Setup
 SetupIconFile=assets\aura_studio.ico

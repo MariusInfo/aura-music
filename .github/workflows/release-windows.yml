@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish/update"
+        description: "Release tag to publish/update (leave empty to use APP_VERSION from app/version.py)"
         required: false
-        default: "v1.0.0"
+        default: ""
   push:
     tags:
       - "v*"
@@ -97,7 +97,14 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path "release_out" | Out-Null
 
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer.iss"
+          $pyVer = (python -c "from app.version import APP_VERSION; print(APP_VERSION)").Trim()
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "v$pyVer" }
+          $appVer = $tag.TrimStart('v','V')
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "APP_VER=$appVer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Building installer for version $appVer (tag $tag)"
+
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$appVer" "installer.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
 
           Set-Content -Path "dist\Aura Studio\.portable" -Value "portable" -Encoding UTF8
@@ -113,12 +120,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "v1.0.0" }
+          $tag = $env:RELEASE_TAG
           $title = "Aura Studio Pro $tag — Windows 10/11 (64-bit)"
           $notes = @"
-          ## Descarcă Aura Studio Pro pentru Windows 10 / 11 (64-bit)
+          ## Descarcă Aura Studio Pro $tag pentru Windows 10 / 11 (64-bit)
 
-          - **Recomandat (1-Click Installer):** descarcă **`Aura-Studio-Pro-Setup.exe`** de mai jos, deschide-l și urmează pașii (nu necesită Python sau drepturi de Administrator).
+          - **Recomandat (1-Click Installer + Auto-Update integrat):** descarcă **`Aura-Studio-Pro-Setup.exe`** de mai jos, deschide-l și urmează pașii (nu necesită Python sau drepturi de Administrator). Aplicația verifică automat versiunile noi și se actualizează cu 1 click!
           - **Versiune Portabilă (fără instalare):** descarcă **`Aura-Studio-Pro-Portable-Win64.zip`**, dezarhivează folderul oriunde pe PC și pornește **`Aura Studio.exe`**.
 
           > **Notă Windows SmartScreen:** Dacă apare mesajul *Windows protected your PC*, apasă **More info** (*Mai multe informații*) -> **Run anyway** (*Executare oricum*).

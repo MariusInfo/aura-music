@@ -54,6 +54,8 @@ from .stem_engine import (
     get_active_compute_device,
     stem_manager,
 )
+from .updater import updater
+from .version import APP_VERSION
 
 STAGED_DIR = RUNTIME_DIR / "staged_inputs"
 STEMS_CACHE_DIR = RUNTIME_DIR / "stems_cache"
@@ -75,11 +77,20 @@ def _broadcast_stem_update(stem_job: dict[str, Any]) -> None:
         manager._loop.call_soon_threadsafe(q.put_nowait, msg)
 
 
+def _broadcast_app_update(update_state: dict[str, Any]) -> None:
+    if not manager._loop:
+        return
+    msg = {"type": "app_update", "update": update_state}
+    for q in list(manager.subscribers):
+        manager._loop.call_soon_threadsafe(q.put_nowait, msg)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     loop = asyncio.get_running_loop()
     manager.set_loop(loop)
     stem_manager.set_broadcaster(_broadcast_stem_update)
+    updater.set_broadcaster(_broadcast_app_update)
     load_settings()
     STAGED_DIR.mkdir(parents=True, exist_ok=True)
     # Clean temporary AI stems cache & staged drag-drop files from previous sessions
@@ -183,9 +194,30 @@ class SettingsUpdateRequest(BaseModel):
 async def health() -> dict[str, Any]:
     return {
         "ok": True,
+        "version": APP_VERSION,
         "settings": load_settings(),
         "ai_device": get_active_compute_device(),
     }
+
+
+@app.get("/api/app/version")
+async def api_app_version() -> dict[str, Any]:
+    return updater.get_status()
+
+
+@app.get("/api/app/update-status")
+async def api_app_update_status() -> dict[str, Any]:
+    return updater.get_status()
+
+
+@app.post("/api/app/check-update")
+async def api_app_check_update() -> dict[str, Any]:
+    return await updater.check_for_updates()
+
+
+@app.post("/api/app/install-update")
+async def api_app_install_update() -> dict[str, Any]:
+    return await updater.start_install()
 
 
 @app.post("/api/analyze")
@@ -1240,7 +1272,7 @@ async def websocket_endpoint(ws: WebSocket):
         await ws.send_json({"type": "snapshot", "jobs": snapshot, "stem_jobs": stem_snap})
         while True:
             msg = await q.get()
-            if isinstance(msg, dict) and msg.get("type") == "stem_update":
+            if isinstance(msg, dict) and msg.get("type") in ("stem_update", "app_update"):
                 await ws.send_json(msg)
             else:
                 await ws.send_json({"type": "job_update", "job": msg})

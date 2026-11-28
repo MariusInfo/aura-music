@@ -1535,6 +1535,111 @@ function handleWsPayload(msg) {
     }
   } else if (msg.type === "stem_update" && msg.job) {
     handleStemWsUpdate(msg.job);
+  } else if (msg.type === "app_update" && msg.update) {
+    renderAppUpdateUI(msg.update);
+  }
+}
+
+let appUpdateToastShown = false;
+function renderAppUpdateUI(info) {
+  if (!info) return;
+  const verEl = $("settingsAppVersion");
+  const stEl = $("settingsUpdateStatus");
+  const btnInstSet = $("btnInstallUpdateSettings");
+  const card = $("desktopUpdateCard");
+  const btnSide = $("btnSidebarInstallUpdate");
+  const btnSideTxt = $("ducBtnText");
+  const barSideTrack = $("ducBarTrack");
+  const barSideFill = $("ducBarFill");
+  const barSetTrack = $("settingsUpdBarTrack");
+  const barSetFill = $("settingsUpdBarFill");
+
+  if (verEl && info.current_version) {
+    verEl.textContent = info.is_web_pages
+      ? "Aura Studio Pro • Web Studio"
+      : `Aura Studio Pro v${info.current_version}`;
+  }
+  if (stEl) {
+    stEl.textContent = info.error ? `Eroare: ${info.error}` : (info.stage || `Versiunea v${info.current_version}`);
+    stEl.style.color = info.has_update ? "#34d399" : (info.error ? "#f87171" : "var(--txt-secondary)");
+  }
+
+  const busy = info.status === "downloading" || info.status === "installing";
+  const showCard = !info.is_web_pages && (info.has_update || busy || info.status === "downloaded_portable");
+  if (card) card.hidden = !showCard;
+
+  if (showCard) {
+    $("ducTitle").textContent = busy
+      ? (info.status === "installing" ? "SE INSTALEAZĂ..." : "SE DESCARCĂ...")
+      : `UPDATE v${info.latest_version}`;
+    $("ducSub").textContent = info.stage || `v${info.current_version} → v${info.latest_version}`;
+    if (barSideTrack) barSideTrack.hidden = !busy;
+    if (barSideFill) barSideFill.style.width = `${Math.max(2, Math.min(100, Number(info.progress || 0)))}%`;
+    if (btnSide) btnSide.disabled = busy;
+    if (btnSideTxt) {
+      btnSideTxt.textContent =
+        info.status === "installing"
+          ? "Se repornește..."
+          : info.status === "downloading"
+          ? `${Math.round(info.progress || 0)}%`
+          : info.status === "downloaded_portable"
+          ? "Deschide din nou"
+          : "Actualizează Acum";
+    }
+  }
+
+  if (barSetTrack) barSetTrack.hidden = !busy;
+  if (barSetFill) barSetFill.style.width = `${Math.max(2, Math.min(100, Number(info.progress || 0)))}%`;
+  if (btnInstSet) {
+    btnInstSet.hidden = !info.has_update && !busy;
+    btnInstSet.disabled = busy;
+    btnInstSet.textContent = busy
+      ? (info.status === "installing" ? "Se instalează..." : `Se descarcă (${Math.round(info.progress || 0)}%)`)
+      : `Actualizează la v${info.latest_version}`;
+  }
+
+  if (info.has_update && info.status === "available" && !appUpdateToastShown) {
+    appUpdateToastShown = true;
+    showToast(`Actualizare nouă disponibilă: v${info.latest_version}!`);
+  }
+}
+
+async function checkForAppUpdates(manual = false) {
+  const btn = $("btnCheckUpdates");
+  if (manual && btn) {
+    btn.disabled = true;
+    btn.textContent = "Se verifică...";
+  }
+  try {
+    const res = await fetch("/api/app/check-update", { method: "POST" });
+    const d = await res.json();
+    renderAppUpdateUI(d);
+    if (manual) {
+      if (d.is_web_pages) showToast("Versiunea Web de pe GitHub Pages se actualizează automat.");
+      else if (d.has_update) showToast(`Versiunea v${d.latest_version} este gata de instalare!`);
+      else if (d.status === "error") showToast(d.stage || "Nu s-a putut verifica GitHub Releases.");
+      else showToast(`Aplicația este la zi (v${d.current_version}).`);
+    }
+  } catch (_) {
+    if (manual) showToast("Nu s-au putut verifica actualizările momentan.");
+  } finally {
+    if (manual && btn) {
+      btn.disabled = false;
+      btn.textContent = "Caută Actualizări";
+    }
+  }
+}
+
+async function triggerAppUpdateInstall() {
+  try {
+    const res = await fetch("/api/app/install-update", { method: "POST" });
+    const d = await res.json();
+    renderAppUpdateUI(d);
+    if (d.status === "downloading") {
+      showToast(`Se descarcă Aura Studio v${d.latest_version}...`);
+    }
+  } catch (_) {
+    showToast("Eroare la pornirea actualizării.");
   }
 }
 
@@ -2669,6 +2774,9 @@ async function loadInitialSettings() {
     const resSettings = await fetch("/api/settings");
     const sFull = await resSettings.json();
     updateCookiesStatusUI(Boolean(sFull.has_cookies_file));
+    if (h.version && $("settingsAppVersion")) {
+      $("settingsAppVersion").textContent = `Aura Studio Pro v${h.version}`;
+    }
 
     const parts = state.outputDir.split(/[/\\]/).filter(Boolean);
     $("folderPathText").textContent = parts.slice(-2).join("\\") || state.outputDir;
@@ -2688,6 +2796,11 @@ document.addEventListener("DOMContentLoaded", () => {
   loadHistory();
   loadPlayerLibrary(false);
   connectWS();
+  setTimeout(() => checkForAppUpdates(false), 3500);
+
+  if ($("btnCheckUpdates")) $("btnCheckUpdates").onclick = () => checkForAppUpdates(true);
+  if ($("btnSidebarInstallUpdate")) $("btnSidebarInstallUpdate").onclick = triggerAppUpdateInstall;
+  if ($("btnInstallUpdateSettings")) $("btnInstallUpdateSettings").onclick = triggerAppUpdateInstall;
 
   // Hardware-level DOM play listeners guaranteeing single-audio mutex at all times!
   const audio = $("audioElement");
