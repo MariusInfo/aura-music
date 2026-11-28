@@ -1614,9 +1614,9 @@ body.has-mini-player .workspace {
   right: 18px;
   z-index: 60;
   display: grid;
-  grid-template-columns: 220px 1fr 235px;
+  grid-template-columns: minmax(165px, 225px) minmax(220px, 1fr) auto;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   padding: 9px 14px;
   border-radius: 13px;
   background: rgba(13, 17, 26, 0.96);
@@ -1648,13 +1648,16 @@ body.has-mini-player .workspace {
 .dp-meta { min-width: 0; }
 .dp-title { font-size: 0.8rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dp-artist { font-size: 0.69rem; color: var(--txt-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dp-center { display: flex; align-items: center; gap: 8px; }
+.dp-center { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dp-center #playerSeek { flex: 1; min-width: 60px; }
 .dp-play { width: 32px; height: 32px; border-radius: 50%; border: none; background: #fff; color: #090b10; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
-.dp-right { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
-.dp-vol { width: 62px; }
+.dp-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; white-space: nowrap; }
+#spectrumCanvas { width: 72px; height: 24px; flex-shrink: 0; }
+.dp-vol { width: 64px; flex-shrink: 0; }
 .dock-fx-pill {
-  padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border-subtle);
+  padding: 4px 9px; border-radius: 7px; border: 1px solid var(--border-subtle);
   background: rgba(255, 255, 255, 0.05); color: var(--txt-secondary); font-family: 'JetBrains Mono', monospace; font-size: 0.65rem; font-weight: 700; cursor: pointer;
+  flex-shrink: 0; white-space: nowrap; max-width: 145px; overflow: hidden; text-overflow: ellipsis;
 }
 .dock-fx-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 
