@@ -967,8 +967,60 @@
     if (path === "/api/jobs") {
       return jsonResp({ jobs: [], ok: true });
     }
-    if (path === "/api/app/playback-state" || path === "/api/system/trim-ram") {
-      return jsonResp({ ok: true });
+    if (path === "/api/explore/catalog") {
+      return jsonResp({
+        charts: [
+          { id: "sp_ro_top50", platform: "spotify", category: "romania", title: "Top 50 — România", subtitle: "Cele mai ascultate piese azi în România", badge: "🇷🇴 #1 ROMÂNIA", sticker_cls: "st-emerald" },
+          { id: "sp_global_top50", platform: "spotify", category: "global", title: "Top 50 — Global", subtitle: "Hiturile #1 din toată lumea azi", badge: "🌍 TOP GLOBAL", sticker_cls: "st-cyan" },
+          { id: "yt_ro_hits", platform: "youtube", category: "romania", title: "Trending Hits România", subtitle: "Hituri populare în România", badge: "🇷🇴 YOUTUBE RO", sticker_cls: "st-rose" },
+          { id: "yt_global_top", platform: "youtube", category: "global", title: "Global Music Chart", subtitle: "Clasamentul mondial", badge: "🌍 GLOBAL", sticker_cls: "st-amber" },
+        ],
+      });
+    }
+    if (path.startsWith("/api/explore/chart/")) {
+      const cid = decodeURIComponent(path.split("/").pop() || "sp_ro_top50");
+      const country = cid.includes("_ro_") ? "ro" : "us";
+      const plat = cid.startsWith("yt_") ? "youtube" : "spotify";
+      try {
+        const rss = await (await nativeFetch(`https://itunes.apple.com/${country}/rss/topsongs/limit=40/json`)).json();
+        const entries = (rss.feed && rss.feed.entry) || [];
+        const tracks = entries.map((e, i) => {
+          const imgs = e["im:image"] || [];
+          const rawImg = imgs.length ? imgs[imgs.length - 1].label : "";
+          const hdImg = rawImg.replace(/\/\d+x\d+bb\./, "/600x600bb.");
+          const links = Array.isArray(e.link) ? e.link : [e.link];
+          const prevObj = links.find((l) => l && l.attributes && l.attributes.type && l.attributes.type.includes("audio"));
+          return {
+            index: i + 1,
+            id: (e.id && e.id.attributes && e.id.attributes["im:id"]) || `w-${i}`,
+            platform: plat,
+            source_url: (e.id && e.id.label) || "",
+            title: (e["im:name"] && e["im:name"].label) || `Track ${i + 1}`,
+            artist: (e["im:artist"] && e["im:artist"].label) || "Artist",
+            album: (e["im:collection"] && e["im:collection"]["im:name"] && e["im:collection"]["im:name"].label) || "",
+            duration: 180,
+            preview_url: (prevObj && prevObj.attributes && prevObj.attributes.href) || "",
+            thumbnail: hdImg,
+            cover_enriched: true,
+          };
+        });
+        return jsonResp({
+          id: cid,
+          platform: plat,
+          title: cid.includes("_ro_") ? "Top România" : "Top Global",
+          subtitle: "Preview 30s în browser • Deschide Aura Music (.exe) pentru piese integrale Spotify & YouTube!",
+          badge: cid.includes("_ro_") ? "🇷🇴 TOP ROMÂNIA" : "🌍 TOP GLOBAL",
+          sticker_cls: plat === "youtube" ? "st-rose" : "st-emerald",
+          cover: tracks[0] ? tracks[0].thumbnail : "",
+          count: tracks.length,
+          tracks,
+        });
+      } catch (_) {
+        return jsonResp({ id: cid, platform: plat, title: "Top Trending", subtitle: "", badge: "TOP", cover: "", count: 0, tracks: [] });
+      }
+    }
+    if (path === "/api/app/playback-state" || path === "/api/system/trim-ram" || path.startsWith("/api/window/")) {
+      return jsonResp({ ok: true, maximized: false });
     }
     if (path === "/api/dj/analyze-local" || path === "/api/dj/analyze-spotify") {
       return jsonResp({ dj: {} });

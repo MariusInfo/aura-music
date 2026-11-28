@@ -117,6 +117,18 @@ def broadcast_media_command(action: str) -> None:
         manager._loop.call_soon_threadsafe(q.put_nowait, msg)
 
 
+def broadcast_window_state(win_state: Any) -> None:
+    """Broadcast frameless window maximize/fullscreen changes to the UI."""
+    if not manager._loop:
+        return
+    if isinstance(win_state, dict):
+        msg = {"type": "window_state", **win_state}
+    else:
+        msg = {"type": "window_state", "maximized": bool(win_state), "fullscreen": False}
+    for q in list(manager.subscribers):
+        manager._loop.call_soon_threadsafe(q.put_nowait, msg)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     loop = asyncio.get_running_loop()
@@ -161,6 +173,8 @@ async def allow_private_network_cors(request: Request, call_next):
         )
     response = await call_next(request)
     response.headers["Access-Control-Allow-Private-Network"] = "true"
+    if request.url.path in ("/", "/index.html", "/styles.css", "/app.js", "/spotify_live.js", "/web_engine.js"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
 
@@ -319,6 +333,58 @@ async def api_app_install_update() -> dict[str, Any]:
 @app.post("/api/app/playback-state")
 async def api_app_playback_state(req: PlaybackStateRequest) -> dict[str, Any]:
     taskbar_media.set_playing(req.playing)
+    return {"ok": True}
+
+
+class WindowControlRequest(BaseModel):
+    action: str  # minimize | maximize | fullscreen | close
+
+
+class WindowMoveRequest(BaseModel):
+    x: int
+    y: int
+    restore_if_max: bool = False
+
+
+class WindowBoundsRequest(BaseModel):
+    x: int
+    y: int
+    w: int
+    h: int
+
+
+@app.get("/api/window/state")
+async def api_window_state() -> dict[str, Any]:
+    from .window_chrome import window_chrome
+    return window_chrome.get_state()
+
+
+@app.post("/api/window/control")
+async def api_window_control(req: WindowControlRequest) -> dict[str, Any]:
+    from .window_chrome import window_chrome
+    act = (req.action or "").strip().lower()
+    if act == "minimize":
+        window_chrome.minimize()
+    elif act in ("maximize", "toggle_maximize", "restore"):
+        window_chrome.toggle_maximize()
+    elif act in ("fullscreen", "toggle_fullscreen"):
+        window_chrome.toggle_fullscreen()
+    elif act == "close":
+        window_chrome.close()
+    return {"ok": True, **window_chrome.get_state()}
+
+
+@app.post("/api/window/move")
+async def api_window_move(req: WindowMoveRequest) -> dict[str, Any]:
+    from .window_chrome import window_chrome
+    window_chrome.move_to(req.x, req.y, req.restore_if_max)
+    return {"ok": True}
+
+
+@app.post("/api/window/bounds")
+async def api_window_bounds(req: WindowBoundsRequest) -> dict[str, Any]:
+    from .window_chrome import window_chrome
+    window_chrome.set_bounds(req.x, req.y, req.w, req.h)
     return {"ok": True}
 
 
@@ -582,6 +648,21 @@ async def api_analyze(req: AnalyzeRequest) -> dict[str, Any]:
 async def api_search(q: str = Query(..., min_length=1)) -> dict[str, Any]:
     results = await search_youtube(q, limit=10)
     return {"results": results}
+
+
+@app.get("/api/explore/catalog")
+async def api_explore_catalog() -> dict[str, Any]:
+    from .explore_engine import get_explore_catalog
+    return {"charts": get_explore_catalog()}
+
+
+@app.get("/api/explore/chart/{chart_id}")
+async def api_explore_chart(chart_id: str, refresh: bool = Query(False)) -> dict[str, Any]:
+    from .explore_engine import fetch_explore_chart
+    try:
+        return await fetch_explore_chart(chart_id, force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ---------- LIVE ONLINE PREVIEW STREAM (FOR REAL-TIME WEBAUDIO FX BEFORE DOWNLOAD) ----------

@@ -69,10 +69,12 @@ def apply_windows_dark_chrome(window) -> None:
                     ctypes.c_void_p(hwnd), 35, ctypes.byref(caption_col), ctypes.sizeof(caption_col)
                 )
 
-                # Attach native Windows Taskbar Hover Media Buttons on the STA UI thread
-                from app.server import broadcast_media_command
+                # Attach native Windows Taskbar Hover Media Buttons, Frameless Chrome & Low-RAM controller on STA UI thread
+                from app.server import broadcast_media_command, broadcast_window_state
                 from app.taskbar_media import taskbar_media
                 from app.webview_memory import webview_memory
+                from app.window_chrome import window_chrome
+                window_chrome.attach(form, broadcast_window_state)
                 taskbar_media.attach(form, broadcast_media_command)
                 webview_memory.attach(form)
             except Exception:
@@ -154,6 +156,9 @@ def main() -> None:
         height=860,
         min_size=(1080, 700),
         background_color="#07090f",
+        frameless=True,
+        easy_drag=False,
+        shadow=True,
         text_select=False,
     )
     win.events.shown += lambda: apply_windows_dark_chrome(win)

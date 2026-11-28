@@ -161,6 +161,16 @@ const state = {
   stemAudios: [],
   stemPlaying: false,
 
+  // Explore & Top Trending state
+  exploreCatalog: [],
+  explorePlatform: "spotify",
+  exploreChartId: "sp_ro_top50",
+  exploreCurrentChart: null,
+  exploreQueueActive: false,
+  explorePlaybackQueue: [],
+  explorePlaybackIndex: -1,
+  explorePlayingTrackKey: "",
+
   // Monotonic audio token to cancel stale async play calls
   audioSessionToken: 0,
 
@@ -270,7 +280,7 @@ function syncMiniPlayerVisibility() {
 function switchView(viewName) {
   const prevView = state.activeView;
   state.activeView = viewName;
-  const allViews = ["studio", "player", "spotify", "fx", "stems", "search", "queue", "library"];
+  const allViews = ["studio", "explore", "player", "spotify", "fx", "stems", "search", "queue", "library"];
   for (const v of allViews) {
     const pane = $(`view${v.charAt(0).toUpperCase() + v.slice(1)}`);
     const btn = $(`nav${v.charAt(0).toUpperCase() + v.slice(1)}`);
@@ -298,6 +308,7 @@ function switchView(viewName) {
   if (viewName === "fx") requestAnimationFrame(drawFxWaveform);
   if (viewName === "stems") requestAnimationFrame(drawStemsWaveform);
   if (viewName === "player") loadPlayerLibrary(false);
+  if (viewName === "explore") ensureExploreInitialized();
   if (viewName === "spotify") {
     // Suspend idle local WebAudio contexts while using Spotify Live
     try {
@@ -413,6 +424,7 @@ function muffledPctToHz(pct) {
 /* ==================== REACTIVE VIEW & PLATFORM GLOW THEMES ==================== */
 const VIEW_THEMES = {
   studio:  { c1: [99, 102, 241],  c2: [139, 92, 246] },  // Studio Electric Indigo
+  explore: { c1: [16, 185, 129],  c2: [244, 63, 94] },   // Explore Spotify/YouTube Fusion
   player:  { c1: [6, 182, 212],   c2: [59, 130, 246] },  // Midnight Ocean Cyan
   spotify: { c1: [29, 185, 84],   c2: [16, 185, 129] },  // Official Spotify Emerald Glow
   fx:      { c1: [168, 85, 247],  c2: [236, 72, 153] },  // Synthwave Neon Violet/Pink
@@ -463,6 +475,9 @@ function applyReactiveTheme(viewName = state.activeView, platformOverride = null
 
   if (plat && PLATFORM_THEMES[plat] && (v === "studio" || v === "search")) {
     setCssAccentPalette(PLATFORM_THEMES[plat].c1, PLATFORM_THEMES[plat].c2);
+  } else if (v === "explore") {
+    const ep = state.explorePlatform === "youtube" ? PLATFORM_THEMES.youtube : PLATFORM_THEMES.spotify;
+    setCssAccentPalette(ep.c1, ep.c2);
   } else {
     const vt = VIEW_THEMES[v] || VIEW_THEMES.studio;
     setCssAccentPalette(vt.c1, vt.c2);
@@ -2083,6 +2098,233 @@ function handleWsPayload(msg) {
     renderAppUpdateUI(msg.update);
   } else if (msg.type === "media_command" && msg.action) {
     handleGlobalMediaCommand(msg.action);
+  } else if (msg.type === "window_state") {
+    applyWindowMaximizedUI(Boolean(msg.maximized), Boolean(msg.fullscreen));
+  }
+}
+
+function applyWindowMaximizedUI(isMax, isFull = false) {
+  document.body.classList.toggle("win-maximized", Boolean(isMax || isFull));
+  setSvgHidden($("winIconMax"), Boolean(isMax));
+  setSvgHidden($("winIconRestore"), !isMax);
+  if ($("btnWinMax")) {
+    $("btnWinMax").title = isMax ? "Restaurează fereastra" : "Maximizează fereastra";
+  }
+  if ($("btnWinFull")) {
+    $("btnWinFull").classList.toggle("active-fs", Boolean(isFull));
+    $("btnWinFull").title = isFull ? "Ieși din Full Screen (F11)" : "Full Screen (F11)";
+  }
+}
+
+function initFramelessWindowChrome() {
+  const isWebPages =
+    location.hostname !== "127.0.0.1" &&
+    location.hostname !== "localhost" &&
+    location.protocol !== "file:";
+
+  if (isWebPages) {
+    document.body.classList.remove("is-frameless-desktop");
+    if ($("framelessTopRow")) $("framelessTopRow").hidden = true;
+    if ($("winResizeLayer")) $("winResizeLayer").hidden = true;
+    return;
+  }
+
+  const sendCtrl = async (action) => {
+    try {
+      const r = await fetch("/api/window/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const d = await r.json();
+      if (d && typeof d.maximized === "boolean") {
+        applyWindowMaximizedUI(d.maximized, Boolean(d.fullscreen));
+      }
+    } catch (_) {}
+  };
+
+  if ($("btnWinMin")) $("btnWinMin").onclick = () => sendCtrl("minimize");
+  if ($("btnWinMax")) $("btnWinMax").onclick = () => sendCtrl("maximize");
+  if ($("btnWinFull")) $("btnWinFull").onclick = () => sendCtrl("fullscreen");
+  if ($("btnWinClose")) $("btnWinClose").onclick = () => sendCtrl("close");
+  if ($("framelessDragArea")) $("framelessDragArea").ondblclick = () => sendCtrl("maximize");
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "F11") {
+      e.preventDefault();
+      sendCtrl("fullscreen");
+    }
+  });
+
+  // Check backend attachment (if opened in external browser without desktop_app.py, hide desktop controls)
+  setTimeout(() => {
+    fetch("/api/window/state")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && d.attached === false) {
+          document.body.classList.remove("is-frameless-desktop");
+          if ($("framelessTopRow")) $("framelessTopRow").hidden = true;
+          if ($("winResizeLayer")) $("winResizeLayer").hidden = true;
+        } else if (d && typeof d.maximized === "boolean") {
+          applyWindowMaximizedUI(d.maximized, Boolean(d.fullscreen));
+        }
+      })
+      .catch(() => {});
+  }, 600);
+
+  // Instant zero-lag window dragging on top drag zone & sidebar brand logo
+  const bindDragElement = (dragEl) => {
+    if (!dragEl) return;
+    let dragState = null;
+    let moveRaf = false;
+    let pendingPos = null;
+
+    const flushMove = () => {
+      moveRaf = false;
+      if (!pendingPos) return;
+      const p = pendingPos;
+      pendingPos = null;
+      fetch("/api/window/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(p),
+      }).catch(() => {});
+    };
+
+    dragEl.addEventListener("pointerdown", async (e) => {
+      if (e.button !== 0 || e.target.closest("button, a, input, select")) return;
+      const dpr = window.devicePixelRatio || 1;
+      const startScreenX = e.screenX;
+      const startScreenY = e.screenY;
+      const offsetClientX = e.clientX;
+      try {
+        const st = await (await fetch("/api/window/state")).json();
+        if (!st || !st.attached || st.fullscreen) return;
+        dragEl.setPointerCapture(e.pointerId);
+        dragState = {
+          dpr,
+          startScreenX,
+          startScreenY,
+          offsetClientX,
+          wasMax: Boolean(st.maximized),
+          orig: st.bounds || { x: 100, y: 100, w: 1360, h: 860 },
+          restoredOnce: false,
+        };
+      } catch (_) {}
+    });
+
+    dragEl.addEventListener("pointermove", (e) => {
+      if (!dragState) return;
+      const dx = Math.round((e.screenX - dragState.startScreenX) * dragState.dpr);
+      const dy = Math.round((e.screenY - dragState.startScreenY) * dragState.dpr);
+      if (Math.abs(dx) < 3 && Math.abs(dy) < 3 && !dragState.restoredOnce) return;
+
+      if (dragState.wasMax && !dragState.restoredOnce) {
+        dragState.restoredOnce = true;
+        const normW = dragState.orig.w || Math.round(1360 * dragState.dpr);
+        const curPhysX = Math.round(e.screenX * dragState.dpr);
+        const curPhysY = Math.round(e.screenY * dragState.dpr);
+        const newX = Math.round(curPhysX - Math.min(0.85, offsetRatio(dragState.offsetClientX)) * normW);
+        const newY = Math.max(0, curPhysY - Math.round(16 * dragState.dpr));
+        dragState.orig.x = newX;
+        dragState.orig.y = newY;
+        dragState.startScreenX = e.screenX;
+        dragState.startScreenY = e.screenY;
+        pendingPos = { x: newX, y: newY, restore_if_max: true };
+      } else {
+        pendingPos = {
+          x: dragState.orig.x + dx,
+          y: dragState.orig.y + dy,
+          restore_if_max: false,
+        };
+      }
+      if (!moveRaf) {
+        moveRaf = true;
+        requestAnimationFrame(flushMove);
+      }
+    });
+
+    const endDrag = () => { dragState = null; };
+    dragEl.addEventListener("pointerup", endDrag);
+    dragEl.addEventListener("pointercancel", endDrag);
+  };
+
+  function offsetRatio(clientX) {
+    return Math.max(0.15, Math.min(0.85, clientX / Math.max(1, window.innerWidth)));
+  }
+
+  bindDragElement($("framelessDragArea"));
+  bindDragElement(document.querySelector(".brand-box"));
+
+  // Smooth 8-direction edge resizing for frameless window
+  const rzLayer = $("winResizeLayer");
+  if (rzLayer) {
+    let activeRz = null;
+    let rafPending = false;
+    let nextBounds = null;
+
+    const flushBounds = () => {
+      rafPending = false;
+      if (!nextBounds) return;
+      const b = nextBounds;
+      nextBounds = null;
+      fetch("/api/window/bounds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(b),
+      }).catch(() => {});
+    };
+
+    rzLayer.querySelectorAll(".win-rz").forEach((grip) => {
+      grip.addEventListener("pointerdown", async (e) => {
+        if (e.button !== 0 || document.body.classList.contains("win-maximized")) return;
+        e.preventDefault();
+        grip.setPointerCapture(e.pointerId);
+        try {
+          const st = await (await fetch("/api/window/state")).json();
+          if (!st || !st.bounds) return;
+          activeRz = {
+            dir: grip.dataset.rz || "",
+            startX: e.screenX,
+            startY: e.screenY,
+            dpr: window.devicePixelRatio || 1,
+            orig: st.bounds,
+          };
+        } catch (_) {}
+      });
+
+      grip.addEventListener("pointermove", (e) => {
+        if (!activeRz) return;
+        const dx = Math.round((e.screenX - activeRz.startX) * activeRz.dpr);
+        const dy = Math.round((e.screenY - activeRz.startY) * activeRz.dpr);
+        let { x, y, w, h } = activeRz.orig;
+        const minW = Math.round(1080 * activeRz.dpr);
+        const minH = Math.round(700 * activeRz.dpr);
+        const dir = activeRz.dir;
+
+        if (dir.includes("e")) w = Math.max(minW, w + dx);
+        if (dir.includes("s")) h = Math.max(minH, h + dy);
+        if (dir.includes("w")) {
+          const nw = Math.max(minW, w - dx);
+          x += w - nw;
+          w = nw;
+        }
+        if (dir.includes("n")) {
+          const nh = Math.max(minH, h - dy);
+          y += h - nh;
+          h = nh;
+        }
+        nextBounds = { x, y, w, h };
+        if (!rafPending) {
+          rafPending = true;
+          requestAnimationFrame(flushBounds);
+        }
+      });
+
+      const stopRz = () => { activeRz = null; };
+      grip.addEventListener("pointerup", stopRz);
+      grip.addEventListener("pointercancel", stopRz);
+    });
   }
 }
 
@@ -2648,6 +2890,8 @@ async function playInDockedAndMainPlayer({
 async function playTrackFromPlaylist(masterIdx, autoPlay = true) {
   if (masterIdx < 0 || masterIdx >= state.playerTracks.length) return;
   const myToken = ++state.audioSessionToken;
+  state.exploreQueueActive = false;
+  state.explorePlayingTrackKey = "";
   state.activePlayerIndex = masterIdx;
   state.previewingStudioMedia = false;
   $("btnDlFxLivePreview").classList.remove("playing");
@@ -2705,6 +2949,13 @@ async function playLocalMedia(item) {
 }
 
 function playNextOrPrev(dir = 1) {
+  if (state.exploreQueueActive && state.explorePlaybackQueue.length > 0) {
+    let nextExp = state.explorePlaybackIndex + dir;
+    if (nextExp >= state.explorePlaybackQueue.length) nextExp = 0;
+    if (nextExp < 0) nextExp = state.explorePlaybackQueue.length - 1;
+    playExploreTrackAtIndex(nextExp);
+    return;
+  }
   if (!state.playerTracks.length) return;
   let nextIdx = state.activePlayerIndex;
   if (state.playerShuffle && state.playerTracks.length > 1) {
@@ -3404,6 +3655,7 @@ async function loadInitialSettings() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  initFramelessWindowChrome();
   initAurora();
   initParticles();
   initTilt();
@@ -3442,10 +3694,11 @@ document.addEventListener("DOMContentLoaded", () => {
   fxAudio.addEventListener("play", () => stopAllAudioExcept("fxStudio"));
 
   // Sidebar navigation
-  for (const v of ["studio", "player", "spotify", "fx", "stems", "search", "queue", "library"]) {
+  for (const v of ["studio", "explore", "player", "spotify", "fx", "stems", "search", "queue", "library"]) {
     const navBtn = $(`nav${v.charAt(0).toUpperCase() + v.slice(1)}`);
     if (navBtn) navBtn.onclick = () => switchView(v);
   }
+  initExploreViewEvents();
 
   // Omnibar
   const inp = $("urlInput");
@@ -3847,6 +4100,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const el = getActiveMediaEl();
       el.currentTime = 0;
       el.play();
+    } else if (state.exploreQueueActive && state.explorePlaybackQueue.length > 0) {
+      playNextOrPrev(1);
     } else if (!state.previewingStudioMedia) {
       playNextOrPrev(1);
     } else {
@@ -4218,3 +4473,400 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   $("btnOpenFolder").onclick = () => { if (state.outputDir) revealPath(state.outputDir); };
 });
+
+
+/* ==================== EXPLORE & TOP TRENDING (SPOTIFY + YOUTUBE) ==================== */
+let _exploreCatalogLoaded = false;
+let _exploreCoverEnrichToken = 0;
+
+async function ensureExploreInitialized() {
+  if (!_exploreCatalogLoaded) {
+    _exploreCatalogLoaded = true;
+    try {
+      const r = await fetch("/api/explore/catalog");
+      const d = await r.json();
+      state.exploreCatalog = d.charts || [];
+    } catch (_) {
+      state.exploreCatalog = [];
+    }
+    renderExploreShelf();
+  }
+  if (!state.exploreCurrentChart || state.exploreCurrentChart.id !== state.exploreChartId) {
+    loadExploreChart(state.exploreChartId, false);
+  }
+}
+
+function setExplorePlatform(plat) {
+  state.explorePlatform = plat;
+  if ($("expPlatSwitcher")) $("expPlatSwitcher").dataset.plat = plat;
+  if ($("btnExpSpotify")) $("btnExpSpotify").classList.toggle("active", plat === "spotify");
+  if ($("btnExpYoutube")) $("btnExpYoutube").classList.toggle("active", plat === "youtube");
+  applyReactiveTheme("explore");
+  renderExploreShelf();
+
+  const matching = state.exploreCatalog.filter((c) => c.platform === plat);
+  if (matching.length && (!state.exploreCurrentChart || state.exploreCurrentChart.platform !== plat)) {
+    loadExploreChart(matching[0].id, false);
+  }
+}
+
+function renderExploreShelf() {
+  const shelf = $("expChartsShelf");
+  if (!shelf) return;
+  shelf.innerHTML = "";
+  const list = state.exploreCatalog.filter((c) => c.platform === state.explorePlatform);
+  for (const ch of list) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `exp-chart-card ${ch.id === state.exploreChartId ? "active" : ""}`;
+    btn.innerHTML = `
+      <span class="aura-sticker-inline ${ch.sticker_cls || "st-indigo"}">${ch.badge || "TOP"}</span>
+      <div class="exp-cc-title"></div>
+      <div class="exp-cc-sub"></div>
+    `;
+    btn.querySelector(".exp-cc-title").textContent = ch.title;
+    btn.querySelector(".exp-cc-sub").textContent = ch.subtitle;
+    btn.onclick = () => loadExploreChart(ch.id, false);
+    shelf.appendChild(btn);
+  }
+}
+
+async function loadExploreChart(chartId, forceRefresh = false) {
+  state.exploreChartId = chartId;
+  renderExploreShelf();
+
+  if ($("expLoadingBox")) $("expLoadingBox").hidden = false;
+  if ($("expLoadedWrap")) $("expLoadedWrap").hidden = true;
+  const metaSpec = state.exploreCatalog.find((c) => c.id === chartId);
+  if ($("expLoadingTitle")) {
+    $("expLoadingTitle").textContent = `Se încarcă ${metaSpec ? metaSpec.title : "clasamentul"}...`;
+  }
+
+  try {
+    const qs = forceRefresh ? "?refresh=true" : "";
+    const r = await fetch(`/api/explore/chart/${encodeURIComponent(chartId)}${qs}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Nu s-a putut încărca topul.");
+    state.exploreCurrentChart = d;
+    if ($("expFilterInput")) $("expFilterInput").value = "";
+    renderExploreChartContent();
+    if (d.platform === "spotify" && d.tracks && d.tracks.length > 20) {
+      enrichExploreSpotifyCovers(d);
+    }
+  } catch (err) {
+    showToast(err.message || "Eroare la încărcarea topului.");
+  } finally {
+    if ($("expLoadingBox")) $("expLoadingBox").hidden = true;
+    if ($("expLoadedWrap")) $("expLoadedWrap").hidden = false;
+  }
+}
+
+async function enrichExploreSpotifyCovers(chartObj) {
+  const tok = ++_exploreCoverEnrichToken;
+  const pending = (chartObj.tracks || []).filter((t) => !t.cover_enriched && t.id && t.id.length === 22);
+  if (!pending.length) return;
+
+  for (let i = 0; i < pending.length; i += 22) {
+    if (tok !== _exploreCoverEnrichToken || state.exploreCurrentChart !== chartObj) return;
+    const slice = pending.slice(i, i + 22);
+    try {
+      const r = await fetch("/api/playlist/enrich-covers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platform: "spotify", track_ids: slice.map((t) => t.id) }),
+      });
+      if (!r.ok) continue;
+      const d = await r.json();
+      const covers = d.covers || {};
+      if (tok !== _exploreCoverEnrichToken || state.exploreCurrentChart !== chartObj) return;
+      for (const tr of slice) {
+        if (covers[tr.id]) {
+          tr.thumbnail = covers[tr.id];
+          tr.cover_enriched = true;
+          const img = document.querySelector(`#viewExplore img[data-exptrid="${CSS.escape(tr.id)}"]`);
+          if (img) img.src = resolveCoverSrc(covers[tr.id]);
+        }
+      }
+    } catch (_) {}
+  }
+}
+
+function makeExploreTrackKey(tr) {
+  return `${tr.platform || "sp"}:${tr.id || tr.source_url}`;
+}
+
+function renderExploreChartContent() {
+  const ch = state.exploreCurrentChart;
+  if (!ch) return;
+
+  const isYt = ch.platform === "youtube";
+  $("expHeroEyebrow").textContent = isYt ? "YOUTUBE TRENDING & CHARTS • LIVE" : "SPOTIFY OFFICIAL CHARTS • LIVE";
+  $("expHeroTitle").textContent = ch.title || "Top Trending";
+  $("expHeroSub").textContent = ch.subtitle || "";
+  $("expHeroImg").src = resolveCoverSrc(ch.cover || (ch.tracks && ch.tracks[0] ? ch.tracks[0].thumbnail : ""));
+  const stEl = $("expHeroSticker");
+  if (stEl) {
+    stEl.className = `aura-sticker ${ch.sticker_cls || "st-emerald"} exp-hero-sticker`;
+    stEl.textContent = ch.badge || "TOP";
+  }
+
+  const q = ($("expFilterInput") ? $("expFilterInput").value : "").trim().toLowerCase();
+  const allTracks = ch.tracks || [];
+  const filtered = q
+    ? allTracks.filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(q))
+    : allTracks;
+
+  $("expCountBadge").textContent = `${filtered.length} piese`;
+
+  const podium = $("expPodiumGrid");
+  const list = $("expTracksList");
+  podium.innerHTML = "";
+  list.innerHTML = "";
+
+  if (!filtered.length) {
+    podium.hidden = true;
+    list.innerHTML = `<div class="empty-box">Nicio piesă găsită pentru filtrul introdus.</div>`;
+    return;
+  }
+
+  const showPodium = !q && filtered.length >= 3;
+  podium.hidden = !showPodium;
+  const medals = ["🥇 #1", "🥈 #2", "🥉 #3"];
+
+  if (showPodium) {
+    filtered.slice(0, 3).forEach((tr, idx) => {
+      const masterIdx = allTracks.indexOf(tr);
+      const isPlaying = state.explorePlayingTrackKey === makeExploreTrackKey(tr);
+      const card = document.createElement("div");
+      card.className = `exp-podium-card rank-${idx + 1} ${isPlaying ? "playing" : ""}`;
+      card.innerHTML = `
+        <span class="exp-pod-medal">${medals[idx]}</span>
+        <img class="exp-pod-cov" data-exptrid="${tr.id || ""}" src="${resolveCoverSrc(tr.thumbnail)}" alt="" loading="lazy" />
+        <div class="exp-pod-body">
+          <div class="exp-pod-title"></div>
+          <div class="exp-pod-artist"></div>
+          <div class="exp-pod-btns">
+            <button type="button" class="chip-btn primary-soft exp-btn-play">${SVG_PLAY_MINI}<span>Redă</span></button>
+            <button type="button" class="chip-btn exp-btn-dl">⬇ Salvează</button>
+            <button type="button" class="icon-btn exp-btn-st" title="Deschide în Convertor">🎛️</button>
+          </div>
+        </div>
+      `;
+      card.querySelector(".exp-pod-title").textContent = tr.title;
+      card.querySelector(".exp-pod-artist").textContent = tr.artist;
+      const playBtn = card.querySelector(".exp-btn-play");
+      const dlBtn = card.querySelector(".exp-btn-dl");
+      const stBtn = card.querySelector(".exp-btn-st");
+
+      playBtn.onclick = (e) => { e.stopPropagation(); playExploreTrackAtIndex(masterIdx, playBtn); };
+      dlBtn.onclick = (e) => { e.stopPropagation(); quickDownloadExploreTrack(tr, dlBtn); };
+      stBtn.onclick = (e) => { e.stopPropagation(); sendExploreTrackToConverter(tr); };
+      card.onclick = () => playExploreTrackAtIndex(masterIdx, playBtn);
+      podium.appendChild(card);
+    });
+  }
+
+  const tableRows = showPodium ? filtered.slice(3) : filtered;
+  for (const tr of tableRows) {
+    const masterIdx = allTracks.indexOf(tr);
+    const isPlaying = state.explorePlayingTrackKey === makeExploreTrackKey(tr);
+    const row = document.createElement("div");
+    row.className = `exp-track-row ${isPlaying ? "playing" : ""}`;
+    row.innerHTML = `
+      <span class="exp-tr-rank">${String(tr.index).padStart(2, "0")}</span>
+      <img class="exp-tr-cov" data-exptrid="${tr.id || ""}" src="${resolveCoverSrc(tr.thumbnail)}" alt="" loading="lazy" />
+      <div class="exp-tr-meta">
+        <div class="exp-tr-title"></div>
+        <div class="exp-tr-artist"></div>
+      </div>
+      <div class="exp-tr-actions">
+        <span class="exp-tr-dur">${tr.duration ? formatDuration(tr.duration) : ""}</span>
+        <button type="button" class="chip-btn primary-soft exp-r-play" title="Redă instant">${SVG_PLAY_MINI}<span>Play</span></button>
+        <button type="button" class="chip-btn exp-r-dl" title="Descarcă direct cu 1 click">⬇ Download</button>
+        <button type="button" class="icon-btn exp-r-st" title="Configurează în Convertor">🎛️</button>
+      </div>
+    `;
+    row.querySelector(".exp-tr-title").textContent = tr.title;
+    row.querySelector(".exp-tr-artist").textContent = tr.artist;
+    const playBtn = row.querySelector(".exp-r-play");
+    const dlBtn = row.querySelector(".exp-r-dl");
+    const stBtn = row.querySelector(".exp-r-st");
+
+    playBtn.onclick = (e) => { e.stopPropagation(); playExploreTrackAtIndex(masterIdx, playBtn); };
+    dlBtn.onclick = (e) => { e.stopPropagation(); quickDownloadExploreTrack(tr, dlBtn); };
+    stBtn.onclick = (e) => { e.stopPropagation(); sendExploreTrackToConverter(tr); };
+    row.onclick = () => playExploreTrackAtIndex(masterIdx, playBtn);
+    list.appendChild(row);
+  }
+}
+
+async function playExploreTrackAtIndex(idx, triggerBtn = null) {
+  const ch = state.exploreCurrentChart;
+  if (!ch || !ch.tracks || idx < 0 || idx >= ch.tracks.length) return;
+  const tr = ch.tracks[idx];
+
+  state.explorePlaybackQueue = [...ch.tracks];
+  state.explorePlaybackIndex = idx;
+  state.exploreQueueActive = true;
+  state.explorePlayingTrackKey = makeExploreTrackKey(tr);
+  if (state.activeView === "explore") renderExploreChartContent();
+
+  await previewOnlineItemWithLiveFx(
+    {
+      platform: tr.platform || ch.platform,
+      source_url: tr.source_url,
+      title: tr.title,
+      artist: tr.artist,
+      duration: tr.duration || 0,
+      preview_url: tr.preview_url || "",
+      cover_square: tr.thumbnail,
+      thumbnail: tr.thumbnail,
+    },
+    triggerBtn
+  );
+
+  // Fetch synced Karaoke lyrics in background so Player Lyrics tab works for Explore songs too!
+  fetch(`/api/spotify/lyrics?${new URLSearchParams({ artist: tr.artist || "", title: tr.title || "", duration: String(tr.duration || 0) })}`)
+    .then((r) => r.json())
+    .then((ly) => {
+      if (state.explorePlayingTrackKey === makeExploreTrackKey(tr) && (ly.synced || ly.plain)) {
+        renderPlayerLyrics(ly.synced || "", ly.plain || "");
+      }
+    })
+    .catch(() => {});
+}
+
+async function quickDownloadExploreTrack(tr, btnEl = null) {
+  if (!tr) return;
+  if (btnEl) burst(btnEl, 22);
+  const fmt = state.audioFormat || "mp3";
+  const qual = state.audioQuality || "320";
+
+  try {
+    const res = await fetch("/api/download", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        platform: tr.platform || "youtube",
+        source_url: tr.source_url,
+        mode: "audio",
+        format: fmt,
+        quality: qual,
+        sample_rate: state.sampleRate || "auto",
+        channels: state.channels || "2",
+        embed_metadata: true,
+        square_cover: true,
+        embed_lyrics: true,
+        metadata: {
+          title: tr.title,
+          artist: tr.artist,
+          album: tr.album || "",
+          track_number: String(tr.index || 1),
+          duration: tr.duration || 0,
+          thumbnail: tr.thumbnail || "",
+          cover_square: tr.thumbnail || "",
+          cover_wide: tr.thumbnail || "",
+          source_url: tr.source_url,
+        },
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || "Eroare la pornirea descărcării.");
+    if (d.job) {
+      state.jobs.set(d.job.id, d.job);
+      renderQueue();
+      showToast(`Se descarcă: ${tr.artist} — ${tr.title} (${fmt.toUpperCase()} • ${qual})`);
+    }
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+function sendExploreTrackToConverter(tr) {
+  if (!tr || !tr.source_url) return;
+  $("urlInput").value = tr.source_url;
+  updatePlatformBadge(tr.source_url);
+  handleAnalyze(tr.source_url);
+}
+
+async function downloadExploreTopBatch(limit = 10) {
+  const ch = state.exploreCurrentChart;
+  if (!ch || !ch.tracks || !ch.tracks.length) return;
+  burst($("btnExpDownloadTop10"), 30);
+  const fmt = state.audioFormat || "mp3";
+  const qual = state.audioQuality || "320";
+  const slice = ch.tracks.slice(0, limit);
+
+  const items = slice.map((tr) => ({
+    platform: tr.platform || ch.platform,
+    source_url: tr.source_url,
+    mode: "audio",
+    format: fmt,
+    quality: qual,
+    is_collection_item: true,
+    embed_metadata: true,
+    square_cover: true,
+    embed_lyrics: true,
+    metadata: {
+      title: tr.title,
+      artist: tr.artist,
+      album: ch.title,
+      collection_name: ch.title,
+      track_number: String(tr.index || 1),
+      duration: tr.duration || 0,
+      thumbnail: tr.thumbnail || ch.cover || "",
+      cover_square: tr.thumbnail || ch.cover || "",
+      cover_wide: tr.thumbnail || ch.cover || "",
+      source_url: tr.source_url,
+    },
+  }));
+
+  try {
+    const res = await fetch("/api/download-batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || "Eroare la descărcarea topului.");
+    if (d.jobs) {
+      d.jobs.forEach((j) => state.jobs.set(j.id, j));
+      renderQueue();
+      showToast(`Pornit: Top ${slice.length} din «${ch.title}» (${fmt.toUpperCase()})!`);
+      switchView("queue");
+    }
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+function openExploreChartInStudio() {
+  const ch = state.exploreCurrentChart;
+  if (!ch || !ch.tracks || !ch.tracks.length) return;
+  const colObj = {
+    platform: ch.platform,
+    content_type: "playlist",
+    id: ch.id,
+    source_url: ch.source_url || "",
+    title: ch.title,
+    artist: ch.platform === "youtube" ? "YouTube Charts" : "Spotify Charts",
+    thumbnail: ch.cover || ch.tracks[0].thumbnail || "",
+    duration: ch.tracks.reduce((acc, t) => acc + (t.duration || 0), 0),
+    tracks: ch.tracks.map((t, i) => ({
+      ...t,
+      index: i + 1,
+    })),
+  };
+  switchView("studio");
+  renderCollectionLeft(colObj);
+}
+
+function initExploreViewEvents() {
+  if ($("btnExpSpotify")) $("btnExpSpotify").onclick = () => setExplorePlatform("spotify");
+  if ($("btnExpYoutube")) $("btnExpYoutube").onclick = () => setExplorePlatform("youtube");
+  if ($("btnExpRefresh")) $("btnExpRefresh").onclick = () => loadExploreChart(state.exploreChartId, true);
+  if ($("expFilterInput")) $("expFilterInput").oninput = () => renderExploreChartContent();
+  if ($("btnExpPlayAll")) $("btnExpPlayAll").onclick = () => playExploreTrackAtIndex(0, $("btnExpPlayAll"));
+  if ($("btnExpDownloadTop10")) $("btnExpDownloadTop10").onclick = () => downloadExploreTopBatch(10);
+  if ($("btnExpOpenInStudio")) $("btnExpOpenInStudio").onclick = () => openExploreChartInStudio();
+}

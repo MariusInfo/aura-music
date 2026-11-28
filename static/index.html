@@ -7,11 +7,23 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=2.1.0" />
 </head>
-<body>
+<body class="is-frameless-desktop">
   <canvas id="auroraCanvas"></canvas>
   <canvas id="fxCanvas"></canvas>
+
+  <!-- Invisible 8-Direction Resize Grips for Frameless Desktop Mode -->
+  <div class="win-resize-layer" id="winResizeLayer">
+    <div class="win-rz rz-n" data-rz="n"></div>
+    <div class="win-rz rz-s" data-rz="s"></div>
+    <div class="win-rz rz-w" data-rz="w"></div>
+    <div class="win-rz rz-e" data-rz="e"></div>
+    <div class="win-rz rz-nw" data-rz="nw"></div>
+    <div class="win-rz rz-ne" data-rz="ne"></div>
+    <div class="win-rz rz-sw" data-rz="sw"></div>
+    <div class="win-rz rz-se" data-rz="se"></div>
+  </div>
 
   <!-- Global Drag & Drop Overlay -->
   <div class="dropzone-overlay" id="globalDropOverlay" hidden>
@@ -52,6 +64,16 @@
             </svg>
           </span>
           <span>Convertor</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="explore" id="navExplore">
+          <span class="nav-ico-tile tile-fire">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>
+            </svg>
+          </span>
+          <span>Explore & Top</span>
+          <span class="nav-pill hot-pill">TOP</span>
         </button>
 
         <button type="button" class="nav-item" data-view="player" id="navPlayer">
@@ -209,6 +231,26 @@
 
     <!-- Main Workspace -->
     <main class="workspace" id="mainWorkspace">
+      <!-- Seamless Frameless Drag Zone & 3D Glass Window Controls Capsule -->
+      <div class="frameless-top-row" id="framelessTopRow">
+        <div class="frameless-drag-spacer" id="framelessDragArea" title="Trage pentru a muta fereastra • Dublu-click pentru Maximizare"></div>
+        <div class="win-ctrl-cluster">
+          <button type="button" class="win-ctrl-btn" id="btnWinMin" title="Ascunde în bară (Minimize)" aria-label="Minimizează">
+            <svg width="12" height="12" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </button>
+          <button type="button" class="win-ctrl-btn" id="btnWinMax" title="Maximizează fereastra" aria-label="Maximizează">
+            <svg id="winIconMax" width="12" height="12" viewBox="0 0 12 12"><rect x="2.1" y="2.1" width="7.8" height="7.8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.55"/></svg>
+            <svg id="winIconRestore" width="12" height="12" viewBox="0 0 12 12" hidden><path d="M4.2 2.1h4.7a1 1 0 0 1 1 1v4.7" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><rect x="2.1" y="4.1" width="5.8" height="5.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.45"/></svg>
+          </button>
+          <button type="button" class="win-ctrl-btn" id="btnWinFull" title="Full Screen (F11)" aria-label="Full Screen">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          </button>
+          <button type="button" class="win-ctrl-btn win-close" id="btnWinClose" title="Închide Aura Music" aria-label="Închide">
+            <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.4 2.4l7.2 7.2M9.6 2.4l-7.2 7.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
+
       <!-- Context-Aware Omnibar (Visible ONLY in Convertor & Căutare) -->
       <header class="command-header" id="commandHeader">
         <form class="omnibar" id="analyzeForm" autocomplete="off">
@@ -690,6 +732,89 @@
                   <button type="button" class="chip-btn" id="ijsRevealBtn">Folder</button>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW EXPLORE & TOP TRENDING (SPOTIFY + YOUTUBE) ==================== -->
+      <section class="view-pane" id="viewExplore" hidden>
+        <div class="explore-shell">
+          <!-- Top Bar: 3D Platform Switcher (Spotify vs YouTube) + Quick Filter + Refresh -->
+          <div class="explore-topbar">
+            <div class="exp-plat-switch" id="expPlatSwitcher" data-plat="spotify">
+              <div class="exp-plat-glider"></div>
+              <button type="button" class="exp-plat-btn active" data-expplat="spotify" id="btnExpSpotify">
+                <span class="tab-3d-ico ti-spotify">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.52 17.34c-.24.36-.66.48-1.02.24-2.82-1.74-6.36-2.1-10.56-1.14-.42.12-.78-.18-.9-.54-.12-.42.18-.78.54-.9 4.56-1.02 8.52-.6 11.7 1.32.42.18.48.66.24 1.02zm1.44-3.3c-.3.42-.84.6-1.26.3-3.24-1.98-8.16-2.58-11.94-1.38-.48.12-.96-.12-1.14-.6-.12-.48.12-.96.6-1.14 4.38-1.32 9.78-.66 13.5 1.62.36.18.54.78.24 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.3c-.6.18-1.2-.18-1.38-.72-.18-.6.18-1.2.72-1.38 4.26-1.26 11.28-1.02 15.72 1.62.54.3.72 1.02.42 1.56-.3.42-.96.6-1.56.3z"/></svg>
+                </span>
+                <span>Spotify Top Charts</span>
+              </button>
+              <button type="button" class="exp-plat-btn" data-expplat="youtube" id="btnExpYoutube">
+                <span class="tab-3d-ico ti-rose">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.5 31.5 0 0 0 0 12a31.5 31.5 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/></svg>
+                </span>
+                <span>YouTube Trending</span>
+              </button>
+            </div>
+
+            <div class="exp-top-right">
+              <input type="text" id="expFilterInput" class="lib-search-inp exp-search-inp" placeholder="Filtrează piese sau artiști din top..." />
+              <button type="button" class="bar-btn subtle" id="btnExpRefresh" title="Reîncarcă clasamentul live">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                <span>Actualizează</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Horizontal 3D Chart Cards Shelf -->
+          <div class="exp-charts-shelf" id="expChartsShelf"></div>
+
+          <!-- Main Scrollable Explore Content Card -->
+          <div class="bento-card exp-main-card">
+            <!-- Loading State -->
+            <div class="media-loading" id="expLoadingBox" hidden>
+              <div class="pulse-ring-loader"><span></span><span></span></div>
+              <h3 id="expLoadingTitle">Se încarcă clasamentul live...</h3>
+              <p>Extragere top actualizat, coperți HD și metadate</p>
+            </div>
+
+            <div class="exp-loaded-wrap" id="expLoadedWrap">
+              <!-- Active Chart Hero Banner -->
+              <div class="exp-hero-banner" id="expHeroBanner">
+                <div class="exp-hero-art-wrap">
+                  <img id="expHeroImg" src="" alt="" />
+                  <span class="aura-sticker st-emerald exp-hero-sticker" id="expHeroSticker">🇷🇴 #1 ROMÂNIA</span>
+                </div>
+                <div class="exp-hero-info">
+                  <div class="exp-hero-eyebrow" id="expHeroEyebrow">SPOTIFY CHARTS • LIVE</div>
+                  <h2 id="expHeroTitle">Top 50 — România</h2>
+                  <p id="expHeroSub">Cele mai ascultate 50 de piese azi în România</p>
+                  <div class="exp-hero-actions">
+                    <button type="button" class="master-download-btn compact-cta exp-play-cta" id="btnExpPlayAll">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      <span>Redă tot Topul</span>
+                    </button>
+                    <button type="button" class="glass-cta" id="btnExpDownloadTop10">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>
+                      <span>Descarcă Top 10</span>
+                    </button>
+                    <button type="button" class="glass-cta secondary" id="btnExpOpenInStudio">
+                      <span>Deschide tot în Convertor</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3D Podium (#1, #2, #3) -->
+              <div class="exp-podium-grid" id="expPodiumGrid"></div>
+
+              <!-- Ranked Tracks Table (#4 .. #50/100) -->
+              <div class="exp-list-head">
+                <span>CLASAMENT COMPLET</span>
+                <small id="expCountBadge">50 piese</small>
+              </div>
+              <div class="exp-tracks-list" id="expTracksList"></div>
             </div>
           </div>
         </div>
@@ -1640,7 +1765,7 @@
           <label>Versiune & Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Music v2.0.0</strong>
+              <strong id="settingsAppVersion">Aura Music v2.1.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">
@@ -1704,8 +1829,8 @@
   <div class="toast-stack" id="toastStack"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
-  <script src="./web_engine.js"></script>
-  <script src="./app.js"></script>
-  <script src="./spotify_live.js"></script>
+  <script src="./web_engine.js?v=2.1.0"></script>
+  <script src="./app.js?v=2.1.0"></script>
+  <script src="./spotify_live.js?v=2.1.0"></script>
 </body>
 </html>
