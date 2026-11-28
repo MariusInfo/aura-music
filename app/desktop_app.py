@@ -33,35 +33,50 @@ def apply_windows_dark_chrome(window) -> None:
     if os.name != "nt":
         return
     try:
-        # Apply custom .ico icon & Windows 11 native obsidian dark titlebar
+        # Never touch WinForms properties (form.Icon, form.Handle) or Win32 subclassing
+        # directly from pywebview's background `shown` thread — doing so causes a classic
+        # cross-thread SendMessage + Python GIL deadlock (white titlebar / Not Responding).
+        # Always marshal asynchronously onto the WinForms STA UI thread via BeginInvoke!
         from webview.platforms import winforms
-        import System.Drawing  # type: ignore
+        import System  # type: ignore
 
-        forms = list(winforms.BrowserView.instances.values())
-        if not forms:
+        form = None
+        for _ in range(30):
+            forms = list(winforms.BrowserView.instances.values())
+            if forms and getattr(forms[0], "IsHandleCreated", False):
+                form = forms[0]
+                break
+            time.sleep(0.05)
+
+        if form is None or getattr(form, "IsDisposed", False):
             return
-        form = forms[0]
-        if ICO_PATH.exists():
-            form.Icon = System.Drawing.Icon(str(ICO_PATH))
 
-        hwnd = form.Handle.ToInt64()
-        dwmapi = ctypes.windll.dwmapi
+        def _apply_on_ui_thread() -> None:
+            try:
+                if getattr(form, "IsDisposed", False):
+                    return
+                hwnd = int(form.Handle.ToInt64())
+                dwmapi = ctypes.windll.dwmapi
 
-        # DWMWA_USE_IMMERSIVE_DARK_MODE = 20
-        dark = ctypes.c_int(1)
-        dwmapi.DwmSetWindowAttribute(
-            ctypes.c_void_p(hwnd), 20, ctypes.byref(dark), ctypes.sizeof(dark)
-        )
-        # DWMWA_CAPTION_COLOR = 35 (COLORREF 0x00BBGGRR -> #07090F => 0x000F0907)
-        caption_col = ctypes.c_int(0x000F0907)
-        dwmapi.DwmSetWindowAttribute(
-            ctypes.c_void_p(hwnd), 35, ctypes.byref(caption_col), ctypes.sizeof(caption_col)
-        )
+                # DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+                dark = ctypes.c_int(1)
+                dwmapi.DwmSetWindowAttribute(
+                    ctypes.c_void_p(hwnd), 20, ctypes.byref(dark), ctypes.sizeof(dark)
+                )
+                # DWMWA_CAPTION_COLOR = 35 (COLORREF 0x00BBGGRR -> #07090F => 0x000F0907)
+                caption_col = ctypes.c_int(0x000F0907)
+                dwmapi.DwmSetWindowAttribute(
+                    ctypes.c_void_p(hwnd), 35, ctypes.byref(caption_col), ctypes.sizeof(caption_col)
+                )
 
-        # Attach native Windows Taskbar Hover Media Buttons (Prev / Play-Pause / Next)
-        from app.server import broadcast_media_command
-        from app.taskbar_media import taskbar_media
-        taskbar_media.attach(form, broadcast_media_command)
+                # Attach native Windows Taskbar Hover Media Buttons on the STA UI thread
+                from app.server import broadcast_media_command
+                from app.taskbar_media import taskbar_media
+                taskbar_media.attach(form, broadcast_media_command)
+            except Exception:
+                pass
+
+        form.BeginInvoke(System.Action(_apply_on_ui_thread))
     except Exception:
         pass
 
@@ -75,7 +90,7 @@ def start_backend(port: int) -> None:
 
 def wait_for_backend(port: int) -> None:
     url = f"http://127.0.0.1:{port}/api/health"
-    for _ in range(60):
+    for _ in range(120):
         try:
             with urllib.request.urlopen(url, timeout=0.6) as r:
                 if r.status == 200:
@@ -136,7 +151,13 @@ def main() -> None:
         text_select=False,
     )
     win.events.shown += lambda: apply_windows_dark_chrome(win)
-    webview.start(gui="edgechromium", debug=False, private_mode=False, storage_path=str(wv_storage))
+    webview.start(
+        gui="edgechromium",
+        debug=False,
+        private_mode=False,
+        storage_path=str(wv_storage),
+        icon=str(ICO_PATH) if ICO_PATH.exists() else None,
+    )
     if _mutex_handle and os.name == "nt":
         try:
             ctypes.windll.kernel32.CloseHandle(_mutex_handle)

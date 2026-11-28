@@ -335,17 +335,22 @@ class AppUpdater:
                     close_fds=True,
                 )
                 await asyncio.sleep(0.35)
-                # Gracefully close pywebview windows first so WebView2 releases handles cleanly
-                try:
-                    import webview
-                    for w in list(getattr(webview, "windows", []) or []):
-                        try:
-                            w.destroy()
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
-                await asyncio.sleep(0.35)
+                # Non-blocking graceful window close so pywebview never deadlocks before exit
+                import threading
+
+                def _close_windows() -> None:
+                    try:
+                        import webview
+                        for w in list(getattr(webview, "windows", []) or []):
+                            try:
+                                w.destroy()
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_close_windows, daemon=True).start()
+                await asyncio.sleep(0.45)
                 os._exit(0)
             except Exception as exc:
                 self.state.update(

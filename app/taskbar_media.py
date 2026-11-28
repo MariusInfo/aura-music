@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import threading
 from ctypes import wintypes
 from typing import Callable, Optional
 
@@ -113,6 +114,13 @@ class TaskbarMediaController:
         if os.name != "nt" or form is None:
             return
         try:
+            if getattr(form, "IsDisposed", False):
+                return
+            if getattr(form, "InvokeRequired", False):
+                import System  # type: ignore
+                form.BeginInvoke(System.Action(lambda: self.attach(form, on_action)))
+                return
+
             self._form = form
             self._hwnd = int(form.Handle.ToInt64())
             self._on_action = on_action
@@ -122,8 +130,9 @@ class TaskbarMediaController:
                 self._icons[k] = _create_media_hicon(k)
 
             self._init_com()
-            self._install_wndproc()
-            self._add_buttons()
+            if self._com_ptr and not self._old_wndproc:
+                self._install_wndproc()
+                self._add_buttons()
         except Exception:
             pass
 
@@ -203,6 +212,8 @@ class TaskbarMediaController:
         if not self._form:
             return
         try:
+            if getattr(self._form, "IsDisposed", False) or not getattr(self._form, "IsHandleCreated", False):
+                return
             import System  # type: ignore
             self._form.BeginInvoke(System.Action(self._update_buttons_on_ui))
         except Exception:
@@ -228,10 +239,8 @@ class TaskbarMediaController:
                 bid = wparam & 0xFFFF
                 action = {BTN_ID_PREV: "prev", BTN_ID_TOGGLE: "toggle", BTN_ID_NEXT: "next"}.get(bid)
                 if action and self._on_action:
-                    try:
-                        self._on_action(action)
-                    except Exception:
-                        pass
+                    cb = self._on_action
+                    threading.Thread(target=cb, args=(action,), daemon=True).start()
                 return 0
             if self._wm_taskbar_created and msg == self._wm_taskbar_created:
                 self._added = False
