@@ -1862,21 +1862,6 @@ body.has-mini-player .workspace {
   flex-direction: column;
   gap: 5px;
 }
-.sp-friends-info-card {
-  margin: auto 0;
-  padding: 18px 14px;
-  border-radius: 13px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  color: var(--txt-secondary);
-}
-.sp-friends-info-card h4 { font-family: 'Space Grotesk', sans-serif; color: #fff; font-size: 0.92rem; }
-.sp-friends-info-card p { font-size: 0.75rem; line-height: 1.5; }
 .sp-search-cards {
   display: flex;
   gap: 10px;
@@ -2179,4 +2164,150 @@ body.has-mini-player .workspace {
 }
 .sp-device-pill:hover { background: rgba(29, 185, 84, 0.28); }
 .sp-pb-right .icon-btn.active { color: #1db954; background: rgba(29, 185, 84, 0.14); }
+
+/* ==================== DJ MIX MODE (BPM, CAMELOT KEY, AUTO TRANSITIONS) & ECO RAM ==================== */
+.mp-filter-row-pro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mp-dj-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dj-mix-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--txt-primary);
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.dj-mix-pill:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+.dj-mix-pill.active {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.18), rgba(var(--ac-r), var(--ac-g), var(--ac-b), 0.3));
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 0 18px rgba(var(--ac-r), var(--ac-g), var(--ac-b), 0.38), inset 0 0 10px rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+.dj-fade-sel {
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border-highlight);
+  background: #111623;
+  color: #fff;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.69rem;
+  font-weight: 700;
+  outline: none;
+}
+.eco-pill {
+  padding: 6px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--txt-secondary);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.67rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.eco-pill.active {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.48);
+  color: #6ee7b7;
+}
+.sp-track-head-dj {
+  display: grid;
+  grid-template-columns: 28px 40px 1.35fr 52px 54px 0.85fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 7px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: var(--txt-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.sp-track-row.dj-mode {
+  grid-template-columns: 28px 40px 1.35fr 52px 54px 0.85fr auto;
+}
+.dj-bpm-cell {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--txt-secondary);
+}
+.dj-camelot-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #090b10;
+  letter-spacing: 0.02em;
+}
+.dj-auto-row {
+  padding: 2px 0 4px 38px;
+}
+.dj-auto-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--txt-primary);
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.dj-auto-pill:hover {
+  background: rgba(29, 185, 84, 0.14);
+  border-color: rgba(29, 185, 84, 0.36);
+}
+.dj-auto-icon {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  background: #1db954;
+  color: #04130a;
+  display: grid;
+  place-items: center;
+  font-size: 0.62rem;
+  font-weight: 900;
+}
+.mp-dj-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 4px;
+}
+body.eco-ram-mode #auroraCanvas,
+body.eco-ram-mode #fxCanvas {
+  opacity: 0.18;
+}
 .sp-vol-range { width: 82px; }

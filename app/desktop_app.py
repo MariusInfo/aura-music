@@ -57,6 +57,11 @@ def apply_windows_dark_chrome(window) -> None:
         dwmapi.DwmSetWindowAttribute(
             ctypes.c_void_p(hwnd), 35, ctypes.byref(caption_col), ctypes.sizeof(caption_col)
         )
+
+        # Attach native Windows Taskbar Hover Media Buttons (Prev / Play-Pause / Next)
+        from app.server import broadcast_media_command
+        from app.taskbar_media import taskbar_media
+        taskbar_media.attach(form, broadcast_media_command)
     except Exception:
         pass
 

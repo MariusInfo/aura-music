@@ -967,6 +967,12 @@
     if (path === "/api/jobs") {
       return jsonResp({ jobs: [], ok: true });
     }
+    if (path === "/api/app/playback-state" || path === "/api/system/trim-ram") {
+      return jsonResp({ ok: true });
+    }
+    if (path === "/api/dj/analyze-local" || path === "/api/dj/analyze-spotify") {
+      return jsonResp({ dj: {} });
+    }
     if (path.startsWith("/api/spotify/")) {
       if (path === "/api/spotify/status") {
         return jsonResp({

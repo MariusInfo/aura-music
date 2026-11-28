@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import gc
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -50,13 +53,16 @@ from .metadata_engine import (
     fetch_spotify_track_covers_batch,
     search_youtube,
 )
+from .dj_engine import analyze_local_dj_sync, enrich_spotify_dj_batch
 from .paths import RUNTIME_DIR, STATIC_DIR
 from .stem_engine import (
     export_custom_stem_mix_sync,
     get_active_compute_device,
     stem_manager,
+    unload_stem_models,
 )
 from .spotify_oauth import spotify_session
+from .taskbar_media import taskbar_media
 from .updater import updater
 from .version import APP_VERSION
 
@@ -84,6 +90,15 @@ def _broadcast_app_update(update_state: dict[str, Any]) -> None:
     if not manager._loop:
         return
     msg = {"type": "app_update", "update": update_state}
+    for q in list(manager.subscribers):
+        manager._loop.call_soon_threadsafe(q.put_nowait, msg)
+
+
+def broadcast_media_command(action: str) -> None:
+    """Broadcast native Windows Taskbar thumbnail button clicks (prev/toggle/next) to the UI."""
+    if not manager._loop:
+        return
+    msg = {"type": "media_command", "action": action}
     for q in list(manager.subscribers):
         manager._loop.call_soon_threadsafe(q.put_nowait, msg)
 
@@ -238,6 +253,20 @@ class SpotifyQueueAddRequest(BaseModel):
     device_id: str = ""
 
 
+class PlaybackStateRequest(BaseModel):
+    playing: bool = False
+    title: str = ""
+    artist: str = ""
+
+
+class DjAnalyzeLocalRequest(BaseModel):
+    paths: list[str] = Field(default_factory=list)
+
+
+class DjAnalyzeSpotifyRequest(BaseModel):
+    tracks: list[dict[str, Any]] = Field(default_factory=list)
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {
@@ -266,6 +295,41 @@ async def api_app_check_update() -> dict[str, Any]:
 @app.post("/api/app/install-update")
 async def api_app_install_update() -> dict[str, Any]:
     return await updater.start_install()
+
+
+@app.post("/api/app/playback-state")
+async def api_app_playback_state(req: PlaybackStateRequest) -> dict[str, Any]:
+    taskbar_media.set_playing(req.playing)
+    return {"ok": True}
+
+
+@app.post("/api/system/trim-ram")
+async def api_system_trim_ram() -> dict[str, Any]:
+    _COVER_MEM_CACHE.clear()
+    unload_stem_models()
+    gc.collect()
+    if os.name == "nt":
+        try:
+            hproc = ctypes.windll.kernel32.GetCurrentProcess()
+            ctypes.windll.kernel32.SetProcessWorkingSetSize(hproc, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+        except Exception:
+            pass
+    return {"ok": True}
+
+
+@app.post("/api/dj/analyze-local")
+async def api_dj_analyze_local(req: DjAnalyzeLocalRequest) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for raw_p in req.paths[:30]:
+        fp = Path(raw_p)
+        if fp.exists() and fp.is_file():
+            out[raw_p] = await asyncio.to_thread(analyze_local_dj_sync, fp)
+    return {"dj": out}
+
+
+@app.post("/api/dj/analyze-spotify")
+async def api_dj_analyze_spotify(req: DjAnalyzeSpotifyRequest) -> dict[str, Any]:
+    return {"dj": await enrich_spotify_dj_batch(req.tracks)}
 
 
 # ==================== OFFICIAL SPOTIFY LIVE (OAUTH PKCE + WEB API + SDK) ====================
@@ -1542,7 +1606,7 @@ async def websocket_endpoint(ws: WebSocket):
         await ws.send_json({"type": "snapshot", "jobs": snapshot, "stem_jobs": stem_snap})
         while True:
             msg = await q.get()
-            if isinstance(msg, dict) and msg.get("type") in ("stem_update", "app_update"):
+            if isinstance(msg, dict) and msg.get("type") in ("stem_update", "app_update", "media_command"):
                 await ws.send_json(msg)
             else:
                 await ws.send_json({"type": "job_update", "job": msg})

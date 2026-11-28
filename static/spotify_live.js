@@ -23,6 +23,10 @@
     activeTab: "home", // home | liked | search | playlist:<id> | album:<id>
     currentTracks: [],
     currentCollectionObj: null,
+    djMix: false,
+    djFadeSec: 5,
+    djMeta: {},
+    djTransitionRunning: false,
     likedOffset: 0,
     likedHasMore: false,
     pollTimer: null,
@@ -46,7 +50,25 @@
     }
     const dot = el("navSpotifyDot");
     if (dot) dot.hidden = !playing;
+    if (typeof window.notifyTaskbarPlaybackState === "function") {
+      window.notifyTaskbarPlaybackState(
+        playing,
+        sp.currentTrack ? sp.currentTrack.title : "Spotify Live",
+        sp.currentTrack ? sp.currentTrack.artist : ""
+      );
+    }
   }
+
+  window.isSpotifyLiveActiveOrPlaying = function () {
+    return Boolean(sp.isPlaying || (typeof state !== "undefined" && state.activeView === "spotify" && sp.connected));
+  };
+
+  window.handleSpotifyMediaCommand = function (action) {
+    if (!sp.player) return;
+    if (action === "prev") sp.player.previousTrack().catch(() => {});
+    else if (action === "next") sp.player.nextTrack().catch(() => {});
+    else if (action === "toggle") sp.player.togglePlay().catch(() => {});
+  };
 
   function syncShuffleRepeatUI() {
     if (el("btnSpShuffle")) el("btnSpShuffle").classList.toggle("active", Boolean(sp.shuffle));
@@ -175,15 +197,12 @@
     }
     el("spDrawerLyricsPane").hidden = sp.drawerTab !== "lyrics";
     el("spDrawerQueuePane").hidden = sp.drawerTab !== "queue";
-    el("spDrawerFriendsPane").hidden = sp.drawerTab !== "friends";
 
     el("btnSpDrawerLyrics").classList.toggle("active", sp.drawerTab === "lyrics");
     el("btnSpDrawerQueue").classList.toggle("active", sp.drawerTab === "queue");
-    el("btnSpDrawerFriends").classList.toggle("active", sp.drawerTab === "friends");
 
     el("btnSpOpenLyrics").classList.toggle("active", sp.drawerTab === "lyrics");
     el("btnSpOpenQueue").classList.toggle("active", sp.drawerTab === "queue");
-    el("btnSpOpenFriends").classList.toggle("active", sp.drawerTab === "friends");
 
     if (sp.drawerTab === "lyrics" && sp.currentTrack) loadLyricsForCurrentSpotifyTrack(sp.currentTrack);
     if (sp.drawerTab === "queue") loadSpotifyQueue();
@@ -240,6 +259,65 @@
     el("spDurTime").textContent = formatDuration(sp.durationMs / 1000);
     el("spSeekRange").value = ((cur / sp.durationMs) * 100).toFixed(2);
     updateSpLyricsHighlight(cur / 1000);
+
+    // Spotify Live DJ Auto-Fade Transition when Mix mode is enabled
+    if (
+      sp.djMix &&
+      sp.djFadeSec > 0 &&
+      sp.isPlaying &&
+      sp.player &&
+      !sp.djTransitionRunning &&
+      sp.repeatMode !== "track" &&
+      sp.durationMs > (sp.djFadeSec + 8) * 1000 &&
+      sp.durationMs - cur <= sp.djFadeSec * 1000
+    ) {
+      runSpotifyDjAutoFade();
+    }
+  }
+
+  async function runSpotifyDjAutoFade() {
+    if (sp.djTransitionRunning || !sp.player) return;
+    sp.djTransitionRunning = true;
+    const targetVol = Number(el("spVolRange").value || 0.85);
+    const fadeOutMs = Math.max(1500, Math.round(sp.djFadeSec * 650));
+    const steps = 14;
+    try {
+      for (let i = 1; i <= steps; i++) {
+        if (!sp.djMix || !sp.isPlaying) break;
+        const p = i / steps;
+        const v = Math.max(0.03, Math.cos(p * Math.PI * 0.5) * targetVol);
+        await sp.player.setVolume(v).catch(() => {});
+        await new Promise((res) => setTimeout(res, Math.round(fadeOutMs / steps)));
+      }
+      if (sp.djMix && sp.isPlaying) {
+        await sp.player.nextTrack().catch(() => {});
+        await new Promise((res) => setTimeout(res, 260));
+        for (let i = 1; i <= 10; i++) {
+          const p = i / 10;
+          const v = Math.min(targetVol, Math.sin(p * Math.PI * 0.5) * targetVol);
+          await sp.player.setVolume(v).catch(() => {});
+          await new Promise((res) => setTimeout(res, 110));
+        }
+      }
+    } finally {
+      await sp.player.setVolume(targetVol).catch(() => {});
+      setTimeout(() => { sp.djTransitionRunning = false; }, 3500);
+    }
+  }
+
+  async function analyzeSpotifyDjTracks(tracks) {
+    const missing = (tracks || []).filter((t) => t.id && !sp.djMeta[t.id]);
+    if (!missing.length) return;
+    try {
+      const r = await fetch("/api/dj/analyze-spotify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tracks: missing.slice(0, 50).map((t) => ({ id: t.id, artist: t.artist, title: t.title })) }),
+      });
+      const d = await r.json();
+      Object.assign(sp.djMeta, d.dj || {});
+      renderSpTrackTable(sp.currentTracks, sp._lastRenderOpts || {});
+    } catch (_) {}
   }
 
   function ensureProgressTicker() {
@@ -401,7 +479,9 @@
     handleAnalyze(tr.source_url);
   }
 
-  function renderSpTrackTable(tracks, { contextUri = "", allowPlayContext = false } = {}) {
+  function renderSpTrackTable(tracks, opts = {}) {
+    const { contextUri = "", allowPlayContext = false } = opts;
+    sp._lastRenderOpts = opts;
     sp.currentTracks = tracks || [];
     const wrap = el("spTracksContainer");
     wrap.innerHTML = "";
@@ -410,10 +490,25 @@
       return;
     }
 
+    if (sp.djMix) {
+      const head = document.createElement("div");
+      head.className = "sp-track-head-dj";
+      head.innerHTML = `<span>#</span><span></span><span>Titlu</span><span>BPM</span><span>Key</span><span>Album</span><span></span>`;
+      wrap.appendChild(head);
+    }
+
     sp.currentTracks.forEach((tr, idx) => {
+      const dj = sp.djMeta[tr.id] || {};
       const row = document.createElement("div");
-      row.className = "sp-track-row";
+      row.className = `sp-track-row ${sp.djMix ? "dj-mode" : ""}`;
       row.dataset.uri = tr.uri || "";
+      const djCols = sp.djMix
+        ? `<span class="dj-bpm-cell">${dj.bpm || "..."}</span><span>${
+            dj.camelot
+              ? `<span class="dj-camelot-badge" style="background:${dj.color || "#6ee7b7"}">${dj.camelot}</span>`
+              : `<span class="dj-bpm-cell">—</span>`
+          }</span>`
+        : "";
       row.innerHTML = `
         <span class="sp-tr-idx">${idx + 1}</span>
         <img class="sp-tr-img" src="${resolveCoverSrc(tr.cover_small || tr.thumbnail)}" alt="" loading="lazy" />
@@ -421,6 +516,7 @@
           <div class="sp-tr-title"></div>
           <div class="sp-tr-artist"></div>
         </div>
+        ${djCols}
         <div class="sp-tr-album"></div>
         <div class="sp-tr-actions">
           <button type="button" class="icon-btn sp-like-btn ${tr.liked ? "liked" : ""}" title="Apreciază pe Spotify">${tr.liked ? SVG_HEART_ON : SVG_HEART_OFF}</button>
@@ -485,8 +581,23 @@
       };
 
       wrap.appendChild(row);
+
+      if (sp.djMix && idx < sp.currentTracks.length - 1) {
+        const autoRow = document.createElement("div");
+        autoRow.className = "dj-auto-row";
+        const modeTxt = sp.djFadeSec === 0 ? "Direct" : `Auto • ${sp.djFadeSec}s`;
+        autoRow.innerHTML = `<button type="button" class="dj-auto-pill" title="Click pentru a schimba tranziția DJ"><span class="dj-auto-icon">✦</span><span>${modeTxt}</span></button>`;
+        autoRow.querySelector("button").onclick = () => {
+          const seq = [5, 3, 8, 0];
+          sp.djFadeSec = seq[(seq.indexOf(sp.djFadeSec) + 1) % seq.length];
+          renderSpTrackTable(sp.currentTracks, sp._lastRenderOpts || {});
+          showToast(sp.djFadeSec ? `Tranziție DJ Auto: ${sp.djFadeSec}s` : "Tranziție DJ: Direct (fără fade)");
+        };
+        wrap.appendChild(autoRow);
+      }
     });
     highlightActiveRow();
+    if (sp.djMix) analyzeSpotifyDjTracks(sp.currentTracks);
   }
 
   function setActiveSpNav(tabKey) {
@@ -714,6 +825,8 @@
 
   window.onOpenSpotifyLiveTab = function () {
     refreshSpotifyStatus(true);
+    // Reclaim unused backend memory automatically when switching to Spotify Live
+    fetch("/api/system/trim-ram", { method: "POST" }).catch(() => {});
   };
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -807,6 +920,39 @@
       }
     };
 
+    if (el("btnSpDjMix")) {
+      el("btnSpDjMix").onclick = () => {
+        sp.djMix = !sp.djMix;
+        el("btnSpDjMix").classList.toggle("active", sp.djMix);
+        if (el("btnSpDjSort")) el("btnSpDjSort").hidden = !sp.djMix;
+        renderSpTrackTable(sp.currentTracks, sp._lastRenderOpts || {});
+        showToast(sp.djMix ? "DJ Mix activat (BPM, Camelot Key & Tranziții Auto)" : "DJ Mix dezactivat");
+      };
+    }
+
+    if (el("btnSpDjSort")) {
+      el("btnSpDjSort").onclick = () => {
+        const camVal = (c) => (!c || c.length < 2 ? 999 : parseInt(c.slice(0, -1), 10) * 2 + (c.endsWith("B") ? 1 : 0));
+        sp.currentTracks.sort((a, b) => {
+          const da = sp.djMeta[a.id] || {};
+          const db = sp.djMeta[b.id] || {};
+          const diff = camVal(da.camelot) - camVal(db.camelot);
+          return diff !== 0 ? diff : (da.bpm || 0) - (db.bpm || 0);
+        });
+        renderSpTrackTable(sp.currentTracks, { contextUri: "", allowPlayContext: false });
+        showToast("Melodiile au fost ordonate armonic (Camelot Key + BPM)!");
+      };
+    }
+
+    if (el("btnSpEcoMode")) {
+      el("btnSpEcoMode").onclick = () => {
+        if (typeof window.toggleEcoRamMode === "function") {
+          window.toggleEcoRamMode();
+          showToast(state.ecoRamMode ? "Eco RAM activat — consum minim de memorie!" : "Eco RAM dezactivat.");
+        }
+      };
+    }
+
     el("btnSpSendToConverter").onclick = () => {
       if (!sp.currentCollectionObj || !sp.currentCollectionObj.tracks.length) return;
       switchView("studio");
@@ -891,10 +1037,8 @@
 
     el("btnSpOpenLyrics").onclick = () => openSpDrawer("lyrics");
     el("btnSpOpenQueue").onclick = () => openSpDrawer("queue");
-    el("btnSpOpenFriends").onclick = () => openSpDrawer("friends");
     el("btnSpDrawerLyrics").onclick = () => { if (sp.drawerTab !== "lyrics") openSpDrawer("lyrics"); };
     el("btnSpDrawerQueue").onclick = () => { if (sp.drawerTab !== "queue") openSpDrawer("queue"); };
-    el("btnSpDrawerFriends").onclick = () => { if (sp.drawerTab !== "friends") openSpDrawer("friends"); };
     el("btnSpCloseDrawer").onclick = () => { if (sp.drawerTab) openSpDrawer(sp.drawerTab); };
 
     el("spDeviceStatus").onclick = (e) => {

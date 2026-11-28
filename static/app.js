@@ -203,11 +203,19 @@ const ICONS = {
  */
 function stopAllAudioExcept(activeEngine = "none") {
   const mainAudio = $("audioElement");
+  const deckB = $("audioElementDeckB");
   const mainVideo = $("mpVideoElement");
   const fxAudio = $("fxAudioElement");
 
   if (activeEngine !== "playerAudio" && mainAudio && !mainAudio.paused) {
     mainAudio.pause();
+  }
+  if (activeEngine !== "playerAudio") {
+    if (typeof window.stopMpDeckBCrossfade === "function") {
+      window.stopMpDeckBCrossfade();
+    } else if (deckB && !deckB.paused) {
+      deckB.pause();
+    }
   }
   if (activeEngine !== "playerVideo" && mainVideo && !mainVideo.paused) {
     mainVideo.pause();
@@ -433,16 +441,22 @@ function applyReactiveTheme(viewName = state.activeView, platformOverride = null
 function initAurora() {
   const canvas = $("auroraCanvas");
   const ctx = canvas.getContext("2d");
-  const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
-  resize();
-  window.addEventListener("resize", resize);
+  // Low-memory offscreen-sized buffer (280x160 scaled smoothly by GPU) -> 36x less RAM than 1080p!
+  canvas.width = 280;
+  canvas.height = 160;
 
   let t = 0;
-  function draw() {
-    t += 0.005;
+  let lastFrame = 0;
+  function draw(now) {
+    requestAnimationFrame(draw);
+    if (document.hidden || state.ecoRamMode) return;
+    if (now - lastFrame < 50) return; // Smooth ~20 FPS ambient mesh (minimal CPU/GPU)
+    lastFrame = now;
+
+    t += 0.015;
     for (let i = 0; i < 3; i++) {
-      state.curColor1[i] += (state.targetColor1[i] - state.curColor1[i]) * 0.055;
-      state.curColor2[i] += (state.targetColor2[i] - state.curColor2[i]) * 0.055;
+      state.curColor1[i] += (state.targetColor1[i] - state.curColor1[i]) * 0.12;
+      state.curColor2[i] += (state.targetColor2[i] - state.curColor2[i]) * 0.12;
     }
     const [r1, g1, b1] = state.curColor1.map(Math.round);
     const [r2, g2, b2] = state.curColor2.map(Math.round);
@@ -450,19 +464,17 @@ function initAurora() {
     const w = canvas.width, h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    // Rich top-left ambient wash
     const gA = ctx.createRadialGradient(
-      w * (0.24 + Math.sin(t) * 0.09), h * (0.16 + Math.cos(t * 0.8) * 0.08), 12,
-      w * 0.28, h * 0.24, Math.max(w, h) * 0.62
+      w * (0.24 + Math.sin(t) * 0.09), h * (0.16 + Math.cos(t * 0.8) * 0.08), 4,
+      w * 0.28, h * 0.24, Math.max(w, h) * 0.65
     );
-    gA.addColorStop(0, `rgba(${r1},${g1},${b1},0.23)`);
+    gA.addColorStop(0, `rgba(${r1},${g1},${b1},0.24)`);
     gA.addColorStop(0.55, `rgba(${r1},${g1},${b1},0.07)`);
     gA.addColorStop(1, "rgba(8,10,15,0)");
 
-    // Rich bottom-right counter-glow
     const gB = ctx.createRadialGradient(
-      w * (0.8 + Math.cos(t * 0.9) * 0.08), h * (0.78 + Math.sin(t * 1.1) * 0.08), 12,
-      w * 0.76, h * 0.74, Math.max(w, h) * 0.56
+      w * (0.8 + Math.cos(t * 0.9) * 0.08), h * (0.78 + Math.sin(t * 1.1) * 0.08), 4,
+      w * 0.76, h * 0.74, Math.max(w, h) * 0.58
     );
     gB.addColorStop(0, `rgba(${r2},${g2},${b2},0.18)`);
     gB.addColorStop(0.55, `rgba(${r2},${g2},${b2},0.05)`);
@@ -472,7 +484,6 @@ function initAurora() {
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = gB;
     ctx.fillRect(0, 0, w, h);
-    requestAnimationFrame(draw);
   }
   requestAnimationFrame(draw);
 }
@@ -508,44 +519,118 @@ function extractPalette(imgEl) {
 }
 
 const particles = [];
+let particleCanvas = null;
+let particleCtx = null;
+let particleRafId = null;
+
 function initParticles() {
-  const c = $("fxCanvas");
-  const ctx = c.getContext("2d");
-  const resize = () => { c.width = window.innerWidth; c.height = window.innerHeight; };
+  particleCanvas = $("fxCanvas");
+  if (!particleCanvas) return;
+  particleCtx = particleCanvas.getContext("2d");
+  const resize = () => {
+    if (!particleCanvas) return;
+    particleCanvas.width = window.innerWidth;
+    particleCanvas.height = window.innerHeight;
+  };
   resize();
   window.addEventListener("resize", resize);
+}
 
-  function step() {
-    ctx.clearRect(0, 0, c.width, c.height);
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
-      p.x += p.vx;
-      p.y += p.vy;
-      p.vy += 0.16;
-      p.life -= 0.025;
-      if (p.life <= 0) { particles.splice(i, 1); continue; }
-      ctx.globalAlpha = p.life;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    requestAnimationFrame(step);
+function runParticlesLoop() {
+  if (!particleCtx || !particleCanvas) {
+    particleRafId = null;
+    return;
   }
-  requestAnimationFrame(step);
+  particleCtx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
+  if (state.ecoRamMode || !particles.length) {
+    particles.length = 0;
+    particleRafId = null;
+    return;
+  }
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.16;
+    p.life -= 0.025;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    particleCtx.globalAlpha = p.life;
+    particleCtx.fillStyle = p.color;
+    particleCtx.beginPath();
+    particleCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    particleCtx.fill();
+  }
+  particleCtx.globalAlpha = 1;
+  if (particles.length > 0) {
+    particleRafId = requestAnimationFrame(runParticlesLoop);
+  } else {
+    particleRafId = null;
+  }
 }
 
 function burst(el) {
-  if (!el) return;
+  if (!el || state.ecoRamMode) return;
   const r = el.getBoundingClientRect();
   const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 16; i++) {
     const a = Math.random() * Math.PI * 2;
     const sp = 2 + Math.random() * 5;
     particles.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 2, size: 2 + Math.random() * 2.5, color: "#818cf8", life: 1 });
   }
+  if (!particleRafId) {
+    particleRafId = requestAnimationFrame(runParticlesLoop);
+  }
 }
+
+window.toggleEcoRamMode = async function toggleEcoRamMode(forceVal = null) {
+  const next = forceVal === null ? !state.ecoRamMode : Boolean(forceVal);
+  state.ecoRamMode = next;
+  document.body.classList.toggle("eco-ram-mode", next);
+  try { localStorage.setItem("aura_eco_ram", next ? "1" : "0"); } catch (_) {}
+  const btn = $("btnSpEcoMode");
+  if (btn) {
+    btn.classList.toggle("active", next);
+    btn.title = next
+      ? "Mod Eco RAM ACTIV (animații pauzate, memorie curățată)"
+      : "Mod Eco RAM — oprește animațiile și eliberează memoria";
+  }
+  if (next) {
+    particles.length = 0;
+    if (particleCtx && particleCanvas) {
+      particleCtx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
+    }
+    try { await fetch("/api/system/trim-ram", { method: "POST" }); } catch (_) {}
+    if (forceVal === null) showToast("Eco RAM activat — memorie eliberată, efecte fundal oprite.");
+  } else if (forceVal === null) {
+    showToast("Eco RAM dezactivat.");
+  }
+};
+
+let _lastTaskbarStateKey = "";
+window.notifyTaskbarPlaybackState = function notifyTaskbarPlaybackState(playing, title = "", artist = "") {
+  const isPlay = Boolean(playing);
+  const key = `${isPlay ? 1 : 0}|${title}|${artist}`;
+  if (key === _lastTaskbarStateKey) return;
+  _lastTaskbarStateKey = key;
+
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.playbackState = isPlay ? "playing" : "paused";
+      if (title && typeof MediaMetadata !== "undefined") {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: String(title),
+          artist: String(artist || "Aura Studio Pro"),
+        });
+      }
+    } catch (_) {}
+  }
+
+  fetch("/api/app/playback-state", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playing: isPlay, title: String(title || ""), artist: String(artist || "") }),
+  }).catch(() => {});
+};
 
 function initTilt() {
   const stage = $("tiltStage");
@@ -1831,7 +1916,22 @@ function handleWsPayload(msg) {
     handleStemWsUpdate(msg.job);
   } else if (msg.type === "app_update" && msg.update) {
     renderAppUpdateUI(msg.update);
+  } else if (msg.type === "media_command" && msg.action) {
+    handleGlobalMediaCommand(msg.action);
   }
+}
+
+function handleGlobalMediaCommand(action) {
+  const spActive =
+    typeof window.isSpotifyLiveActiveOrPlaying === "function" &&
+    window.isSpotifyLiveActiveOrPlaying();
+  if (spActive && typeof window.handleSpotifyMediaCommand === "function") {
+    window.handleSpotifyMediaCommand(action);
+    return;
+  }
+  if (action === "prev") playNextOrPrev(-1);
+  else if (action === "next") playNextOrPrev(1);
+  else if (action === "toggle" && $("btnMpPlayToggle")) $("btnMpPlayToggle").click();
 }
 
 let appUpdateToastShown = false;
@@ -2264,9 +2364,15 @@ function renderPlayerPlaylist() {
     return;
   }
 
-  state.filteredPlayerTracks.forEach((tr) => {
+  state.filteredPlayerTracks.forEach((tr, visIdx) => {
     const masterIdx = state.playerTracks.findIndex((x) => x.path === tr.path);
     const isCur = state.currentPlayingFilePath && state.currentPlayingFilePath.toLowerCase() === tr.path.toLowerCase();
+    const dj = (state.mpDjMeta || {})[tr.path];
+    const djHtml =
+      state.mpDjMix && dj
+        ? `<span class="mp-dj-inline"><span class="dj-bpm-cell">${dj.bpm}</span><span class="dj-camelot-badge" style="background:${dj.color}">${dj.camelot}</span></span>`
+        : "";
+
     const el = document.createElement("div");
     el.className = `mp-track-item ${isCur ? "playing" : ""}`;
     const cov = resolveCoverSrc(tr.cover_url);
@@ -2277,6 +2383,7 @@ function renderPlayerPlaylist() {
         <div class="mp-tr-sub"></div>
       </div>
       <div class="mp-tr-right">
+        ${djHtml}
         <span class="job-fmt-tag">${tr.format}</span>
         <button type="button" class="icon-btn tr-fx" title="Studio Efecte">${SVG_FX}</button>
         <button type="button" class="icon-btn tr-ai" title="Separare Voce AI">${SVG_MIC}</button>
@@ -2295,6 +2402,20 @@ function renderPlayerPlaylist() {
     el.querySelector(".tr-rm").onclick = () => removeOrDeleteTrack(tr.path, false);
     el.querySelector(".tr-del").onclick = () => removeOrDeleteTrack(tr.path, true);
     wrap.appendChild(el);
+
+    if (state.mpDjMix && visIdx < state.filteredPlayerTracks.length - 1) {
+      const autoRow = document.createElement("div");
+      autoRow.className = "dj-auto-row";
+      autoRow.innerHTML = `<button type="button" class="dj-auto-pill" title="Crossfade DJ activ (${state.mpCrossfadeSec || 6}s)"><span class="dj-auto-icon">✦</span><span>Auto • ${state.mpCrossfadeSec || 6}s</span></button>`;
+      autoRow.querySelector("button").onclick = () => {
+        const nextOrder = [4, 6, 8];
+        state.mpCrossfadeSec = nextOrder[(nextOrder.indexOf(state.mpCrossfadeSec || 6) + 1) % nextOrder.length];
+        if ($("selMpCrossfade")) $("selMpCrossfade").value = String(state.mpCrossfadeSec);
+        renderPlayerPlaylist();
+        showToast(`Crossfade DJ setat la ${state.mpCrossfadeSec}s`);
+      };
+      wrap.appendChild(autoRow);
+    }
   });
 }
 
@@ -3125,9 +3246,20 @@ document.addEventListener("DOMContentLoaded", () => {
   loadInitialSettings();
   loadCustomFxPresets();
   loadHistory();
-  loadPlayerLibrary(false);
+  // Defer heavy local library scan until user visits Music Player -> keeps RAM super light for Spotify Live!
   connectWS();
   setTimeout(() => checkForAppUpdates(false), 3500);
+  try {
+    if (localStorage.getItem("aura_eco_ram") === "1") window.toggleEcoRamMode(true);
+  } catch (_) {}
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.setActionHandler("play", () => handleGlobalMediaCommand("toggle"));
+      navigator.mediaSession.setActionHandler("pause", () => handleGlobalMediaCommand("toggle"));
+      navigator.mediaSession.setActionHandler("previoustrack", () => handleGlobalMediaCommand("prev"));
+      navigator.mediaSession.setActionHandler("nexttrack", () => handleGlobalMediaCommand("next"));
+    } catch (_) {}
+  }
 
   if ($("btnCheckUpdates")) $("btnCheckUpdates").onclick = () => checkForAppUpdates(true);
   if ($("btnSidebarInstallUpdate")) $("btnSidebarInstallUpdate").onclick = triggerAppUpdateInstall;
@@ -3422,7 +3554,121 @@ document.addEventListener("DOMContentLoaded", () => {
     $("vinylDisc").classList.toggle("spinning", playing && state.previewingStudioMedia);
     $("mpVinylDisc").classList.toggle("spinning", playing);
     syncMiniPlayerVisibility();
+    window.notifyTaskbarPlaybackState(
+      playing,
+      $("mpNowTitle") ? $("mpNowTitle").textContent : "",
+      $("mpNowArtist") ? $("mpNowArtist").textContent : ""
+    );
   };
+
+  // True Dual-Deck Overlapping DJ Crossfade Engine for Music Player
+  state.mpDjMix = false;
+  state.mpCrossfadeSec = 6;
+  state.mpDjMeta = {};
+  let mpCrossfading = false;
+  let mpCrossfadeRaf = null;
+  const deckB = $("audioElementDeckB");
+
+  const stopDeckBCrossfade = () => {
+    mpCrossfading = false;
+    if (mpCrossfadeRaf) { cancelAnimationFrame(mpCrossfadeRaf); mpCrossfadeRaf = null; }
+    if (deckB) { deckB.pause(); deckB.src = ""; }
+    audio.volume = Number($("mpVolumeSlider").value || 0.9);
+  };
+  window.stopMpDeckBCrossfade = stopDeckBCrossfade;
+
+  async function triggerMpDualDeckCrossfade() {
+    if (mpCrossfading || !state.mpDjMix || state.isPlayingVideo || state.previewingStudioMedia || !state.playerTracks.length) return;
+    let nextIdx = state.activePlayerIndex + 1;
+    if (state.playerShuffle && state.playerTracks.length > 1) {
+      do { nextIdx = Math.floor(Math.random() * state.playerTracks.length); } while (nextIdx === state.activePlayerIndex);
+    } else if (nextIdx >= state.playerTracks.length) {
+      if (state.playerRepeat === "off") return;
+      nextIdx = 0;
+    }
+    const nextTr = state.playerTracks[nextIdx];
+    if (!nextTr || nextTr.is_video) return;
+
+    mpCrossfading = true;
+    const baseVol = Number($("mpVolumeSlider").value || 0.9);
+    const durMs = Math.max(2000, (state.mpCrossfadeSec || 6) * 1000);
+    deckB.src = resolveMediaStreamSrc(nextTr.path);
+    deckB.volume = 0.0;
+    try { await deckB.play(); } catch (_) { stopDeckBCrossfade(); return; }
+
+    const startTs = performance.now();
+    const stepFade = (now) => {
+      if (!mpCrossfading) return;
+      const p = Math.min(1, (now - startTs) / durMs);
+      // Equal-power DJ crossfade curve
+      audio.volume = Math.max(0, Math.cos(p * Math.PI * 0.5) * baseVol);
+      deckB.volume = Math.min(baseVol, Math.sin(p * Math.PI * 0.5) * baseVol);
+      if (p < 1 && !audio.paused) {
+        mpCrossfadeRaf = requestAnimationFrame(stepFade);
+      } else {
+        const resumePos = deckB.currentTime || 0;
+        deckB.pause();
+        deckB.src = "";
+        mpCrossfading = false;
+        audio.volume = baseVol;
+        playTrackFromPlaylist(nextIdx, true).then(() => {
+          if (resumePos > 0.2) audio.currentTime = resumePos;
+        });
+      }
+    };
+    mpCrossfadeRaf = requestAnimationFrame(stepFade);
+  }
+
+  if ($("btnMpDjMix")) {
+    $("btnMpDjMix").onclick = async () => {
+      state.mpDjMix = !state.mpDjMix;
+      $("btnMpDjMix").classList.toggle("active", state.mpDjMix);
+      if ($("selMpCrossfade")) $("selMpCrossfade").hidden = !state.mpDjMix;
+      if ($("btnMpDjSort")) $("btnMpDjSort").hidden = !state.mpDjMix;
+      if (!state.mpDjMix) {
+        stopDeckBCrossfade();
+        renderPlayerPlaylist();
+        return;
+      }
+      renderPlayerPlaylist();
+      const audioPaths = state.playerTracks.filter((t) => !t.is_video && !(state.mpDjMeta || {})[t.path]).map((t) => t.path);
+      if (audioPaths.length) {
+        showToast("Se analizează BPM și Camelot Key pentru DJ Mix...");
+        try {
+          const r = await fetch("/api/dj/analyze-local", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ paths: audioPaths.slice(0, 30) }),
+          });
+          const d = await r.json();
+          Object.assign(state.mpDjMeta, d.dj || {});
+          renderPlayerPlaylist();
+        } catch (_) {}
+      }
+    };
+  }
+  if ($("selMpCrossfade")) {
+    $("selMpCrossfade").onchange = () => {
+      state.mpCrossfadeSec = Number($("selMpCrossfade").value || 6);
+      renderPlayerPlaylist();
+    };
+  }
+  if ($("btnMpDjSort")) {
+    $("btnMpDjSort").onclick = () => {
+      const camVal = (c) => {
+        if (!c || c.length < 2) return 999;
+        return parseInt(c.slice(0, -1), 10) * 2 + (c.endsWith("B") ? 1 : 0);
+      };
+      state.playerTracks.sort((a, b) => {
+        const da = (state.mpDjMeta || {})[a.path] || {};
+        const db = (state.mpDjMeta || {})[b.path] || {};
+        const diff = camVal(da.camelot) - camVal(db.camelot);
+        return diff !== 0 ? diff : (da.bpm || 0) - (db.bpm || 0);
+      });
+      applyPlayerTrackFilter();
+      showToast("Playlist ordonat armonic (Camelot Key + BPM)!");
+    };
+  }
 
   audio.addEventListener("play", () => syncPlayIcons(true));
   audio.addEventListener("pause", () => syncPlayIcons(false));
@@ -3456,6 +3702,17 @@ document.addEventListener("DOMContentLoaded", () => {
       $("mpCurTime").textContent = curFmt;
       $("mpDurTime").textContent = durFmt;
       updateKaraokeHighlight(el.currentTime);
+      if (
+        state.mpDjMix &&
+        !mpCrossfading &&
+        !state.isPlayingVideo &&
+        !state.previewingStudioMedia &&
+        state.playerRepeat !== "one" &&
+        el.duration > (state.mpCrossfadeSec || 6) + 4 &&
+        el.duration - el.currentTime <= (state.mpCrossfadeSec || 6)
+      ) {
+        triggerMpDualDeckCrossfade();
+      }
     }
   };
   audio.addEventListener("timeupdate", onMediaTimeUpdate);

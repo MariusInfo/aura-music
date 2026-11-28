@@ -834,11 +834,29 @@
 
             <div class="mp-pl-filter-bar">
               <input type="text" id="mpSearchInput" placeholder="Caută după titlu, artist sau album..." />
-              <div class="mp-filter-pills" id="mpFilterPills">
-                <button type="button" class="mp-f-pill active" data-mpfilter="all">Toate</button>
-                <button type="button" class="mp-f-pill" data-mpfilter="audio">Audio</button>
-                <button type="button" class="mp-f-pill" data-mpfilter="video">Video</button>
-                <button type="button" class="mp-f-pill" data-mpfilter="lyrics">Cu Versuri</button>
+              <div class="mp-filter-row-pro">
+                <div class="mp-filter-pills" id="mpFilterPills">
+                  <button type="button" class="mp-f-pill active" data-mpfilter="all">Toate</button>
+                  <button type="button" class="mp-f-pill" data-mpfilter="audio">Audio</button>
+                  <button type="button" class="mp-f-pill" data-mpfilter="video">Video</button>
+                  <button type="button" class="mp-f-pill" data-mpfilter="lyrics">Cu Versuri</button>
+                </div>
+                <div class="mp-dj-controls">
+                  <button type="button" class="dj-mix-pill" id="btnMpDjMix" title="Activează DJ Crossfade + BPM & Key">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                      <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+                      <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+                      <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+                    </svg>
+                    <span>Mix</span>
+                  </button>
+                  <select id="selMpCrossfade" class="dj-fade-sel" hidden title="Durată Crossfade DJ">
+                    <option value="4">4s</option>
+                    <option value="6" selected>6s</option>
+                    <option value="8">8s</option>
+                  </select>
+                  <button type="button" class="mini-btn ghost" id="btnMpDjSort" hidden title="Ordonează armonic după Camelot Key & BPM">Ordonare DJ</button>
+                </div>
               </div>
             </div>
 
@@ -1280,10 +1298,20 @@
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                       <span>Redă Tot</span>
                     </button>
+                    <button type="button" class="dj-mix-pill" id="btnSpDjMix" title="Mod DJ Mix: BPM, Camelot Key & Tranziții Auto">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                        <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+                        <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+                        <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+                      </svg>
+                      <span>Mix</span>
+                    </button>
+                    <button type="button" class="bar-btn subtle" id="btnSpDjSort" hidden>Ordonare DJ</button>
                     <button type="button" class="bar-btn subtle" id="btnSpSendToConverter" hidden>
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>
                       <span>Descarcă tot în Convertor</span>
                     </button>
+                    <button type="button" class="eco-pill" id="btnSpEcoMode" title="Reduce consumul de RAM și GPU (oprește animațiile de fundal și eliberează memoria)">Eco RAM</button>
                   </div>
                 </div>
               </div>
@@ -1305,7 +1333,6 @@
                 <div class="mp-mode-tabs">
                   <button type="button" class="mp-tab active" id="btnSpDrawerLyrics">Versuri</button>
                   <button type="button" class="mp-tab" id="btnSpDrawerQueue">Coadă</button>
-                  <button type="button" class="mp-tab" id="btnSpDrawerFriends">Prieteni</button>
                 </div>
                 <button type="button" class="icon-btn" id="btnSpCloseDrawer" title="Închide panoul">✕</button>
               </div>
@@ -1319,19 +1346,6 @@
               <div class="sp-drawer-body" id="spDrawerQueuePane" hidden>
                 <div class="sp-queue-list" id="spQueueList">
                   <div class="empty-box" style="padding:18px">Coada de redare este goală.</div>
-                </div>
-              </div>
-
-              <div class="sp-drawer-body" id="spDrawerFriendsPane" hidden>
-                <div class="sp-friends-info-card">
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
-                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
-                  </svg>
-                  <h4>Activitatea Prietenilor (Restricție Spotify API)</h4>
-                  <p>Spotify nu expune oficial <strong>Friend Activity</strong> prin Web API către aplicații externe, din motive de confidențialitate.</p>
-                  <p>Pentru a vedea ce ascultă prietenii tăi în timp real, poți deschide rapid aplicația oficială Spotify — iar din selectorul <strong>Dispozitive</strong> de jos poți controla redarea sincronizat între ambele!</p>
-                  <a class="mini-btn primary-accent" href="https://open.spotify.com/" target="_blank" rel="noopener" style="text-decoration:none">Deschide Spotify Web</a>
                 </div>
               </div>
             </div>
@@ -1386,9 +1400,6 @@
               </button>
               <button type="button" class="icon-btn" id="btnSpOpenQueue" title="Coada de redare">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-              </button>
-              <button type="button" class="icon-btn" id="btnSpOpenFriends" title="Prieteni / Activitate">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               </button>
               <div class="sp-devices-wrap">
                 <button type="button" class="sp-device-pill" id="spDeviceStatus" title="Alege dispozitivul Spotify Connect & vezi calitatea">AAC 256k • SDK</button>
@@ -1563,7 +1574,7 @@
           <label>Versiune & Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Studio Pro v1.5.0</strong>
+              <strong id="settingsAppVersion">Aura Studio Pro v1.6.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">
@@ -1621,6 +1632,7 @@
     </div>
 
     <audio id="audioElement" crossorigin="anonymous"></audio>
+    <audio id="audioElementDeckB" crossorigin="anonymous"></audio>
   </footer>
 
   <div class="toast-stack" id="toastStack"></div>

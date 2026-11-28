@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 import subprocess
 import time
@@ -9,8 +10,6 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import httpx
-import numpy as np
-import onnxruntime as ort
 
 from .audio_fx import (
     BIN_DIR,
@@ -27,6 +26,22 @@ from .paths import ROOT_DIR, RUNTIME_DIR
 MODELS_DIR = RUNTIME_DIR / "models"
 STEMS_CACHE_DIR = RUNTIME_DIR / "stems_cache"
 UVR_RELEASE_BASE = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models"
+
+# Lazy-loaded heavy ML libraries so Aura Studio uses minimal RAM until AI Stems is actually used!
+np: Any = None
+ort: Any = None
+
+
+def _ensure_ml_libs():
+    global np, ort
+    if np is None:
+        import numpy as _np
+        np = _np
+    if ort is None:
+        import onnxruntime as _ort
+        ort = _ort
+    return np, ort
+
 
 # Exact verified UVR5 MDX-Net ONNX specifications
 MDX_MODELS: dict[str, dict[str, Any]] = {
@@ -59,11 +74,20 @@ MDX_MODELS: dict[str, dict[str, Any]] = {
     },
 }
 
-_SESSION_CACHE: dict[str, tuple[ort.InferenceSession, str]] = {}
+_SESSION_CACHE: dict[str, tuple[Any, str]] = {}
 
 
-def get_active_compute_device() -> str:
-    providers = ort.get_available_providers()
+def unload_stem_models() -> None:
+    """Free ONNX/DirectML GPU & RAM sessions when idle or in Eco RAM mode."""
+    _SESSION_CACHE.clear()
+    gc.collect()
+
+
+def get_active_compute_device(lazy: bool = True) -> str:
+    if lazy and ort is None:
+        return "GPU DirectML / CPU (Standby)"
+    _, _ort = _ensure_ml_libs()
+    providers = _ort.get_available_providers()
     if "DmlExecutionProvider" in providers:
         return "GPU (DirectML)"
     if "CUDAExecutionProvider" in providers:
@@ -94,7 +118,8 @@ def ensure_mdx_model_sync(model_key: str, on_progress: Optional[Callable[[str, f
     return dest
 
 
-def _get_ort_session(model_key: str) -> tuple[ort.InferenceSession, str]:
+def _get_ort_session(model_key: str) -> tuple[Any, str]:
+    _ensure_ml_libs()
     if model_key in _SESSION_CACHE:
         return _SESSION_CACHE[model_key]
 
@@ -118,8 +143,9 @@ def _get_ort_session(model_key: str) -> tuple[ort.InferenceSession, str]:
     return sess, active_prov
 
 
-def _decode_stereo_f32(input_path: Path, sr: int = 44100) -> np.ndarray:
+def _decode_stereo_f32(input_path: Path, sr: int = 44100):
     """Decodes any audio/video file via FFmpeg into shape (2, N) float32 stereo PCM at 44.1kHz."""
+    _ensure_ml_libs()
     creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     cmd = [
         str(FFMPEG_EXE),
