@@ -400,8 +400,26 @@ class SpotifySessionManager:
         d = await self.api_request(
             "GET",
             "/search",
-            params={"q": query, "type": "track,playlist,album", "limit": 10},
+            params={"q": query, "type": "track,artist,playlist,album", "limit": 10},
         )
+        artists: list[dict[str, Any]] = []
+        for ar in (d.get("artists") or {}).get("items") or []:
+            if not ar or not ar.get("id"):
+                continue
+            imgs = ar.get("images") or []
+            genres = [g for g in (ar.get("genres") or []) if g]
+            followers = int(((ar.get("followers") or {}).get("total")) or 0)
+            artists.append(
+                {
+                    "id": ar.get("id") or "",
+                    "name": ar.get("name") or "Artist",
+                    "genres": genres[:2],
+                    "followers": followers,
+                    "thumbnail": imgs[0].get("url", "") if imgs else "",
+                    "cover_small": imgs[-1].get("url", "") if imgs else "",
+                    "uri": ar.get("uri") or "",
+                }
+            )
         tracks: list[dict[str, Any]] = []
         for i, raw in enumerate((d.get("tracks") or {}).get("items") or [], start=1):
             tr = _normalize_track(raw, i)
@@ -442,7 +460,304 @@ class SpotifySessionManager:
                     "uri": al.get("uri") or "",
                 }
             )
-        return {"tracks": tracks, "playlists": playlists, "albums": albums}
+        return {"artists": artists, "tracks": tracks, "playlists": playlists, "albums": albums}
+
+    def _extract_playlist_items(self, raw_pl_block: Any) -> tuple[list[dict[str, Any]], int]:
+        items_list: list[dict[str, Any]] = []
+        if not isinstance(raw_pl_block, dict):
+            return items_list, 0
+        total = int(raw_pl_block.get("total") or 0)
+        for pl in raw_pl_block.get("items") or []:
+            if not pl or not pl.get("id"):
+                continue
+            imgs = pl.get("images") or []
+            owner_obj = pl.get("owner") or {}
+            pl_contents = pl.get("items") if isinstance(pl.get("items"), dict) else (pl.get("tracks") or {})
+            items_list.append(
+                {
+                    "id": pl.get("id") or "",
+                    "name": pl.get("name") or "Playlist",
+                    "owner": owner_obj.get("display_name") or "",
+                    "owner_id": owner_obj.get("id") or "",
+                    "total_tracks": int((pl_contents or {}).get("total") or 0),
+                    "thumbnail": imgs[0].get("url", "") if imgs else "",
+                    "cover_small": imgs[-1].get("url", "") if imgs else "",
+                    "uri": pl.get("uri") or "",
+                }
+            )
+        return items_list, total
+
+    async def search_playlists_more(self, query: str, offset: int = 0) -> dict[str, Any]:
+        import asyncio as _aio
+
+        p0, p1 = await _aio.gather(
+            self.api_request("GET", "/search", params={"q": query, "type": "playlist", "limit": 10, "offset": offset}),
+            self.api_request("GET", "/search", params={"q": query, "type": "playlist", "limit": 10, "offset": offset + 10}),
+            return_exceptions=True,
+        )
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        total = 0
+        for res in (p0, p1):
+            if not isinstance(res, dict):
+                continue
+            chunk, tot = self._extract_playlist_items(res.get("playlists"))
+            if tot > total:
+                total = tot
+            for p in chunk:
+                if p["id"] not in seen:
+                    seen.add(p["id"])
+                    out.append(p)
+        next_off = offset + 20
+        return {"playlists": out, "next_offset": next_off, "has_more": total > next_off and len(out) > 0}
+
+    async def get_artist_full(self, artist_id: str) -> dict[str, Any]:
+        import asyncio as _aio
+        import re as _re
+
+        meta = await self.api_request("GET", f"/artists/{artist_id}")
+        imgs = meta.get("images") or []
+        cover = imgs[0].get("url", "") if imgs else ""
+        artist_name = meta.get("name") or "Artist"
+        followers = int(((meta.get("followers") or {}).get("total")) or 0)
+        genres = [g for g in (meta.get("genres") or []) if g][:3]
+
+        async def _fetch_monthly_listeners() -> str:
+            try:
+                async with httpx.AsyncClient(
+                    follow_redirects=True,
+                    timeout=4.0,
+                    headers={"User-Agent": "Mozilla/5.0"},
+                ) as hc:
+                    r = await hc.get(f"https://open.spotify.com/artist/{artist_id}")
+                    m = _re.search(
+                        r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)["\']',
+                        r.text,
+                        _re.IGNORECASE,
+                    )
+                    if m:
+                        desc = m.group(1)
+                        lm = _re.search(r"([\d.,]+[KMB]?)\s+monthly\s+listeners", desc, _re.IGNORECASE)
+                        if lm:
+                            return f"{lm.group(1)} ascultători lunari"
+            except Exception:
+                pass
+            return ""
+
+        # Strictly fetch ONLY releases published by this artist (album,single — NO appears_on compilations!) + official/creator playlists
+        tasks = [
+            self.api_request("GET", f"/artists/{artist_id}/albums", params={"include_groups": "album,single", "limit": 10, "offset": 0}),
+            self.api_request("GET", f"/artists/{artist_id}/albums", params={"include_groups": "album,single", "limit": 10, "offset": 10}),
+            self.api_request("GET", "/search", params={"q": f"This Is {artist_name}", "type": "playlist", "limit": 10, "offset": 0}),
+            self.api_request("GET", "/search", params={"q": artist_name, "type": "playlist", "limit": 10, "offset": 0}),
+            _fetch_monthly_listeners(),
+            self.api_request("GET", "/search", params={"q": artist_name, "type": "track", "limit": 10, "offset": 0}),
+            self.api_request("GET", "/search", params={"q": artist_name, "type": "track", "limit": 10, "offset": 10}),
+        ]
+        results = await _aio.gather(*tasks, return_exceptions=True)
+
+        al_d0 = results[0] if isinstance(results[0], dict) else {}
+        al_d1 = results[1] if isinstance(results[1], dict) else {}
+        pl_d0 = results[2] if isinstance(results[2], dict) else {}
+        pl_d1 = results[3] if isinstance(results[3], dict) else {}
+        listeners_label = results[4] if isinstance(results[4], str) else ""
+        search_pages = [r for r in results[5:] if isinstance(r, dict)]
+
+        total_releases = int(al_d0.get("total") or 0)
+        raw_releases = [*(al_d0.get("items") or []), *(al_d1.get("items") or [])]
+        target_low = artist_name.strip().lower()
+
+        albums: list[dict[str, Any]] = []
+        seen_al_ids: set[str] = set()
+        for al in raw_releases:
+            if not al or not al.get("id"):
+                continue
+            # Ensure this release is actually published by the artist (primary artist list contains artist_id)
+            al_artists = al.get("artists") or []
+            if al_artists and not any(
+                str(a.get("id") or "") == artist_id or str(a.get("name") or "").strip().lower() == target_low
+                for a in al_artists
+                if isinstance(a, dict)
+            ):
+                continue
+            aid_str = str(al["id"])
+            if aid_str in seen_al_ids:
+                continue
+            seen_al_ids.add(aid_str)
+            al_imgs = al.get("images") or []
+            al_type = str(al.get("album_type") or al.get("album_group") or "album").lower()
+            albums.append(
+                {
+                    "id": aid_str,
+                    "name": str(al.get("name") or "Album"),
+                    "artist": artist_name,
+                    "year": str(al.get("release_date") or "")[:4],
+                    "album_group": "single" if al_type == "single" else "album",
+                    "thumbnail": al_imgs[0].get("url", "") if al_imgs else "",
+                    "cover_small": al_imgs[-1].get("url", "") if al_imgs else "",
+                    "uri": al.get("uri") or "",
+                    "_images_raw": al_imgs,
+                }
+            )
+
+        # Keep ONLY playlists published by the Artist themselves OR Official Spotify editorial playlists!
+        playlists: list[dict[str, Any]] = []
+        seen_pl_ids: set[str] = set()
+        for pd in (pl_d0, pl_d1):
+            chunk, _ = self._extract_playlist_items(pd.get("playlists") if isinstance(pd, dict) else None)
+            for p in chunk:
+                if p["id"] in seen_pl_ids:
+                    continue
+                ow_id = str(p.get("owner_id") or "").strip().lower()
+                ow_name = str(p.get("owner") or "").strip().lower()
+                is_official_spotify = ow_id == "spotify" or ow_name == "spotify"
+                is_creator_owned = ow_name == target_low
+                if is_official_spotify or is_creator_owned:
+                    seen_pl_ids.add(p["id"])
+                    playlists.append(p)
+
+        tracks: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for sp_page in search_pages:
+            for raw in (sp_page.get("tracks") or {}).get("items") or []:
+                if not isinstance(raw, dict):
+                    continue
+                raw_artists = raw.get("artists") or []
+                # Lead artist check: first artist or album artist must be this creator!
+                lead_artist = raw_artists[0] if raw_artists and isinstance(raw_artists[0], dict) else {}
+                is_lead = (
+                    str(lead_artist.get("id") or "") == artist_id
+                    or str(lead_artist.get("name") or "").strip().lower() == target_low
+                )
+                if not is_lead:
+                    continue
+                tr = _normalize_track(raw, len(tracks) + 1)
+                if tr and tr["id"] not in seen_ids:
+                    seen_ids.add(tr["id"])
+                    tracks.append(tr)
+
+        # Pull full tracklists from the artist's first 10 official published albums/singles right away!
+        initial_albums_for_tracks = albums[:10]
+        if initial_albums_for_tracks:
+            al_track_pages = await _aio.gather(
+                *[self.api_request("GET", f"/albums/{a['id']}/tracks", params={"limit": 50}) for a in initial_albums_for_tracks],
+                return_exceptions=True,
+            )
+            for al_meta, tr_page in zip(initial_albums_for_tracks, al_track_pages):
+                if not isinstance(tr_page, dict):
+                    continue
+                for raw in tr_page.get("items") or []:
+                    if not isinstance(raw, dict):
+                        continue
+                    enriched = dict(raw)
+                    enriched["album"] = {
+                        "name": al_meta["name"],
+                        "images": al_meta.get("_images_raw") or [],
+                        "release_date": al_meta["year"],
+                    }
+                    tr = _normalize_track(enriched, len(tracks) + 1)
+                    if tr and tr["id"] not in seen_ids:
+                        seen_ids.add(tr["id"])
+                        tracks.append(tr)
+
+        clean_albums = [{k: v for k, v in a.items() if not k.startswith("_")} for a in albums]
+        # Tracks for albums 10..19 haven't been fetched yet, so next discography offset starts at 10!
+        return {
+            "platform": "spotify",
+            "content_type": "artist",
+            "id": meta.get("id") or artist_id,
+            "uri": meta.get("uri") or f"spotify:artist:{artist_id}",
+            "source_url": (meta.get("external_urls") or {}).get("spotify") or f"https://open.spotify.com/artist/{artist_id}",
+            "title": artist_name,
+            "artist": artist_name,
+            "followers": followers,
+            "listeners_label": listeners_label,
+            "genres": genres,
+            "thumbnail": cover,
+            "cover_square": cover,
+            "cover_wide": cover,
+            "duration": sum(t["duration"] for t in tracks),
+            "audio_only": True,
+            "tracks": tracks,
+            "albums": clean_albums,
+            "playlists": playlists,
+            "discography_next_offset": 10,
+            "has_more_discography": total_releases > 10,
+            "total_releases": total_releases,
+        }
+
+    async def get_artist_discography_more(self, artist_id: str, album_offset: int = 10) -> dict[str, Any]:
+        import asyncio as _aio
+
+        meta_task = self.api_request("GET", f"/artists/{artist_id}")
+        al_task = self.api_request(
+            "GET",
+            f"/artists/{artist_id}/albums",
+            params={"include_groups": "album,single", "limit": 10, "offset": album_offset},
+        )
+        meta, al_d = await _aio.gather(meta_task, al_task)
+        artist_name = (meta.get("name") or "Artist") if isinstance(meta, dict) else "Artist"
+        target_low = artist_name.strip().lower()
+        total_releases = int(al_d.get("total") or 0) if isinstance(al_d, dict) else 0
+        raw_als = (al_d.get("items") or []) if isinstance(al_d, dict) else []
+
+        albums_batch: list[dict[str, Any]] = []
+        for al in raw_als:
+            if not al or not al.get("id"):
+                continue
+            al_artists = al.get("artists") or []
+            if al_artists and not any(
+                str(a.get("id") or "") == artist_id or str(a.get("name") or "").strip().lower() == target_low
+                for a in al_artists
+                if isinstance(a, dict)
+            ):
+                continue
+            al_imgs = al.get("images") or []
+            al_type = str(al.get("album_type") or al.get("album_group") or "album").lower()
+            albums_batch.append(
+                {
+                    "id": str(al["id"]),
+                    "name": str(al.get("name") or "Album"),
+                    "artist": artist_name,
+                    "year": str(al.get("release_date") or "")[:4],
+                    "album_group": "single" if al_type == "single" else "album",
+                    "thumbnail": al_imgs[0].get("url", "") if al_imgs else "",
+                    "cover_small": al_imgs[-1].get("url", "") if al_imgs else "",
+                    "uri": al.get("uri") or "",
+                    "_images_raw": al_imgs,
+                }
+            )
+
+        tracks: list[dict[str, Any]] = []
+        if albums_batch:
+            tr_pages = await _aio.gather(
+                *[self.api_request("GET", f"/albums/{a['id']}/tracks", params={"limit": 50}) for a in albums_batch],
+                return_exceptions=True,
+            )
+            for al_meta, tr_page in zip(albums_batch, tr_pages):
+                if not isinstance(tr_page, dict):
+                    continue
+                for raw in tr_page.get("items") or []:
+                    if not isinstance(raw, dict):
+                        continue
+                    enriched = dict(raw)
+                    enriched["album"] = {
+                        "name": al_meta["name"],
+                        "images": al_meta.get("_images_raw") or [],
+                        "release_date": al_meta["year"],
+                    }
+                    tr = _normalize_track(enriched, len(tracks) + 1)
+                    if tr:
+                        tracks.append(tr)
+
+        clean_albums = [{k: v for k, v in a.items() if not k.startswith("_")} for a in albums_batch]
+        next_off = album_offset + 10
+        return {
+            "tracks": tracks,
+            "albums": clean_albums,
+            "next_offset": next_off,
+            "has_more": total_releases > next_off and len(albums_batch) > 0,
+        }
 
     async def get_album_full(self, album_id: str) -> dict[str, Any]:
         meta = await self.api_request("GET", f"/albums/{album_id}")
@@ -492,6 +807,23 @@ class SpotifySessionManager:
             await self.api_request(method, "/me/tracks", params={"ids": track_id})
         return {"ok": True, "liked": like}
 
+    async def check_liked(self, track_id: str) -> bool:
+        if not track_id:
+            return False
+        try:
+            res = await self.api_request("GET", "/me/library/contains", params={"uris": f"spotify:track:{track_id}"})
+            if isinstance(res, list) and res:
+                return bool(res[0])
+        except Exception:
+            pass
+        try:
+            res2 = await self.api_request("GET", "/me/tracks/contains", params={"ids": track_id})
+            if isinstance(res2, list) and res2:
+                return bool(res2[0])
+        except Exception:
+            pass
+        return False
+
     async def get_devices(self) -> list[dict[str, Any]]:
         d = await self.api_request("GET", "/me/player/devices")
         return list(d.get("devices") or [])
@@ -535,7 +867,8 @@ class SpotifySessionManager:
         context_uri: str = "",
         offset_uri: str = "",
     ) -> dict[str, Any]:
-        params = {"device_id": device_id} if device_id else None
+        import asyncio as _aio
+
         body: dict[str, Any] = {}
         if context_uri:
             body["context_uri"] = context_uri
@@ -543,8 +876,42 @@ class SpotifySessionManager:
                 body["offset"] = {"uri": offset_uri}
         elif uris:
             body["uris"] = uris
-        await self.api_request("PUT", "/me/player/play", params=params, json_body=body or None)
-        return {"ok": True}
+
+        target_dev = device_id
+        params = {"device_id": target_dev} if target_dev else None
+        try:
+            await self.api_request("PUT", "/me/player/play", params=params, json_body=body or None)
+            return {"ok": True}
+        except Exception as exc:
+            msg = str(exc)
+            if "404" not in msg and "No active device" not in msg:
+                raise
+
+            # Auto-recover when Web Playback SDK device was just registered milliseconds ago
+            if not target_dev:
+                try:
+                    devs = await self.get_devices()
+                    aura_dev = next((d for d in devs if "aura" in str(d.get("name", "")).lower() and d.get("id")), None)
+                    chosen = aura_dev or next((d for d in devs if d.get("id") and not d.get("is_restricted")), None)
+                    if chosen:
+                        target_dev = str(chosen["id"])
+                except Exception:
+                    pass
+
+            if target_dev:
+                try:
+                    await self.transfer_device(target_dev, play=False)
+                except Exception:
+                    pass
+                await _aio.sleep(0.45)
+                await self.api_request(
+                    "PUT",
+                    "/me/player/play",
+                    params={"device_id": target_dev},
+                    json_body=body or None,
+                )
+                return {"ok": True}
+            raise
 
     async def transfer_device(self, device_id: str, play: bool = False) -> dict[str, Any]:
         await self.api_request(

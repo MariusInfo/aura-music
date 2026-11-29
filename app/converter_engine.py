@@ -475,6 +475,8 @@ class DownloadManager:
                 req["skip_existing"] if req.get("skip_existing") is not None else settings.get("skip_existing", True)
             ),
             "is_collection_item": bool(req.get("is_collection_item", False)),
+            "trim_start": float(req["trim_start"]) if req.get("trim_start") is not None else None,
+            "trim_end": float(req["trim_end"]) if req.get("trim_end") is not None else None,
             "audio_fx": fx_norm,
             "output_dir": req.get("output_dir") or settings["output_dir"],
             "metadata": meta,
@@ -892,6 +894,14 @@ class DownloadManager:
                     if fps_limit == "30":
                         vf_parts.append("fps=fps='min(source_fps,30)'")
 
+                    v_trim_args: list[str] = []
+                    vt_s = job.get("trim_start")
+                    vt_e = job.get("trim_end")
+                    if isinstance(vt_s, (int, float)) and vt_s > 0.05:
+                        v_trim_args += ["-ss", f"{float(vt_s):.3f}"]
+                    if isinstance(vt_e, (int, float)) and vt_e > 0.1 and (not vt_s or vt_e > vt_s + 0.2):
+                        v_trim_args += ["-to", f"{float(vt_e):.3f}"]
+
                     if fx_cfg["enabled"]:
                         extra_in, filter_args = build_ffmpeg_fx_args(fx_cfg, target_sr=48000, channels=2)
                         raw_fc = filter_args[1]
@@ -900,7 +910,7 @@ class DownloadManager:
                         v_chain = ",".join(vf_parts) if vf_parts else "null"
                         combined_fc = f"[0:v]{v_chain}[outv];{raw_fc}"
                         v_cmd = (
-                            [str(FFMPEG_EXE), "-y", "-i", str(raw_input)]
+                            [str(FFMPEG_EXE), "-y"] + v_trim_args + ["-i", str(raw_input)]
                             + extra_in
                             + ["-filter_complex", combined_fc, "-map", "[outv]", "-map", "[outa]"]
                             + ["-c:v", v_codec, "-preset", "veryfast", "-crf", "20"]
@@ -912,9 +922,11 @@ class DownloadManager:
                             + [str(converted_temp)]
                         )
                     else:
-                        v_cmd = [str(FFMPEG_EXE), "-y", "-i", str(raw_input)]
-                        if vf_parts:
-                            v_cmd += ["-vf", ",".join(vf_parts), "-c:v", v_codec, "-preset", "veryfast", "-crf", "20"]
+                        v_cmd = [str(FFMPEG_EXE), "-y"] + v_trim_args + ["-i", str(raw_input)]
+                        if vf_parts or v_trim_args:
+                            if vf_parts:
+                                v_cmd += ["-vf", ",".join(vf_parts)]
+                            v_cmd += ["-c:v", v_codec, "-preset", "veryfast", "-crf", "20"]
                         elif container == raw_input.suffix.lower().lstrip(".") and not job.get("h264_compat"):
                             v_cmd += ["-c:v", "copy"]
                         else:
@@ -1196,6 +1208,14 @@ class DownloadManager:
         fx_cfg: dict[str, Any],
         job: dict[str, Any],
     ) -> list[str]:
+        trim_in_args: list[str] = []
+        t_start = job.get("trim_start")
+        t_end = job.get("trim_end")
+        if isinstance(t_start, (int, float)) and t_start > 0.05:
+            trim_in_args += ["-ss", f"{float(t_start):.3f}"]
+        if isinstance(t_end, (int, float)) and t_end > 0.1 and (not t_start or t_end > t_start + 0.2):
+            trim_in_args += ["-to", f"{float(t_end):.3f}"]
+
         if fx_cfg["enabled"]:
             fx_suffix = describe_fx_suffix(fx_cfg)
             job["stage"] = f"Se aplică DSP ({fx_suffix}) + {fmt.upper()}..."
@@ -1206,9 +1226,9 @@ class DownloadManager:
             )
             ch_int = 1 if channels == "1" else 2
             extra_in, filter_args = build_ffmpeg_fx_args(fx_cfg, target_sr=sr_int, channels=ch_int)
-            ff_cmd = [str(FFMPEG_EXE), "-y", "-i", str(raw_input)] + extra_in + filter_args + ["-vn"]
+            ff_cmd = [str(FFMPEG_EXE), "-y"] + trim_in_args + ["-i", str(raw_input)] + extra_in + filter_args + ["-vn"]
         else:
-            ff_cmd = [str(FFMPEG_EXE), "-y", "-i", str(raw_input), "-vn"]
+            ff_cmd = [str(FFMPEG_EXE), "-y"] + trim_in_args + ["-i", str(raw_input), "-vn"]
             if sample_rate in ("32000", "44100", "48000"):
                 ff_cmd += ["-ar", sample_rate]
             if channels in ("1", "2"):

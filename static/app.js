@@ -1,4 +1,35 @@
-/* AURA MUSIC — 3D Spatial Studio UI, Single-Audio Mutex, Unified Music Player, Live DSP & GPU AI Stems */
+/* AURA MUSIC — Spatial Studio UI, Single-Audio Mutex, Unified Music Player, Live DSP & GPU AI Stems */
+
+/* Universal illuminated range-fill engine: keeps --fill-pos synced on user drag AND programmatic .value = x */
+window.syncRangeFill = function syncRangeFill(el) {
+  if (!el || el.type !== "range") return;
+  const min = el.min !== "" ? Number(el.min) : 0;
+  const max = el.max !== "" ? Number(el.max) : 100;
+  const val = Number(el.value);
+  const span = max - min;
+  const ratio = span > 0 && Number.isFinite(val) ? Math.min(1, Math.max(0, (val - min) / span)) : 0;
+  el.style.setProperty("--fill-pos", ratio <= 0.0005 ? "0%" : `calc(6.5px + (100% - 13px) * ${ratio.toFixed(4)})`);
+};
+
+(() => {
+  const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  if (desc && desc.get && desc.set) {
+    Object.defineProperty(HTMLInputElement.prototype, "value", {
+      configurable: true,
+      enumerable: desc.enumerable,
+      get() {
+        return desc.get.call(this);
+      },
+      set(v) {
+        desc.set.call(this, v);
+        if (this.type === "range") window.syncRangeFill(this);
+      },
+    });
+  }
+  document.addEventListener("input", (e) => {
+    if (e.target && e.target.type === "range") window.syncRangeFill(e.target);
+  });
+})();
 
 const AUDIO_FORMATS = [
   { id: "mp3", label: "MP3", tag: "CBR", dot: "#818cf8", desc: "MP3 universal + Artwork ID3v2.3 & Versuri", lossy: true },
@@ -46,12 +77,14 @@ const ALL_VIDEO_RESOLUTIONS = [
 const EQ_FREQS = [60, 250, 1000, 4000, 12000];
 
 /* Clean Vector Icons for Track Rows & Actions */
-const SVG_FX = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h3l3-8 4 16 3-8h7"/></svg>`;
-const SVG_MIC = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>`;
+const SVG_FX = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`;
+const SVG_MIC = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 8-9.04 9.06a2.82 2.82 0 1 0 3.98 3.98L16 12"/><circle cx="17" cy="7" r="5"/></svg>`;
 const SVG_FOLDER = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
 const SVG_TRASH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`;
 const SVG_CLOSE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
 const SVG_PLAY_MINI = `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+const SVG_SLIDERS = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/></svg>`;
+const SVG_DL_MINI = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`;
 
 function baseFx(overrides = {}) {
   return {
@@ -94,6 +127,66 @@ const FX_PRESETS = {
   vocal_clarity: baseFx({ preset: "vocal_clarity", eq_bands: [-2, -1, 2.5, 4.5, 3], reverb: 12, label: "Vocal Clarity" }),
 };
 
+/* Dedicated Live Playback Audio Profiles (Applies ONLY to live song playback: Spotify, Previews, Explore & Local Player) */
+const PLAYBACK_PROFILES = {
+  hires_24: {
+    id: "hires_24",
+    title: "Hi-Res • 24-bit Studio",
+    pill: "Hi-Res 24-bit • Live",
+    sub: "Mastering 48 kHz • Claritate & Dinamică HD",
+    fx: baseFx({ preset: "hires_24", label: "Hi-Res 24-bit", eq_bands: [2.0, 0.5, 0.5, 2.5, 3.6], bass_boost: 14, reverb: 5, volume: 100 }),
+  },
+  flat_1_1: {
+    id: "flat_1_1",
+    title: "Lossless • Flat 1:1",
+    pill: "Lossless Flat • 1:1",
+    sub: "Bit-Perfect • Sunet original nemodificat",
+    fx: baseFx({ preset: "none", label: "Flat 1:1", eq_bands: [0, 0, 0, 0, 0], bass_boost: 0, reverb: 0, volume: 100 }),
+  },
+  bass_hd: {
+    id: "bass_hd",
+    title: "Bass Boost • Deep Sub",
+    pill: "Bass Boost • HD",
+    sub: "Sub-Bass profund 60 Hz & Punch dinamic",
+    fx: baseFx({ preset: "bass_boost", label: "Bass HD", eq_bands: [5.0, 2.0, -0.5, 1.5, 2.5], bass_boost: 56, reverb: 6, volume: 100 }),
+  },
+  spatial_3d: {
+    id: "spatial_3d",
+    title: "Spatial • Surround",
+    pill: "Spatial • Surround",
+    sub: "Scenă panoramică 360° & Acoustic Hall",
+    fx: baseFx({ preset: "spatial_3d", label: "Spatial", eq_bands: [2.0, 0, 1.0, 3.0, 3.5], bass_boost: 16, pan_8d: 40, pan_8d_speed: 0.10, reverb: 26, volume: 100 }),
+  },
+  vocal_hd: {
+    id: "vocal_hd",
+    title: "Vocal • Clarity HD",
+    pill: "Vocal HD • Live",
+    sub: "Voce clară în față & detalii acustice",
+    fx: baseFx({ preset: "vocal_clarity", label: "Vocal HD", eq_bands: [-2.0, -0.5, 2.8, 4.5, 3.2], bass_boost: 4, reverb: 10, volume: 100 }),
+  },
+  audio_8d_live: {
+    id: "audio_8d_live",
+    title: "8D Audio • Orbital",
+    pill: "8D Spatial • Live",
+    sub: "Rotație binaurală completă 360°",
+    fx: cloneFx(FX_PRESETS.audio_8d),
+  },
+  slowed_live: {
+    id: "slowed_live",
+    title: "Slowed + Reverb",
+    pill: "Slowed + Reverb",
+    sub: "0.82x Tempo + Hall Reverb atmosferic",
+    fx: cloneFx(FX_PRESETS.slowed_reverb),
+  },
+  lofi_live: {
+    id: "lofi_live",
+    title: "Lo-Fi • Warm Vinyl",
+    pill: "Lo-Fi Vinyl • Live",
+    sub: "Textură caldă analogică & Vinyl Crackle",
+    fx: cloneFx(FX_PRESETS.lofi_vinyl),
+  },
+};
+
 const DEFAULT_COVER_SVG =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
@@ -127,9 +220,26 @@ const state = {
   selectedTrackIndices: new Set(),
   outputDir: "",
 
-  // Direct-Download FX state
+  // Direct-Download FX & Trim A/B state (Convertor ONLY)
   dlFx: cloneFx(FX_PRESETS.none),
   previewingStudioMedia: false,
+  previewingDlFxOnly: false,
+  convTrimA: 0,
+  convTrimB: 1,
+
+  // Live Playback Profile state (Spotify, Previews, Explore & Local Player)
+  playbackProfile: "hires_24",
+  livePlayingMeta: { active: false, source: "", title: "", artist: "" },
+
+  // UI Shell, Filters & View Modes
+  sidebarCollapsed: false,
+  playerMuted: false,
+  prevVolume: 0.9,
+  lastSearchResults: [],
+  searchTypeFilter: "all",
+  dlFilter: "all",
+  libViewMode: "grid",
+  libCatFilter: "all",
 
   // Dedicated Studio Efecte
   fxTracks: [],
@@ -237,6 +347,8 @@ function stopAllAudioExcept(activeEngine = "none") {
     state.stemPlaying = false;
     setSvgHidden($("stemsIconPlay"), false);
     setSvgHidden($("stemsIconPause"), true);
+    const stBtnSpan = $("btnStemsPlayToggle") ? $("btnStemsPlayToggle").querySelector("span") : null;
+    if (stBtnSpan) stBtnSpan.textContent = "Redă Mix";
     for (const s of state.stemAudios) {
       s.audioEl.pause();
     }
@@ -256,25 +368,38 @@ function stopAllAudioExcept(activeEngine = "none") {
   syncMiniPlayerVisibility();
 }
 
+const VIEW_LABELS = {
+  studio: "Convertor",
+  explore: "Explore & Top",
+  player: "Music Player",
+  spotify: "Spotify Live",
+  fx: "Studio Efecte",
+  stems: "Separare Voce AI",
+  search: "Căutare",
+  queue: "Descărcări",
+  library: "Bibliotecă",
+};
+
+function closeAllPopovers() {
+  if ($("profilePopover")) $("profilePopover").hidden = true;
+  if ($("audioPopover")) $("audioPopover").hidden = true;
+}
+
 function syncMiniPlayerVisibility() {
   const mainAudio = $("audioElement");
   const mainVideo = $("mpVideoElement");
-  const fxPlaying = $("fxAudioElement") && !$("fxAudioElement").paused;
-  const playerPlaying = (mainAudio && !mainAudio.paused) || (mainVideo && !mainVideo.paused);
+  const playerPlaying = Boolean((mainAudio && !mainAudio.paused) || (mainVideo && !mainVideo.paused));
+  const playerBusy = Boolean(playerPlaying || (typeof previewLoader !== "undefined" && previewLoader.active));
 
-  // Show green indicator dot on sidebar Music Player tab when playing
-  $("navPlayingDot").hidden = !playerPlaying;
+  if ($("navPlayingDot")) $("navPlayingDot").hidden = !playerPlaying;
+  if ($("btnClosePlayer")) $("btnClosePlayer").hidden = !state.hasLoadedPlayerTrack;
 
-  // NEVER show bottom Mini-Player when on the full Music Player or Spotify Live view, or when FX/Stem deck is actively playing
-  const hideForActiveDeck =
-    state.activeView === "player" ||
-    state.activeView === "spotify" ||
-    (state.activeView === "fx" && (fxPlaying || !playerPlaying)) ||
-    (state.activeView === "stems" && (state.stemPlaying || !playerPlaying));
+  const spConnected = typeof window.isSpotifyLiveConnected === "function" && window.isSpotifyLiveConnected();
+  const useSpBar = state.activeView === "spotify" && spConnected && !playerBusy;
 
-  const showMini = state.hasLoadedPlayerTrack && !hideForActiveDeck;
-  $("studioPlayer").hidden = !showMini;
-  document.body.classList.toggle("has-mini-player", showMini);
+  if ($("spPlayerBar")) $("spPlayerBar").hidden = !useSpBar;
+  if ($("studioPlayer")) $("studioPlayer").hidden = useSpBar;
+  document.body.classList.toggle("has-mini-player", true);
 }
 
 function switchView(viewName) {
@@ -285,32 +410,34 @@ function switchView(viewName) {
     const pane = $(`view${v.charAt(0).toUpperCase() + v.slice(1)}`);
     const btn = $(`nav${v.charAt(0).toUpperCase() + v.slice(1)}`);
     if (pane) {
-      const wasHidden = pane.hidden;
       pane.hidden = v !== viewName;
-      if (v === viewName && wasHidden && !state.ecoRamMode) {
-        pane.classList.remove("pane-enter-3d");
-        void pane.offsetWidth;
-        pane.classList.add("pane-enter-3d");
-      }
     }
     if (btn) btn.classList.toggle("active", v === viewName);
   }
 
+  if ($("topBreadcrumb")) {
+    $("topBreadcrumb").textContent = VIEW_LABELS[viewName] || "Aura Music";
+  }
+
+  closeAllPopovers();
   document.body.classList.toggle("spotify-live-active", viewName === "spotify");
   if (typeof window.syncAuroraLoopState === "function") window.syncAuroraLoopState();
 
-  // Context-aware top Omnibar: show ONLY in Convertor & Căutare for a clean, spacious desktop feel
-  $("commandHeader").hidden = !["studio", "search"].includes(viewName);
+  // Context-aware top Omnibar: visible in Convertor & Căutare
+  const showOmni = ["studio", "search"].includes(viewName);
+  $("commandHeader").hidden = !showOmni;
+  if ($("convSubbar")) $("convSubbar").hidden = viewName !== "studio";
+  if ($("searchSubbar")) $("searchSubbar").hidden = viewName !== "search";
 
   applyReactiveTheme(viewName);
   syncMiniPlayerVisibility();
 
+  if (viewName === "studio") requestAnimationFrame(drawConvTrimWaveform);
   if (viewName === "fx") requestAnimationFrame(drawFxWaveform);
   if (viewName === "stems") requestAnimationFrame(drawStemsWaveform);
   if (viewName === "player") loadPlayerLibrary(false);
   if (viewName === "explore") ensureExploreInitialized();
   if (viewName === "spotify") {
-    // Suspend idle local WebAudio contexts while using Spotify Live
     try {
       const a = $("audioElement");
       if (playerDsp && playerDsp.ctx && playerDsp.ctx.state === "running" && (!a || a.paused)) {
@@ -359,13 +486,15 @@ function resolveMediaStreamSrc(pathOrUrl) {
 function showToast(msg) {
   const el = document.createElement("div");
   el.className = "toast";
-  el.textContent = msg;
+  el.innerHTML = `<span class="toast-ico">${SVG_FX}</span><span></span>`;
+  el.querySelector("span:last-child").textContent = msg;
   $("toastStack").appendChild(el);
   setTimeout(() => {
     el.style.opacity = "0";
-    el.style.transition = "opacity 0.22s ease";
-    setTimeout(() => el.remove(), 240);
-  }, 3000);
+    el.style.transform = "translateY(6px)";
+    el.style.transition = "all 0.2s ease";
+    setTimeout(() => el.remove(), 220);
+  }, 2800);
 }
 
 function detectPlatform(val) {
@@ -423,15 +552,15 @@ function muffledPctToHz(pct) {
 
 /* ==================== REACTIVE VIEW & PLATFORM GLOW THEMES ==================== */
 const VIEW_THEMES = {
-  studio:  { c1: [99, 102, 241],  c2: [139, 92, 246] },  // Studio Electric Indigo
-  explore: { c1: [16, 185, 129],  c2: [244, 63, 94] },   // Explore Spotify/YouTube Fusion
-  player:  { c1: [6, 182, 212],   c2: [59, 130, 246] },  // Midnight Ocean Cyan
-  spotify: { c1: [29, 185, 84],   c2: [16, 185, 129] },  // Official Spotify Emerald Glow
-  fx:      { c1: [168, 85, 247],  c2: [236, 72, 153] },  // Synthwave Neon Violet/Pink
-  stems:   { c1: [16, 185, 129],  c2: [20, 184, 166] },  // Neural Matrix Emerald
-  search:  { c1: [244, 63, 94],   c2: [251, 146, 60] },  // Crimson/Amber Discovery
-  queue:   { c1: [56, 189, 248],  c2: [99, 102, 241] },  // Electric Cobalt Transfer
-  library: { c1: [245, 158, 11],  c2: [234, 88, 12] },   // Warm Vinyl Amber Gold
+  studio:  { c1: [99, 102, 241],  c2: [139, 92, 246] },  // Convertor Indigo / Violet
+  explore: { c1: [249, 115, 22],  c2: [251, 146, 60] },  // Explore Orange / Emerald
+  player:  { c1: [14, 165, 233],  c2: [56, 189, 248] },  // Music Player Sky
+  spotify: { c1: [29, 185, 84],   c2: [16, 185, 129] },  // Spotify Live Emerald
+  fx:      { c1: [217, 70, 239],  c2: [168, 85, 247] },  // Studio Efecte Fuchsia
+  stems:   { c1: [16, 185, 129],  c2: [20, 184, 166] },  // Separare Voce AI Teal/Emerald
+  search:  { c1: [244, 63, 94],   c2: [251, 113, 133] }, // Căutare Rose
+  queue:   { c1: [59, 130, 246],  c2: [96, 165, 250] },  // Descărcări Blue
+  library: { c1: [245, 158, 11],  c2: [251, 191, 36] },  // Bibliotecă Amber
 };
 
 const PLATFORM_THEMES = {
@@ -701,39 +830,58 @@ function burst(el, count = 24) {
   }
 }
 
+window.refreshLiveRamReadout = async function refreshLiveRamReadout() {
+  try {
+    const r = await fetch("/api/system/ram");
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d && typeof d.ram_mb === "number" && $("ecoRamVal")) {
+      $("ecoRamVal").textContent = `${d.ram_mb} MB`;
+      if ($("btnEcoRamTop")) {
+        $("btnEcoRamTop").title = `Memorie activă Aura Music: ${d.ram_mb} MB (${d.process_count || 1} procese) — Click pentru comutare Eco RAM & eliberare memorie`;
+      }
+    }
+  } catch (_) {}
+};
+
 window.toggleEcoRamMode = async function toggleEcoRamMode(forceVal = null) {
   const next = forceVal === null ? !state.ecoRamMode : Boolean(forceVal);
   state.ecoRamMode = next;
   document.body.classList.toggle("eco-ram-mode", next);
   try { localStorage.setItem("aura_eco_ram", next ? "1" : "0"); } catch (_) {}
-  const btn = $("btnSpEcoMode");
-  if (btn) {
-    btn.classList.toggle("active", next);
-    btn.title = next
-      ? "Mod Eco RAM ACTIV (WebView2 Low-Memory, animații oprite, memorie curățată)"
-      : "Mod Eco RAM — oprește animațiile și eliberează memoria";
+  for (const btnId of ["btnSpEcoMode", "btnEcoRamTop"]) {
+    const btn = $(btnId);
+    if (btn) {
+      btn.classList.toggle("active", next);
+    }
   }
   if (typeof window.syncAuroraLoopState === "function") window.syncAuroraLoopState();
   const wantLowMem = next || state.activeView === "spotify";
   if (next) {
     releaseParticlesCanvas();
     try {
-      await fetch("/api/system/trim-ram", {
+      const r = await fetch("/api/system/trim-ram", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ low_memory: true, trim: true }),
       });
+      const d = await r.json();
+      if (d && d.ram_mb && $("ecoRamVal")) $("ecoRamVal").textContent = `${d.ram_mb} MB`;
+      setTimeout(() => window.refreshLiveRamReadout(), 950);
     } catch (_) {}
-    if (forceVal === null) showToast("Eco RAM activat — WebView2 Low-Memory pornit, efecte GPU oprite.");
+    if (forceVal === null) showToast("Eco RAM activat — blur & animații grele oprite, memorie eliberată.");
   } else {
     try {
-      await fetch("/api/system/trim-ram", {
+      const r = await fetch("/api/system/trim-ram", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ low_memory: wantLowMem, trim: false }),
       });
+      const d = await r.json();
+      if (d && d.ram_mb && $("ecoRamVal")) $("ecoRamVal").textContent = `${d.ram_mb} MB`;
+      setTimeout(() => window.refreshLiveRamReadout(), 700);
     } catch (_) {}
-    if (forceVal === null) showToast("Eco RAM dezactivat.");
+    if (forceVal === null) showToast("Eco RAM dezactivat — efecte vizuale 3D restaurate.");
   }
 };
 
@@ -1101,14 +1249,15 @@ function startDualSpectrumVisualizerLoop() {
       playerDsp.analyser.getByteFrequencyData(buf);
 
       // 1. Mini Docked Spectrum
-      if (!$("studioPlayer").hidden) {
+      if (!$("studioPlayer").hidden && miniCanvas) {
         miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
-        const mBars = 14, mGap = 2.5;
+        const mBars = 13, mGap = 2.5;
         const mBw = (miniCanvas.width - mGap * (mBars - 1)) / mBars;
+        const [cr, cg, cb] = state.curColor2.map(Math.round);
         for (let i = 0; i < mBars; i++) {
           const v = buf[i * 2] / 255;
-          const bh = Math.max(2, v * miniCanvas.height);
-          miniCtx.fillStyle = `rgba(129, 140, 248, ${0.35 + v * 0.65})`;
+          const bh = Math.max(3, v * miniCanvas.height);
+          miniCtx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.38 + v * 0.62})`;
           miniCtx.beginPath();
           miniCtx.roundRect(i * (mBw + mGap), miniCanvas.height - bh, mBw, bh, 1.5);
           miniCtx.fill();
@@ -1116,22 +1265,30 @@ function startDualSpectrumVisualizerLoop() {
       }
 
       // 2. Clean Symmetric Spectrum in Full Music Player
-      if (state.activeView === "player" && state.playerActiveTab === "visual") {
+      if (state.activeView === "player" && state.playerActiveTab === "visual" && bigCanvas) {
         const rect = bigCanvas.getBoundingClientRect();
         if (rect.width > 20 && bigCanvas.width !== Math.round(rect.width)) {
           bigCanvas.width = Math.round(rect.width);
-          bigCanvas.height = 54;
+          bigCanvas.height = 46;
         }
         bigCtx.clearRect(0, 0, bigCanvas.width, bigCanvas.height);
-        const nBars = 48, gap = 4;
-        const bw = (bigCanvas.width - gap * (nBars - 1)) / nBars;
+        const nBars = 44, gap = 3.5;
+        const bw = Math.max(2.5, (bigCanvas.width - gap * (nBars - 1)) / nBars);
+        const [r1, g1, b1] = state.curColor1.map(Math.round);
+        const [r2, g2, b2] = state.curColor2.map(Math.round);
+        const grad = bigCtx.createLinearGradient(0, 0, 0, bigCanvas.height);
+        grad.addColorStop(0, `rgb(${r2}, ${g2}, ${b2})`);
+        grad.addColorStop(1, `rgba(${r1}, ${g1}, ${b1}, 0.65)`);
+        bigCtx.fillStyle = grad;
+
+        const half = (nBars - 1) / 2;
         for (let i = 0; i < nBars; i++) {
-          const idx = Math.min(buf.length - 1, Math.floor((i / nBars) * (buf.length * 0.72)));
-          const v = buf[idx] / 255;
-          const bh = Math.max(3, v * (bigCanvas.height - 4));
-          bigCtx.fillStyle = `rgba(129, 140, 248, ${0.24 + v * 0.72})`;
+          const dist = Math.abs(i - half) / half;
+          const binIdx = Math.min(buf.length - 1, Math.floor(dist * (buf.length * 0.62)));
+          const v = buf[binIdx] / 255;
+          const bh = Math.max(4, v * (bigCanvas.height - 4));
           bigCtx.beginPath();
-          bigCtx.roundRect(i * (bw + gap), (bigCanvas.height - bh) / 2, bw, bh, 2);
+          bigCtx.roundRect(i * (bw + gap), bigCanvas.height - bh, bw, bh, 99);
           bigCtx.fill();
         }
       }
@@ -1188,7 +1345,9 @@ function renderQualityController() {
   const qGrid = $("qualityGrid");
   qGrid.innerHTML = "";
 
-  const dur = media && media.duration && (!media.tracks || !media.tracks.length) ? media.duration : 210;
+  const rawDur = media && media.duration && (!media.tracks || !media.tracks.length) ? media.duration : 210;
+  const trimRatio = Math.max(0.05, Math.min(1, (state.convTrimB || 1) - (state.convTrimA || 0)));
+  const dur = (!media || (media.tracks && media.tracks.length)) ? rawDur : Math.max(2, rawDur * trimRatio);
 
   if (state.mode === "audio") {
     const curFmt = AUDIO_FORMATS.find((f) => f.id === state.audioFormat) || AUDIO_FORMATS[0];
@@ -1320,8 +1479,11 @@ function updateFidelityDisplay(tierText, specText, litBars, estSizeText, subRead
   $("fidelityTierLabel").textContent = tierText;
   $("fidelitySpecText").textContent = specText;
   $("estSizeBadge").textContent = estSizeText;
-  $("sidebarQualityReadout").textContent = specText;
-  $("sidebarSubReadout").textContent = subReadout;
+
+  if ($("convChainSummary")) {
+    const chTxt = state.channels === "1" ? "Mono (1.0)" : "Stereo (2.0)";
+    $("convChainSummary").textContent = `${describeFxShort(state.dlFx)} • ${chTxt} • ${specText}`;
+  }
 
   const bars = $("fidelityBars").children;
   for (let i = 0; i < bars.length; i++) bars[i].classList.toggle("lit", i < litBars);
@@ -1435,15 +1597,91 @@ async function triggerInstagramLogin(retryAnalyzeAfter = false) {
   }
 }
 
+const CONV_WAVE_FALLBACK = Array.from({ length: 108 }, (_, i) => {
+  const env = Math.sin((i / 107) * Math.PI);
+  const v = Math.abs(Math.sin(i * 0.37) * 0.52 + Math.cos(i * 1.08) * 0.31 + Math.sin(i * 2.15) * 0.17);
+  return Math.max(0.14, Math.min(0.95, 0.18 + v * 0.74 * (0.45 + 0.55 * env)));
+});
+
+function syncConvStageButtons(stageMode) {
+  if ($("btnConvStageEmpty")) $("btnConvStageEmpty").classList.toggle("active", stageMode === "empty");
+  if ($("btnConvStageLoaded")) $("btnConvStageLoaded").classList.toggle("active", stageMode !== "empty");
+  if ($("convLoadedStageLabel")) {
+    $("convLoadedStageLabel").textContent =
+      stageMode === "collection"
+        ? "Colecție / Playlist Încărcat"
+        : "Piesă Încărcată (Editor Metadata & Trim)";
+  }
+}
+
+function resetConvertorToStandby() {
+  $("loadingStage").hidden = true;
+  $("singleMediaStage").hidden = true;
+  $("collectionStage").hidden = true;
+  $("standbyStage").hidden = false;
+  syncConvStageButtons("empty");
+}
+
+function drawConvTrimWaveform() {
+  const canvas = $("convWaveCanvas");
+  const wrap = $("convWaveWrap");
+  if (!canvas || !wrap || !wrap.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const m = state.currentMedia;
+  const samples = m && Array.isArray(m.peaks) && m.peaks.length ? m.peaks.slice(0, 120) : CONV_WAVE_FALLBACK;
+  const gap = 2;
+  const bw = Math.max(2, (w - (samples.length - 1) * gap) / samples.length);
+  samples.forEach((amp, i) => {
+    const ratio = i / samples.length;
+    const bh = Math.max(5, amp * (h - 14));
+    ctx.fillStyle = ratio >= state.convTrimA && ratio <= state.convTrimB ? "#818cf8" : "rgba(148, 163, 184, 0.18)";
+    ctx.beginPath();
+    ctx.roundRect(i * (bw + gap), (h - bh) / 2, bw, bh, 2);
+    ctx.fill();
+  });
+}
+
+function updateConvTrimUI() {
+  if (!$("convWaveWrap")) return;
+  $("convMaskL").style.width = `${state.convTrimA * 100}%`;
+  $("convMaskR").style.width = `${(1 - state.convTrimB) * 100}%`;
+  $("convSelBox").style.left = `${state.convTrimA * 100}%`;
+  $("convSelBox").style.right = `${(1 - state.convTrimB) * 100}%`;
+  $("convHandleA").style.left = `${state.convTrimA * 100}%`;
+  $("convHandleB").style.left = `${state.convTrimB * 100}%`;
+
+  const dur = (state.currentMedia && state.currentMedia.duration) || 180;
+  $("convALbl").textContent = formatDuration(state.convTrimA * dur);
+  $("convBLbl").textContent = formatDuration(state.convTrimB * dur);
+  const isFull = state.convTrimA <= 0.005 && state.convTrimB >= 0.995;
+  $("convTrimPill").textContent = isFull
+    ? `Integral (${formatDuration(dur)})`
+    : `Selecție: ${formatDuration((state.convTrimB - state.convTrimA) * dur)}`;
+
+  drawConvTrimWaveform();
+  renderQualityController();
+}
+
 function renderSingleMediaLeft(media) {
   state.currentMedia = media;
   state.previewingStudioMedia = false;
+  state.convTrimA = 0;
+  state.convTrimB = 1;
   $("btnDlFxLivePreview").classList.remove("playing");
   $("dlPreviewBtnText").textContent = "Preview cu Efecte";
 
   $("standbyStage").hidden = true;
   $("collectionStage").hidden = true;
   $("singleMediaStage").hidden = false;
+  syncConvStageButtons("loaded");
 
   state.useSquareCover = state.mode === "audio" && Boolean(media.cover_square);
 
@@ -1500,7 +1738,8 @@ function renderSingleMediaLeft(media) {
 
   refreshArtwork(true);
   applyReactiveTheme("studio", media.platform);
-  renderQualityController();
+  updateConvTrimUI();
+  requestAnimationFrame(drawConvTrimWaveform);
 }
 
 function refreshArtwork(extract = false) {
@@ -1526,6 +1765,7 @@ function renderCollectionLeft(col) {
   $("standbyStage").hidden = true;
   $("singleMediaStage").hidden = true;
   $("collectionStage").hidden = false;
+  syncConvStageButtons("collection");
 
   const cov = $("colCoverImg");
   cov.crossOrigin = "anonymous";
@@ -1640,50 +1880,92 @@ function renderCollectionRows() {
 }
 
 function renderSearchView(results) {
-  $("navSearchCount").textContent = results.length;
-  $("navSearchCount").hidden = results.length === 0;
+  if (Array.isArray(results)) {
+    state.lastSearchResults = results;
+  }
+  const all = state.lastSearchResults || [];
+  $("navSearchCount").textContent = all.length;
+  $("navSearchCount").hidden = all.length === 0;
+
+  const filtered = all.filter((it) => {
+    const d = Number(it.duration || 0);
+    if (state.searchTypeFilter === "short") return d === 0 || d <= 360;
+    if (state.searchTypeFilter === "long") return d > 360;
+    return true;
+  });
+
   const grid = $("searchGrid");
   grid.innerHTML = "";
-  if (!results.length) {
-    grid.innerHTML = `<div class="empty-box">Niciun rezultat găsit.</div>`;
+  if (!filtered.length) {
+    grid.innerHTML = `<div class="empty-box">${all.length ? "Niciun rezultat pentru filtrul selectat." : "Niciun rezultat găsit. Scrie numele unei piese sus și apasă Enter."}</div>`;
     return;
   }
-  for (const it of results) {
+  for (const it of filtered) {
+    const plat = detectPlatform(it.url || "");
+    const platTag = plat === "apple_music" ? "APPLE / HD" : plat === "spotify" ? "SPOTIFY" : "YOUTUBE";
     const card = document.createElement("div");
-    card.className = "search-card";
+    card.className = "search-row-card";
     card.innerHTML = `
-      <div class="sc-thumb">
+      <div class="src-cov-wrap">
         <img src="${resolveCoverSrc(it.thumbnail)}" alt="" loading="lazy" />
-        <button type="button" class="sc-preview-btn">Preview</button>
-        <span class="sc-dur">${formatDuration(it.duration)}</span>
+        <span class="src-dur-tag tnum">${formatDuration(it.duration)}</span>
       </div>
-      <div class="sc-body">
-        <div class="sc-title"></div>
-        <div class="sc-chan"></div>
+      <div class="src-meta">
+        <div class="src-title"></div>
+        <div class="src-sub">
+          <span class="src-plat-pill">${platTag}</span>
+          <span class="src-chan"></span>
+        </div>
+      </div>
+      <div class="src-actions">
+        <button type="button" class="chip-btn primary-soft sc-preview-btn">${SVG_PLAY_MINI}<span>Preview</span></button>
+        <button type="button" class="chip-btn sc-dl-btn">${SVG_DL_MINI}<span>Salvează</span></button>
+        <button type="button" class="icon-btn sc-conv-btn" title="Configurează în Convertor">${SVG_SLIDERS}</button>
       </div>
     `;
-    card.querySelector(".sc-title").textContent = it.title;
-    card.querySelector(".sc-chan").textContent = it.channel || "YouTube";
+    card.querySelector(".src-title").textContent = it.title;
+    card.querySelector(".src-chan").textContent = it.channel || "YouTube";
+
     const prevBtn = card.querySelector(".sc-preview-btn");
     prevBtn.onclick = (e) => {
       e.stopPropagation();
       previewOnlineItemWithLiveFx(
         {
-          platform: "youtube",
+          platform: plat === "search" || plat === "idle" ? "youtube" : plat,
           source_url: it.url,
           title: it.title,
           artist: it.channel || "YouTube",
           duration: it.duration,
+          preview_url: it.preview_url || "",
           thumbnail: it.thumbnail,
         },
         prevBtn
       );
     };
-    card.onclick = () => {
+
+    const dlBtn = card.querySelector(".sc-dl-btn");
+    dlBtn.onclick = (e) => {
+      e.stopPropagation();
+      quickDownloadExploreTrack(
+        {
+          platform: plat === "search" || plat === "idle" ? "youtube" : plat,
+          source_url: it.url,
+          title: it.title,
+          artist: it.channel || "",
+          duration: it.duration || 0,
+          thumbnail: it.thumbnail || "",
+        },
+        dlBtn
+      );
+    };
+
+    const openInConv = () => {
       $("urlInput").value = it.url;
       updatePlatformBadge(it.url);
       handleAnalyze(it.url);
     };
+    card.querySelector(".sc-conv-btn").onclick = (e) => { e.stopPropagation(); openInConv(); };
+    card.onclick = openInConv;
     grid.appendChild(card);
   }
 }
@@ -1820,21 +2102,34 @@ function finishPreviewLoader(success = true, finalArtist = "") {
   }
 }
 
-async function previewOnlineItemWithLiveFx(mediaObj, triggerBtn = null) {
+async function previewOnlineItemWithLiveFx(mediaObj, triggerBtn = null, opts = {}) {
   if (!mediaObj) return;
   const myToken = ++state.audioSessionToken;
   stopAllAudioExcept("playerAudio");
 
+  const useDlFx = Boolean(opts && opts.useDlFx);
+  const seekToSec = Number((opts && opts.seekToSec) || 0);
+  const activeProf = PLAYBACK_PROFILES[state.playbackProfile] || PLAYBACK_PROFILES.hires_24;
+
   state.previewingStudioMedia = true;
+  state.previewingDlFxOnly = useDlFx;
   state.currentPlayingFilePath = "";
   state.activePlayerIndex = -1;
-  state.playerFx = cloneFx(state.dlFx);
+  state.playerFx = useDlFx ? cloneFx(state.dlFx) : cloneFx(activeProf.fx);
   state.playerFxBypass = false;
   syncMpFxControlsUI();
   renderPlayerPlaylist();
 
-  const fxName = describeFxShort(state.playerFx);
-  const artistLabel = `${mediaObj.artist || "Studio"} • Preview`;
+  const srcTag = mediaObj.platform === "spotify" ? "Spotify" : "Preview";
+  state.livePlayingMeta = {
+    active: true,
+    source: srcTag,
+    title: mediaObj.title || "Melodie",
+    artist: mediaObj.artist || "",
+  };
+  syncPlaybackProfileUI();
+
+  const artistLabel = `${mediaObj.artist || "Aura Music"} • ${srcTag}`;
   startPreviewLoader(myToken, mediaObj.title || "Preview", triggerBtn);
 
   await ensurePlayerDsp();
@@ -1864,15 +2159,25 @@ async function previewOnlineItemWithLiveFx(mediaObj, triggerBtn = null) {
     return;
   }
 
+  let appliedInitialSeek = false;
   const audio = $("audioElement");
   audio.onloadstart = () => advancePreviewLoader(myToken, 52, "Se conectează la serverul audio...");
-  audio.onloadedmetadata = () => advancePreviewLoader(myToken, 78, "Stream găsit! Se încarcă audio...");
+  audio.onloadedmetadata = () => {
+    advancePreviewLoader(myToken, 78, "Stream găsit! Se încarcă audio...");
+    if (!appliedInitialSeek && seekToSec > 1 && Number.isFinite(audio.duration) && seekToSec < audio.duration - 2) {
+      appliedInitialSeek = true;
+      try { audio.currentTime = seekToSec; } catch (_) {}
+    }
+  };
   audio.oncanplay = () => advancePreviewLoader(myToken, 95, "Gata! Pornire redare live...");
   audio.onplaying = () => {
     if (myToken !== state.audioSessionToken) return;
     finishPreviewLoader(true, artistLabel);
-    $("btnDlFxLivePreview").classList.add("playing");
-    $("dlPreviewBtnText").textContent = `Live: ${describeFxShort(state.dlFx)}`;
+    if (useDlFx) {
+      $("btnDlFxLivePreview").classList.add("playing");
+      $("dlPreviewBtnText").textContent = `Live: ${describeFxShort(state.dlFx)}`;
+    }
+    syncPlaybackProfileUI();
   };
   audio.onwaiting = () => {
     if (myToken !== state.audioSessionToken || !state.previewingStudioMedia) return;
@@ -1994,11 +2299,20 @@ async function triggerMasterDownload() {
     track_number: $("metaTrackNo").value.trim() || m.track_number,
   };
 
+  const hasTrim = (!m.tracks || !m.tracks.length) && m.duration > 1 && (state.convTrimA > 0.005 || state.convTrimB < 0.995);
+  const trimPayload = hasTrim
+    ? {
+        trim_start: Number((state.convTrimA * m.duration).toFixed(2)),
+        trim_end: Number((state.convTrimB * m.duration).toFixed(2)),
+      }
+    : {};
+
   const res = await fetch("/api/download", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       ...commonParams,
+      ...trimPayload,
       platform: m.platform,
       source_url: m.source_url,
       metadata: editedMeta,
@@ -2073,10 +2387,18 @@ function connectWS() {
 function handleWsPayload(msg) {
   if (!msg) return;
   if (msg.type === "snapshot") {
-    (msg.jobs || []).forEach((j) => state.jobs.set(j.id, j));
+    state.jobs.clear();
+    (msg.jobs || []).forEach((j) => {
+      if (j && typeof j.id === "string" && j.id && j.status) state.jobs.set(j.id, j);
+    });
     renderQueue();
     if (msg.stem_jobs && msg.stem_jobs.length) handleStemWsUpdate(msg.stem_jobs[0]);
   } else if (msg.type === "job_update" && msg.job) {
+    if (msg.job.type === "window_state") {
+      applyWindowMaximizedUI(Boolean(msg.job.maximized), Boolean(msg.job.fullscreen));
+      return;
+    }
+    if (!msg.job.id || !msg.job.status) return;
     const prev = state.jobs.get(msg.job.id);
     state.jobs.set(msg.job.id, msg.job);
     renderQueue();
@@ -2124,7 +2446,8 @@ function initFramelessWindowChrome() {
 
   if (isWebPages) {
     document.body.classList.remove("is-frameless-desktop");
-    if ($("framelessTopRow")) $("framelessTopRow").hidden = true;
+    if ($("winCtrlCluster")) $("winCtrlCluster").hidden = true;
+    if ($("tbWinSep")) $("tbWinSep").hidden = true;
     if ($("winResizeLayer")) $("winResizeLayer").hidden = true;
     return;
   }
@@ -2163,7 +2486,8 @@ function initFramelessWindowChrome() {
       .then((d) => {
         if (d && d.attached === false) {
           document.body.classList.remove("is-frameless-desktop");
-          if ($("framelessTopRow")) $("framelessTopRow").hidden = true;
+          if ($("winCtrlCluster")) $("winCtrlCluster").hidden = true;
+          if ($("tbWinSep")) $("tbWinSep").hidden = true;
           if ($("winResizeLayer")) $("winResizeLayer").hidden = true;
         } else if (d && typeof d.maximized === "boolean") {
           applyWindowMaximizedUI(d.maximized, Boolean(d.fullscreen));
@@ -2445,8 +2769,12 @@ async function triggerAppUpdateInstall() {
 }
 
 function renderQueue() {
-  const arr = Array.from(state.jobs.values()).sort((a, b) => b.created_at - a.created_at);
-  const activeCount = arr.filter((j) => !["completed", "error", "cancelled"].includes(j.status)).length;
+  for (const [k, v] of Array.from(state.jobs.entries())) {
+    if (!k || !v || !v.id || !v.status) state.jobs.delete(k);
+  }
+  const arr = Array.from(state.jobs.values()).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  const activeJobs = arr.filter((j) => ["queued", "preparing", "downloading", "converting"].includes(j.status));
+  const activeCount = activeJobs.length;
   const doneCount = arr.filter((j) => j.status === "completed").length;
   const skippedCount = arr.filter((j) => j.status === "completed" && j.skipped).length;
   const failedCount = arr.filter((j) => j.status === "error" || j.status === "cancelled").length;
@@ -2457,36 +2785,59 @@ function renderQueue() {
   if ($("btnCancelAllJobs")) $("btnCancelAllJobs").hidden = activeCount === 0;
   if ($("btnRetryFailedJobs")) $("btnRetryFailedJobs").hidden = failedCount === 0;
 
-  const bpc = $("batchProgressCard");
-  if (bpc) {
-    if (arr.length > 0) {
-      bpc.hidden = false;
-      const totalProg = arr.reduce((acc, j) => {
-        if (j.status === "completed") return acc + 100;
-        if (j.status === "error" || j.status === "cancelled") return acc + 100;
-        return acc + Number(j.progress || 0);
-      }, 0);
-      const overallPct = Math.round(totalProg / arr.length);
-      $("batchProgressTitle").textContent =
-        activeCount > 0 ? `Descărcare în curs (${activeCount} active)` : "Toate descărcările din lot sunt finalizate";
-      const statParts = [`${doneCount} / ${arr.length} finalizate`];
-      if (skippedCount > 0) statParts.push(`${skippedCount} sărite (Sync)`);
-      if (failedCount > 0) statParts.push(`${failedCount} eșuate/anulate`);
-      $("batchProgressStats").textContent = statParts.join(" • ");
-      $("batchProgressPct").textContent = `${overallPct}%`;
-      $("batchProgressFill").style.width = `${overallPct}%`;
-    } else {
-      bpc.hidden = true;
-    }
+  let overallPct = 0;
+  if (arr.length > 0) {
+    const totalProg = arr.reduce((acc, j) => {
+      if (["completed", "error", "cancelled"].includes(j.status)) return acc + 100;
+      return acc + Number(j.progress || 0);
+    }, 0);
+    overallPct = Math.round(totalProg / arr.length);
   }
 
+  let liveSpeedSum = 0;
+  let firstEta = "";
+  for (const aj of activeJobs) {
+    const m = String(aj.speed || "").match(/([\d.]+)\s*MB/i);
+    if (m) liveSpeedSum += parseFloat(m[1]) || 0;
+    if (!firstEta && aj.eta) firstEta = aj.eta;
+  }
+
+  if ($("batchProgressPct")) $("batchProgressPct").textContent = `${overallPct}%`;
+  if ($("batchProgressFill")) $("batchProgressFill").style.width = `${overallPct}%`;
+  if ($("dlGlobalSpeed")) $("dlGlobalSpeed").textContent = `${liveSpeedSum.toFixed(1)} MB/s`;
+  if ($("dlGlobalSlots")) $("dlGlobalSlots").textContent = `${activeCount} / ${state.maxConcurrent || 2} max`;
+  if ($("dlGlobalEta")) {
+    $("dlGlobalEta").textContent = activeCount > 0 ? (firstEta || "În curs...") : (arr.length ? "Finalizat" : "Pregătit");
+  }
+  if ($("batchProgressTitle")) {
+    $("batchProgressTitle").textContent =
+      activeCount > 0
+        ? `Descărcare în curs (${activeCount} active)`
+        : arr.length > 0
+        ? "Toate descărcările din lot sunt finalizate"
+        : "Coadă Turbo Pregătită";
+  }
+  if ($("batchProgressStats")) {
+    const statParts = [`${doneCount} / ${arr.length} finalizate`];
+    if (skippedCount > 0) statParts.push(`${skippedCount} sărite (Sync)`);
+    if (failedCount > 0) statParts.push(`${failedCount} eșuate/anulate`);
+    $("batchProgressStats").textContent = statParts.join(" • ");
+  }
+
+  const visibleJobs = arr.filter((j) => {
+    if (state.dlFilter === "active") return !["completed", "error", "cancelled"].includes(j.status);
+    if (state.dlFilter === "done") return j.status === "completed";
+    if (state.dlFilter === "failed") return j.status === "error" || j.status === "cancelled";
+    return true;
+  });
+
   const wrap = $("activeJobsList");
-  if (!arr.length) {
-    wrap.innerHTML = `<div class="empty-box">Nicio descărcare activă momentan.</div>`;
+  if (!visibleJobs.length) {
+    wrap.innerHTML = `<div class="empty-box">${arr.length ? "Nicio descărcare în această categorie." : "Nicio descărcare activă momentan. Lipește un link în Convertor sau descarcă din Explore / Spotify."}</div>`;
     return;
   }
   wrap.innerHTML = "";
-  for (const j of arr) {
+  for (const j of visibleJobs) {
     const qSuffix = j.mode === "video" && /^\d+$/.test(j.quality) ? "p" : (j.mode === "audio" && /^\d+$/.test(j.quality) ? "k" : "");
     const card = document.createElement("div");
     card.className = `job-card ${j.status}`;
@@ -2495,7 +2846,7 @@ function renderQueue() {
       <div class="job-main">
         <div class="job-title-row">
           <span class="job-title"></span>
-          <span class="job-fmt-tag">${j.format.toUpperCase()} • ${j.quality}${qSuffix}</span>
+          <span class="job-fmt-tag">${String(j.format || "AUDIO").toUpperCase()} • ${j.quality || ""}${qSuffix}</span>
         </div>
         <div class="job-meta-row">
           <span>${j.status === "error" ? j.error : j.stage}</span>
@@ -2583,75 +2934,139 @@ async function removeOrDeleteTrack(filePath, deleteFromDisk = false) {
   showToast(deleteFromDisk ? "Fișier șters de pe disc." : "Melodie eliminată din listă.");
 }
 
-async function loadHistory() {
+async function loadHistory(scanDisk = false) {
   try {
-    const res = await fetch("/api/history");
+    const res = await fetch(scanDisk ? "/api/history?scan=true" : "/api/history");
     const d = await res.json();
     state.history = d.history || [];
     $("navLibCount").textContent = state.history.length;
     $("navLibCount").hidden = state.history.length === 0;
     renderHistoryList();
-  } catch (_) {}
+    return state.history.length;
+  } catch (_) {
+    return 0;
+  }
 }
 
 function renderHistoryList() {
   const wrap = $("historyJobsList");
   const q = ($("libSearchInput") ? $("libSearchInput").value : "").trim().toLowerCase();
-  const filtered = state.history.filter((it) => !q || `${it.title} ${it.artist} ${it.format}`.toLowerCase().includes(q));
+
+  const totalMb = state.history.reduce((s, it) => s + (Number(it.file_size_mb) || 0), 0);
+  const sizeStr = totalMb >= 1024 ? `${(totalMb / 1024).toFixed(2)} GB` : `${totalMb.toFixed(1)} MB`;
+  if ($("libStatsPill")) {
+    $("libStatsPill").textContent = `${state.history.length} fișiere • ${sizeStr} ocupați`;
+  }
+
+  const filtered = state.history.filter((it) => {
+    if (q && !`${it.title || ""} ${it.artist || ""} ${it.format || ""}`.toLowerCase().includes(q)) return false;
+    const fmtUp = String(it.format || "").toUpperCase();
+    const plat = String(it.platform || "").toLowerCase();
+    const isVid = Boolean(it.is_video || it.mode === "video" || ["MP4", "MKV", "WEBM"].includes(fmtUp));
+    if (state.libCatFilter === "lossless") return ["FLAC", "WAV"].includes(fmtUp);
+    if (state.libCatFilter === "mp3") return !isVid && !["FLAC", "WAV"].includes(fmtUp);
+    if (state.libCatFilter === "video") return isVid;
+    if (state.libCatFilter === "fx") return plat === "fx" || /\(slowed|\(8d|\(nightcore|\(reverb|\(lofi/i.test(it.title || "");
+    if (state.libCatFilter === "stems") return plat === "stems";
+    return true;
+  });
+
+  wrap.className = state.libViewMode === "grid" ? "lib-grid-view" : "lib-list-view";
 
   if (!filtered.length) {
-    wrap.innerHTML = `<div class="empty-box">${state.history.length ? "Niciun rezultat pentru căutare." : "Biblioteca este goală momentan."}</div>`;
+    wrap.className = "lib-list-view";
+    wrap.innerHTML = `<div class="empty-box">${
+      state.history.length
+        ? "Niciun fișier găsit pentru filtrul selectat."
+        : "Biblioteca este goală momentan. Apasă «Scanează Folder» sus sau descarcă o melodie."
+    }</div>`;
     return;
   }
+
   wrap.innerHTML = "";
   for (const it of filtered) {
-    const card = document.createElement("div");
-    card.className = "job-card completed";
-    card.innerHTML = `
-      <img class="job-thumb" src="${resolveCoverSrc(it.thumbnail)}" alt="" loading="lazy" />
-      <div class="job-main">
-        <div class="job-title-row">
-          <span class="job-title"></span>
-          <span class="job-fmt-tag">${it.format} • ${it.quality}</span>
+    if (state.libViewMode === "grid") {
+      const card = document.createElement("div");
+      card.className = "lib-card";
+      card.innerHTML = `
+        <div class="lc-art">
+          <img src="${resolveCoverSrc(it.thumbnail || `/api/local/cover?path=${encodeURIComponent(it.file_path || "")}`)}" alt="" loading="lazy" />
+          <span class="lc-fmt-pill">${it.format || "AUDIO"}</span>
+          <div class="lc-play-ovr">
+            <span class="lc-play-circle">${SVG_PLAY_MINI}</span>
+          </div>
         </div>
-        <div class="job-meta-row">
-          <span>${it.file_size_mb ? it.file_size_mb + " MB" : "Salvat"}</span>
+        <div>
+          <div class="lc-title"></div>
+          <div class="lc-sub"></div>
         </div>
-      </div>
-      <div class="job-actions"></div>
-    `;
-    card.querySelector(".job-title").textContent = it.artist ? `${it.artist} — ${it.title}` : it.title;
-    const act = card.querySelector(".job-actions");
+        <div class="lc-foot">
+          <span class="lc-size tnum">${it.file_size_mb ? it.file_size_mb + " MB" : "Local"}</span>
+          <div class="lc-btns">
+            <button type="button" class="icon-btn lc-fx" title="Studio Efecte">${SVG_FX}</button>
+            <button type="button" class="icon-btn lc-ai" title="Separare Voce AI">${SVG_MIC}</button>
+            <button type="button" class="icon-btn lc-dir" title="Arată în Explorer">${SVG_FOLDER}</button>
+            <button type="button" class="icon-btn danger-hover lc-del" title="Șterge de pe disc">${SVG_TRASH}</button>
+          </div>
+        </div>
+      `;
+      card.querySelector(".lc-title").textContent = it.title || "Media";
+      card.querySelector(".lc-sub").textContent = it.artist || it.album || "Colecție Locală";
+      card.querySelector(".lc-art").onclick = () => playLocalMedia(it);
+      card.querySelector(".lc-fx").onclick = () => sendFileToFxStudio(it.file_path);
+      card.querySelector(".lc-ai").onclick = () => sendPathToStemSplitter(it.file_path, it.title);
+      card.querySelector(".lc-dir").onclick = () => revealPath(it.file_path);
+      card.querySelector(".lc-del").onclick = () => removeOrDeleteTrack(it.file_path, true);
+      wrap.appendChild(card);
+    } else {
+      const card = document.createElement("div");
+      card.className = "job-card completed";
+      card.innerHTML = `
+        <img class="job-thumb" src="${resolveCoverSrc(it.thumbnail || `/api/local/cover?path=${encodeURIComponent(it.file_path || "")}`)}" alt="" loading="lazy" />
+        <div class="job-main">
+          <div class="job-title-row">
+            <span class="job-title"></span>
+            <span class="job-fmt-tag">${it.format}${it.quality ? " • " + it.quality : ""}</span>
+          </div>
+          <div class="job-meta-row">
+            <span>${it.file_size_mb ? it.file_size_mb + " MB" : "Salvat"}</span>
+          </div>
+        </div>
+        <div class="job-actions"></div>
+      `;
+      card.querySelector(".job-title").textContent = it.artist ? `${it.artist} — ${it.title}` : it.title;
+      const act = card.querySelector(".job-actions");
 
-    const bp = document.createElement("button");
-    bp.className = "chip-btn primary-soft";
-    bp.textContent = "Redă";
-    bp.onclick = () => playLocalMedia(it);
+      const bp = document.createElement("button");
+      bp.className = "chip-btn primary-soft";
+      bp.textContent = "Redă";
+      bp.onclick = () => playLocalMedia(it);
 
-    const bfx = document.createElement("button");
-    bfx.className = "chip-btn";
-    bfx.textContent = "Efecte";
-    bfx.onclick = () => sendFileToFxStudio(it.file_path);
+      const bfx = document.createElement("button");
+      bfx.className = "chip-btn";
+      bfx.textContent = "Efecte";
+      bfx.onclick = () => sendFileToFxStudio(it.file_path);
 
-    const bst = document.createElement("button");
-    bst.className = "chip-btn";
-    bst.textContent = "AI Stems";
-    bst.onclick = () => sendPathToStemSplitter(it.file_path, it.title);
+      const bst = document.createElement("button");
+      bst.className = "chip-btn";
+      bst.textContent = "AI Stems";
+      bst.onclick = () => sendPathToStemSplitter(it.file_path, it.title);
 
-    const bf = document.createElement("button");
-    bf.className = "icon-btn";
-    bf.title = "Arată în Explorer";
-    bf.innerHTML = SVG_FOLDER;
-    bf.onclick = () => revealPath(it.file_path);
+      const bf = document.createElement("button");
+      bf.className = "icon-btn";
+      bf.title = "Arată în Explorer";
+      bf.innerHTML = SVG_FOLDER;
+      bf.onclick = () => revealPath(it.file_path);
 
-    const bdel = document.createElement("button");
-    bdel.className = "icon-btn danger-hover";
-    bdel.title = "Șterge fișierul de pe disc";
-    bdel.innerHTML = SVG_TRASH;
-    bdel.onclick = () => removeOrDeleteTrack(it.file_path, true);
+      const bdel = document.createElement("button");
+      bdel.className = "icon-btn danger-hover";
+      bdel.title = "Șterge fișierul de pe disc";
+      bdel.innerHTML = SVG_TRASH;
+      bdel.onclick = () => removeOrDeleteTrack(it.file_path, true);
 
-    act.append(bp, bfx, bst, bf, bdel);
-    wrap.appendChild(card);
+      act.append(bp, bfx, bst, bf, bdel);
+      wrap.appendChild(card);
+    }
   }
 }
 
@@ -2668,30 +3083,35 @@ function parseLrcLyrics(lrcText) {
   if (!lrcText) return [];
   const lines = lrcText.split(/\r?\n/);
   const parsed = [];
-  const timeExp = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+  const timeExp = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  const creditExp = /^(?:作词|作曲|编曲|制作人|混音|Lyricist|Composer|Arranger|Producer)\s*[:：]/i;
   for (const ln of lines) {
+    if (/^\[(?:ti|ar|al|by|offset|re|ve|length):/i.test(ln.trim())) continue;
     let match;
     const times = [];
     while ((match = timeExp.exec(ln)) !== null) {
       const m = parseInt(match[1], 10);
       const s = parseInt(match[2], 10);
-      const ms = match[3] ? parseInt(match[3].padEnd(3, "0"), 10) : 0;
+      const ms = match[3] ? parseInt(match[3].slice(0, 3).padEnd(3, "0"), 10) : 0;
       times.push(m * 60 + s + ms / 1000);
     }
     const text = ln.replace(/\[.*?\]/g, "").trim();
-    if (times.length && text) {
+    if (times.length && text && !creditExp.test(text)) {
       for (const t of times) parsed.push({ time: t, text });
     }
   }
   return parsed.sort((a, b) => a.time - b.time);
 }
 
-function renderPlayerLyrics(lyricsSynced, lyricsPlain) {
+let _liveLyricsUpgradeToken = 0;
+function renderPlayerLyrics(lyricsSynced, lyricsPlain, trackMeta = null) {
   const box = $("mpKaraokeContainer");
   box.innerHTML = "";
   state.parsedKaraokeLines = parseLrcLyrics(lyricsSynced);
 
   if (state.parsedKaraokeLines.length > 0) {
+    if ($("mpLyricsSyncBadge")) $("mpLyricsSyncBadge").textContent = "VERSURI SINCRONIZATE • LRC LIVE";
+    if ($("mpLyricsSyncHint")) $("mpLyricsSyncHint").textContent = "Apasă pe un vers pentru salt instant";
     state.parsedKaraokeLines.forEach((item, idx) => {
       const div = document.createElement("div");
       div.className = "k-line";
@@ -2703,7 +3123,14 @@ function renderPlayerLyrics(lyricsSynced, lyricsPlain) {
       };
       box.appendChild(div);
     });
-  } else if (lyricsPlain) {
+    const mediaEl = state.isPlayingVideo ? $("mpVideoElement") : $("audioElement");
+    if (mediaEl && mediaEl.currentTime > 0) updateKaraokeHighlight(mediaEl.currentTime);
+    return;
+  }
+
+  if (lyricsPlain) {
+    if ($("mpLyricsSyncBadge")) $("mpLyricsSyncBadge").textContent = "VERSURI TEXT (FĂRĂ TIMP ÎN BAZA DE DATE)";
+    if ($("mpLyricsSyncHint")) $("mpLyricsSyncHint").textContent = "Doar text static disponibil pentru această piesă";
     for (const ln of lyricsPlain.split(/\r?\n/)) {
       const div = document.createElement("div");
       div.className = "k-line active";
@@ -2712,6 +3139,37 @@ function renderPlayerLyrics(lyricsSynced, lyricsPlain) {
       box.appendChild(div);
     }
   } else {
+    if ($("mpLyricsSyncBadge")) $("mpLyricsSyncBadge").textContent = "VERSURI SINCRONIZATE • LRC LIVE";
+    if ($("mpLyricsSyncHint")) $("mpLyricsSyncHint").textContent = "Apasă pe un vers pentru salt instant";
+    box.innerHTML = `<div class="mp-lyrics-empty">Se caută versuri sincronizate...</div>`;
+  }
+
+  // Only upgrade if a REAL synced .lrc exists in LRCLIB or NetEase!
+  if (trackMeta && trackMeta.title && !trackMeta._alreadyQueriedSynced) {
+    const upTok = ++_liveLyricsUpgradeToken;
+    const qs = new URLSearchParams({
+      artist: trackMeta.artist || "",
+      title: trackMeta.title || "",
+      duration: String(Math.round(trackMeta.duration || 0)),
+    });
+    fetch(`/api/spotify/lyrics?${qs.toString()}`)
+      .then((r) => r.json())
+      .then((ly) => {
+        if (upTok !== _liveLyricsUpgradeToken) return;
+        if (ly && ly.synced) {
+          renderPlayerLyrics(ly.synced, ly.plain || lyricsPlain || "", { ...trackMeta, _alreadyQueriedSynced: true });
+        } else if (!lyricsPlain && ly && ly.plain) {
+          renderPlayerLyrics("", ly.plain, { ...trackMeta, _alreadyQueriedSynced: true });
+        } else if (!lyricsPlain) {
+          box.innerHTML = `<div class="mp-lyrics-empty">Această melodie nu are versuri încorporate.</div>`;
+        }
+      })
+      .catch(() => {
+        if (upTok === _liveLyricsUpgradeToken && !lyricsPlain) {
+          box.innerHTML = `<div class="mp-lyrics-empty">Această melodie nu are versuri încorporate.</div>`;
+        }
+      });
+  } else if (!lyricsPlain) {
     box.innerHTML = `<div class="mp-lyrics-empty">Această melodie nu are versuri încorporate.</div>`;
   }
 }
@@ -2784,6 +3242,7 @@ function renderPlayerPlaylist() {
     el.className = `mp-track-item ${isCur ? "playing" : ""}`;
     const cov = resolveCoverSrc(tr.cover_url);
     el.innerHTML = `
+      <span class="mp-tr-idx tnum">${isCur ? "▶" : visIdx + 1}</span>
       <img class="mp-tr-cov" src="${cov}" alt="" loading="lazy" />
       <div style="min-width:0">
         <div class="mp-tr-title"></div>
@@ -2796,10 +3255,11 @@ function renderPlayerPlaylist() {
         <button type="button" class="icon-btn tr-ai" title="Separare Voce AI">${SVG_MIC}</button>
         <button type="button" class="icon-btn danger-hover tr-rm" title="Elimină din listă">${SVG_CLOSE}</button>
         <button type="button" class="icon-btn danger-hover tr-del" title="Șterge fișierul de pe disc">${SVG_TRASH}</button>
+        <span class="mp-tr-dur tnum">${formatDuration(tr.duration)}</span>
       </div>
     `;
     el.querySelector(".mp-tr-title").textContent = tr.title;
-    el.querySelector(".mp-tr-sub").textContent = [tr.artist || "Local", formatDuration(tr.duration)].join(" • ");
+    el.querySelector(".mp-tr-sub").textContent = tr.artist || tr.album || "Fișier Local";
     el.onclick = (e) => {
       if (e.target.closest("button")) return;
       playTrackFromPlaylist(masterIdx, true);
@@ -2852,13 +3312,33 @@ async function playInDockedAndMainPlayer({
 
   $("mpNowTitle").textContent = title || "Melodie";
   $("mpNowArtist").textContent = artist || "Aura Music";
-  $("mpNowFormatBadge").textContent = formatBadge;
+  if ($("mpNowFormatText")) $("mpNowFormatText").textContent = formatBadge;
+  else $("mpNowFormatBadge").textContent = formatBadge;
+  if (filePath) {
+    const activeProf = PLAYBACK_PROFILES[state.playbackProfile] || PLAYBACK_PROFILES.hires_24;
+    state.previewingDlFxOnly = false;
+    state.playerFx = cloneFx(activeProf.fx);
+    state.playerFxBypass = false;
+    syncMpFxControlsUI();
+    state.livePlayingMeta = {
+      active: true,
+      source: String(formatBadge || "Player").split("•")[0].trim(),
+      title: title || "Melodie",
+      artist: artist || "",
+    };
+  }
+  syncPlaybackProfileUI();
   $("mpBigCover").crossOrigin = "anonymous";
   $("mpBigCover").onload = () => extractPalette($("mpBigCover"));
   $("mpBigCover").src = covResolved;
   $("mpVinylImg").src = covResolved;
 
-  renderPlayerLyrics(lyricsSynced, lyricsPlain);
+  const matchedTrack = filePath ? state.playerTracks.find((t) => t.path === filePath) : null;
+  renderPlayerLyrics(lyricsSynced, lyricsPlain, {
+    title: title || "",
+    artist: artist || "",
+    duration: (matchedTrack && matchedTrack.duration) || 0,
+  });
 
   const audio = $("audioElement");
   const video = $("mpVideoElement");
@@ -3007,6 +3487,9 @@ function syncMpFxControlsUI() {
   Array.from($("mpFxPresetsRow").querySelectorAll(".fx-preset-chip")).forEach((b) => {
     b.classList.toggle("active", b.dataset.mppreset === f.preset);
   });
+  document.querySelectorAll("#audioPopPresets .ap-eq-btn").forEach((b) => {
+    b.classList.toggle("active", !state.playerFxBypass && b.dataset.apfx === f.preset);
+  });
 
   const activeFx = isFxNonTrivial(f) && !state.playerFxBypass;
   $("btnPlayerBypassFx").textContent = state.playerFxBypass ? "DSP: Oprit (Original)" : `DSP: ${describeFxShort(f)}`;
@@ -3021,6 +3504,27 @@ function syncMpFxControlsUI() {
 function getActiveFxTrack() {
   if (state.activeFxIndex < 0 || state.activeFxIndex >= state.fxTracks.length) return null;
   return state.fxTracks[state.activeFxIndex];
+}
+
+function syncVerticalEqFadersUI(bands) {
+  for (let i = 0; i < 5; i++) {
+    const val = Math.max(-12, Math.min(12, Number((bands && bands[i]) || 0)));
+    const pct = ((val + 12) / 24) * 100; // 0..100 from bottom
+    const fill = $(`eqFill${i}`);
+    const thumb = $(`eqThumb${i}`);
+    const lbl = $(`eqVal${i}`);
+    if (lbl) lbl.textContent = `${val > 0 ? "+" : ""}${val}dB`;
+    if (thumb) thumb.style.bottom = `${pct}%`;
+    if (fill) {
+      if (val >= 0) {
+        fill.style.bottom = "50%";
+        fill.style.height = `${pct - 50}%`;
+      } else {
+        fill.style.bottom = `${pct}%`;
+        fill.style.height = `${50 - pct}%`;
+      }
+    }
+  }
 }
 
 function syncFxSlidersFromTrack() {
@@ -3055,8 +3559,8 @@ function syncFxSlidersFromTrack() {
     const i = Number(sl.dataset.eqidx);
     const val = Number(bands[i] || 0);
     sl.value = val;
-    $(`eqVal${i}`).textContent = `${val > 0 ? "+" : ""}${val}dB`;
   });
+  syncVerticalEqFadersUI(bands);
 
   Array.from($("fxStudioPresets").querySelectorAll(".fx-p-btn")).forEach((b) => {
     b.classList.toggle("active", b.dataset.fxpreset === fx.preset && fx.preset !== "none");
@@ -3371,11 +3875,20 @@ function mountStemMixer(job) {
     };
     state.stemAudios.push(stemState);
 
+    const stemColors = {
+      vocals: "#a855f7",
+      drums: "#f59e0b",
+      bass: "#06b6d4",
+      other: "#10b981",
+      instrumental: "#10b981",
+    };
+    const dotCol = stemColors[String(st.id || "").toLowerCase()] || "#818cf8";
+
     const row = document.createElement("div");
     row.className = "stem-track-card";
     row.innerHTML = `
       <div>
-        <div class="stem-name">${cleanLabel}</div>
+        <div class="stem-name"><span class="stem-color-dot" style="background:${dotCol}; color:${dotCol}"></span><span>${cleanLabel}</span></div>
         <div class="stem-size">${st.file_size_mb} MB</div>
       </div>
       <div class="stem-vol-wrap">
@@ -3390,6 +3903,7 @@ function mountStemMixer(job) {
       </div>
     `;
     const rng = row.querySelector("input[type='range']");
+    if (window.syncRangeFill) window.syncRangeFill(rng);
     const vLbl = row.querySelector(".stem-vol-val");
     const mBtn = row.querySelector("[data-act='mute']");
     const sBtn = row.querySelector("[data-act='solo']");
@@ -3556,7 +4070,7 @@ function updateDlFxControlsUI() {
     b.classList.toggle("active", b.dataset.dlpreset === f.preset);
   });
 
-  if (state.previewingStudioMedia) {
+  if (state.previewingStudioMedia && state.previewingDlFxOnly) {
     state.playerFx = cloneFx(state.dlFx);
     syncMpFxControlsUI();
     $("dlPreviewBtnText").textContent = `Live: ${describeFxShort(state.dlFx)}`;
@@ -3595,12 +4109,118 @@ async function pickLocalFileForStudio() {
   }
 }
 
+function syncFolderDisplays(dirPath) {
+  const full = dirPath || state.outputDir || "";
+  const parts = full.split(/[/\\]/).filter(Boolean);
+  const shortText = parts.slice(-2).join("\\") || full || "downloads";
+  if ($("folderPathText")) {
+    $("folderPathText").textContent = shortText;
+    $("folderPathText").title = full;
+  }
+  if ($("popFolderPath")) {
+    $("popFolderPath").textContent = full || shortText;
+    $("popFolderPath").title = full;
+  }
+  if ($("libFolderPill")) {
+    $("libFolderPill").textContent = shortText;
+    if ($("btnLibOpenFolder")) $("btnLibOpenFolder").title = full;
+  }
+}
+
+function syncPlaybackProfileUI() {
+  const prof = PLAYBACK_PROFILES[state.playbackProfile] || PLAYBACK_PROFILES.hires_24;
+  if ($("sidebarQualityReadout")) $("sidebarQualityReadout").textContent = prof.title;
+  if ($("popProfileTitle")) $("popProfileTitle").textContent = prof.title;
+  if ($("sidebarSubReadout")) $("sidebarSubReadout").textContent = prof.sub;
+  if ($("gpQualityPill")) $("gpQualityPill").textContent = prof.pill;
+  if ($("spAudioProfilePill")) $("spAudioProfilePill").textContent = prof.pill;
+
+  const meta = state.livePlayingMeta || {};
+  const trackSummary = meta.active && meta.title
+    ? `${meta.source ? meta.source + " • " : ""}${meta.artist ? meta.artist + " — " : ""}${meta.title}`
+    : "";
+  if ($("sidebarLiveTrackText")) {
+    $("sidebarLiveTrackText").textContent = trackSummary || "Redare Live • Pregătit";
+    $("sidebarLiveTrackText").title = trackSummary || prof.sub;
+  }
+  if ($("popLiveTrackText")) {
+    $("popLiveTrackText").textContent = trackSummary
+      ? `Acum redă: ${trackSummary}`
+      : "Nicio melodie în redare — profil pregătit";
+  }
+  if ($("apLiveTitle")) {
+    $("apLiveTitle").textContent = trackSummary || "Sunet Live pentru Melodia Activă";
+  }
+
+  document.querySelectorAll("[data-playprof]").forEach((btn) => {
+    const isAct = btn.dataset.playprof === prof.id;
+    btn.classList.toggle("active", isAct);
+    const chk = btn.querySelector(".ap-prof-check");
+    if (chk) chk.textContent = isAct ? "✓" : "";
+  });
+}
+
+window.notifyLiveTrackInfo = function notifyLiveTrackInfo(info) {
+  if (!info || !info.title) {
+    state.livePlayingMeta = { active: false, source: "", title: "", artist: "" };
+  } else {
+    state.livePlayingMeta = {
+      active: Boolean(info.active !== false),
+      source: info.source || "Spotify",
+      title: info.title || "",
+      artist: info.artist || "",
+    };
+  }
+  syncPlaybackProfileUI();
+};
+
+async function applyPlaybackProfile(profKey, showFeedback = true) {
+  const prof = PLAYBACK_PROFILES[profKey] || PLAYBACK_PROFILES.hires_24;
+  state.playbackProfile = prof.id;
+  state.previewingDlFxOnly = false;
+  try { localStorage.setItem("aura_playback_profile", prof.id); } catch (_) {}
+
+  state.playerFx = cloneFx(prof.fx);
+  state.playerFxBypass = false;
+
+  const audioEl = $("audioElement");
+  if (audioEl && audioEl.src) {
+    await ensurePlayerDsp();
+  }
+  syncMpFxControlsUI();
+  syncPlaybackProfileUI();
+
+  // If a song is currently playing in Spotify Web Playback SDK, bridge it into Aura DSP so the profile shapes its live sound!
+  const spActive = typeof window.getActiveSpotifyLiveTrack === "function" ? window.getActiveSpotifyLiveTrack() : null;
+  if (spActive && spActive.isPlaying && prof.id !== "flat_1_1" && typeof window.routeCurrentSpotifyTrackToAuraDsp === "function") {
+    window.routeCurrentSpotifyTrackToAuraDsp();
+    if (showFeedback) {
+      showToast(`Profil Live „${prof.title}” activat pe piesa Spotify!`);
+    }
+    return;
+  }
+
+  if (showFeedback) {
+    showToast(`Profil redare live: ${prof.title}`);
+  }
+}
+
 async function loadInitialSettings() {
   try {
     const res = await fetch("/api/health");
     const h = await res.json();
     const s = h.settings || {};
-    if (h.ai_device) $("stemsDeviceEyebrow").textContent = `UVR MDX-NET • ${h.ai_device.toUpperCase()}`;
+    if (h.ai_device) {
+      $("stemsDeviceEyebrow").textContent = `UVR MDX-NET • ${h.ai_device.toUpperCase()}`;
+      if ($("topGpuDevice")) {
+        const devStr = String(h.ai_device);
+        $("topGpuDevice").textContent = devStr.length > 18 ? devStr.slice(0, 18) : devStr;
+        if ($("topGpuPill")) $("topGpuPill").title = `FFmpeg + ONNX Engine: ${devStr}`;
+      }
+    }
+    if (h.ram_mb && $("ecoRamVal")) {
+      $("ecoRamVal").textContent = `${h.ram_mb} MB`;
+    }
 
     state.outputDir = s.output_dir || "";
     state.mode = s.default_mode || "audio";
@@ -3647,14 +4267,28 @@ async function loadInitialSettings() {
       $("settingsAppVersion").textContent = `Aura Music v${h.version}`;
     }
 
-    const parts = state.outputDir.split(/[/\\]/).filter(Boolean);
-    $("folderPathText").textContent = parts.slice(-2).join("\\") || state.outputDir;
-    $("folderPathText").title = state.outputDir;
+    syncFolderDisplays(state.outputDir);
   } catch (_) {}
   renderQualityController();
+  syncPlaybackProfileUI();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  try {
+    const savedProf = localStorage.getItem("aura_playback_profile");
+    if (savedProf && PLAYBACK_PROFILES[savedProf]) {
+      state.playbackProfile = savedProf;
+    }
+  } catch (_) {}
+  state.playerFx = cloneFx((PLAYBACK_PROFILES[state.playbackProfile] || PLAYBACK_PROFILES.hires_24).fx);
+  syncPlaybackProfileUI();
+
+  document.querySelectorAll('input[type="range"]').forEach((r) => window.syncRangeFill(r));
+  ["playerCover", "mpBigCover", "mpVinylImg", "expHeroImg", "artworkImg"].forEach((id) => {
+    const imgEl = $(id);
+    if (imgEl && !imgEl.getAttribute("src")) imgEl.src = DEFAULT_COVER_SVG;
+  });
+
   initFramelessWindowChrome();
   initAurora();
   initParticles();
@@ -3664,13 +4298,272 @@ document.addEventListener("DOMContentLoaded", () => {
   updatePlatformBadge("");
   loadInitialSettings();
   loadCustomFxPresets();
-  loadHistory();
+  renderQueue();
+  loadHistory(true);
   // Defer heavy local library scan until user visits Music Player -> keeps RAM super light for Spotify Live!
   connectWS();
   setTimeout(() => checkForAppUpdates(false), 3500);
   try {
     if (localStorage.getItem("aura_eco_ram") === "1") window.toggleEcoRamMode(true);
+    if (localStorage.getItem("aura_sidebar_collapsed") === "1") {
+      state.sidebarCollapsed = true;
+      document.body.classList.add("sidebar-collapsed");
+    }
   } catch (_) {}
+
+  // Top Titlebar, Collapsible Sidebar, Popovers & Quick Search Palette (Ctrl+K)
+  const toggleSidebarCollapse = () => {
+    state.sidebarCollapsed = !state.sidebarCollapsed;
+    document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+    closeAllPopovers();
+    try { localStorage.setItem("aura_sidebar_collapsed", state.sidebarCollapsed ? "1" : "0"); } catch (_) {}
+    setTimeout(() => {
+      if (state.activeView === "studio") drawConvTrimWaveform();
+      if (state.activeView === "fx") drawFxWaveform();
+      if (state.activeView === "stems") drawStemsWaveform();
+    }, 240);
+  };
+  if ($("btnToggleSidebar")) $("btnToggleSidebar").onclick = toggleSidebarCollapse;
+  if ($("brandHeaderBtn")) $("brandHeaderBtn").onclick = () => switchView("studio");
+  if ($("btnEcoRamTop")) $("btnEcoRamTop").onclick = () => window.toggleEcoRamMode();
+  setTimeout(() => window.refreshLiveRamReadout(), 600);
+  setInterval(() => {
+    if (!document.hidden) window.refreshLiveRamReadout();
+  }, 4000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) window.refreshLiveRamReadout();
+  });
+
+  if ($("btnProfilePill")) {
+    $("btnProfilePill").onclick = (e) => {
+      e.stopPropagation();
+      const pop = $("profilePopover");
+      if (!pop) return;
+      const willOpen = pop.hidden;
+      closeAllPopovers();
+      syncPlaybackProfileUI();
+      pop.hidden = !willOpen;
+    };
+  }
+  if ($("profilePopover")) $("profilePopover").onclick = (e) => e.stopPropagation();
+
+  const toggleAudioPopover = (e) => {
+    e.stopPropagation();
+    const pop = $("audioPopover");
+    if (!pop) return;
+    const willOpen = pop.hidden;
+    closeAllPopovers();
+    syncPlaybackProfileUI();
+    pop.hidden = !willOpen;
+  };
+  if ($("btnAudioPopover")) $("btnAudioPopover").onclick = toggleAudioPopover;
+  if ($("btnSpAudioPopover")) $("btnSpAudioPopover").onclick = toggleAudioPopover;
+  if ($("audioPopover")) $("audioPopover").onclick = (e) => e.stopPropagation();
+  document.addEventListener("click", () => closeAllPopovers());
+
+  document.querySelectorAll("[data-playprof]").forEach((btn) => {
+    btn.onclick = () => applyPlaybackProfile(btn.dataset.playprof, true);
+  });
+  if ($("btnAudioPopGoFx")) {
+    $("btnAudioPopGoFx").onclick = () => {
+      closeAllPopovers();
+      switchView("player");
+      setMpTab("fx");
+    };
+  }
+
+  // Global Quick Search / Command Palette (Ctrl+K)
+  const renderQuickSearchResults = (rawQuery) => {
+    const box = $("qsResults");
+    if (!box) return;
+    const q = (rawQuery || "").trim().toLowerCase();
+    box.innerHTML = "";
+
+    const navItems = [
+      { view: "studio", title: "Convertor Studio", sub: "Descarcă și convertește link-uri MP3 / FLAC / 4K", badge: "Secțiune" },
+      { view: "explore", title: "Explore & Top Clasamente", sub: "Top 50 Spotify & YouTube Trending Live", badge: "Secțiune" },
+      { view: "player", title: "Music Player & AI DJ Mix", sub: "Redare locală cu Karaoke și Crossfade", badge: "Secțiune" },
+      { view: "spotify", title: "Spotify Live SDK", sub: "Streaming direct din contul tău Spotify", badge: "Secțiune" },
+      { view: "fx", title: "Studio Efecte DSP", sub: "Slowed + Reverb, 8D Spatial, Pitch & EQ 5-Band", badge: "Secțiune" },
+      { view: "stems", title: "Separare Voce AI (GPU)", sub: "Extrage Voce, Instrumental, Tobe și Bass", badge: "Secțiune" },
+      { view: "search", title: "Căutare Multi-Engine", sub: "Caută pe YouTube și SoundCloud fără să ieși din app", badge: "Secțiune" },
+      { view: "queue", title: "Descărcări Active", sub: "Monitorizare viteză, ETA și procesare paralelă", badge: "Secțiune" },
+      { view: "library", title: "Bibliotecă Salvată", sub: "Toate fișierele tale convertite pe disc", badge: "Secțiune" },
+    ];
+
+    if (rawQuery && rawQuery.trim().length > 1) {
+      const actRow = document.createElement("div");
+      actRow.className = "qs-item";
+      actRow.innerHTML = `
+        <div class="qs-item-meta">
+          <div class="qs-item-title"></div>
+          <div class="qs-item-sub">Analizează URL sau caută online pe YouTube & SoundCloud</div>
+        </div>
+        <span class="qs-item-badge">Enter ↵</span>
+      `;
+      actRow.querySelector(".qs-item-title").textContent = `Caută / Analizează „${rawQuery.trim()}”`;
+      actRow.onclick = () => {
+        $("quickSearchModal").hidden = true;
+        $("urlInput").value = rawQuery.trim();
+        updatePlatformBadge(rawQuery.trim());
+        handleAnalyze(rawQuery.trim());
+      };
+      box.appendChild(actRow);
+    }
+
+    const libMatches = (state.history || [])
+      .filter((h) => !q || `${h.title} ${h.artist} ${h.format || ""}`.toLowerCase().includes(q))
+      .slice(0, q ? 6 : 3);
+    for (const h of libMatches) {
+      const row = document.createElement("div");
+      row.className = "qs-item";
+      row.innerHTML = `
+        <div class="qs-item-meta">
+          <div class="qs-item-title"></div>
+          <div class="qs-item-sub"></div>
+        </div>
+        <span class="qs-item-badge">${(h.format || "PLAY").toUpperCase()}</span>
+      `;
+      row.querySelector(".qs-item-title").textContent = h.title || h.file_name || "Piesă salvată";
+      row.querySelector(".qs-item-sub").textContent = `${h.artist || "Bibliotecă"} • Redă instant`;
+      row.onclick = () => {
+        $("quickSearchModal").hidden = true;
+        if (h.file_path) {
+          const tok = ++state.audioSessionToken;
+          playInDockedAndMainPlayer({
+            token: tok,
+            streamUrl: resolveMediaStreamSrc(h.file_path),
+            filePath: h.file_path,
+            title: h.title,
+            artist: h.artist,
+            cover: h.thumbnail,
+            isVideo: h.mode === "video",
+            formatBadge: `${(h.format || "AUDIO").toUpperCase()} • ${h.quality || ""}`,
+          });
+        } else {
+          switchView("library");
+        }
+      };
+      box.appendChild(row);
+    }
+
+    const matchingNav = navItems.filter((n) => !q || `${n.title} ${n.sub}`.toLowerCase().includes(q));
+    for (const n of matchingNav.slice(0, q ? 6 : 5)) {
+      const row = document.createElement("div");
+      row.className = "qs-item";
+      row.innerHTML = `
+        <div class="qs-item-meta">
+          <div class="qs-item-title">${n.title}</div>
+          <div class="qs-item-sub">${n.sub}</div>
+        </div>
+        <span class="qs-item-badge">${n.badge}</span>
+      `;
+      row.onclick = () => {
+        $("quickSearchModal").hidden = true;
+        switchView(n.view);
+      };
+      box.appendChild(row);
+    }
+  };
+
+  const openQuickSearch = () => {
+    const modal = $("quickSearchModal");
+    if (!modal) return;
+    closeAllPopovers();
+    modal.hidden = false;
+    if ($("qsInput")) {
+      $("qsInput").value = "";
+      renderQuickSearchResults("");
+      setTimeout(() => $("qsInput").focus(), 20);
+    }
+  };
+  if ($("btnQuickSearch")) $("btnQuickSearch").onclick = openQuickSearch;
+  if ($("quickSearchModal")) {
+    $("quickSearchModal").onclick = (e) => {
+      if (e.target === $("quickSearchModal")) $("quickSearchModal").hidden = true;
+    };
+  }
+  if ($("qsInput")) $("qsInput").oninput = (e) => renderQuickSearchResults(e.target.value);
+  if ($("qsForm")) {
+    $("qsForm").onsubmit = (e) => {
+      e.preventDefault();
+      const val = ($("qsInput") ? $("qsInput").value : "").trim();
+      $("quickSearchModal").hidden = true;
+      if (val) {
+        $("urlInput").value = val;
+        updatePlatformBadge(val);
+        handleAnalyze(val);
+      }
+    };
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if ($("quickSearchModal") && !$("quickSearchModal").hidden) $("quickSearchModal").hidden = true;
+      else openQuickSearch();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      toggleSidebarCollapse();
+    } else if (e.key === "Escape") {
+      closeAllPopovers();
+      if ($("quickSearchModal") && !$("quickSearchModal").hidden) $("quickSearchModal").hidden = true;
+      if ($("settingsModal") && !$("settingsModal").hidden) $("settingsModal").hidden = true;
+      if ($("lyricsModal") && !$("lyricsModal").hidden) $("lyricsModal").hidden = true;
+    }
+  });
+
+  // Convertor Stage Switcher & Interactive Trim A/B Handles
+  if ($("btnConvStageEmpty")) $("btnConvStageEmpty").onclick = () => resetConvertorToStandby();
+  if ($("btnResetConvertorStage")) $("btnResetConvertorStage").onclick = () => resetConvertorToStandby();
+  if ($("btnResetCollectionStage")) $("btnResetCollectionStage").onclick = () => resetConvertorToStandby();
+  if ($("btnConvStageLoaded")) {
+    $("btnConvStageLoaded").onclick = () => {
+      if (!state.currentMedia) {
+        $("urlInput")?.focus();
+        showToast("Lipește un link sau alege un fișier local pentru a încărca piesa.");
+        return;
+      }
+      if (state.currentMedia.tracks && state.currentMedia.tracks.length > 0) renderCollectionLeft(state.currentMedia);
+      else renderSingleMediaLeft(state.currentMedia);
+    };
+  }
+  if ($("btnConvResetTrim")) {
+    $("btnConvResetTrim").onclick = () => {
+      state.convTrimA = 0;
+      state.convTrimB = 1;
+      updateConvTrimUI();
+    };
+  }
+  (() => {
+    const wrap = $("convWaveWrap");
+    const hA = $("convHandleA");
+    const hB = $("convHandleB");
+    if (!wrap || !hA || !hB) return;
+    let dragMode = null;
+    const updateFromClientX = (clientX) => {
+      const rect = wrap.getBoundingClientRect();
+      if (rect.width <= 10) return;
+      const pct = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      if (dragMode === "A") {
+        state.convTrimA = Math.min(pct, Math.max(0, state.convTrimB - 0.03));
+      } else if (dragMode === "B") {
+        state.convTrimB = Math.max(pct, Math.min(1, state.convTrimA + 0.03));
+      }
+      updateConvTrimUI();
+    };
+    hA.addEventListener("mousedown", (e) => { e.stopPropagation(); e.preventDefault(); dragMode = "A"; });
+    hB.addEventListener("mousedown", (e) => { e.stopPropagation(); e.preventDefault(); dragMode = "B"; });
+    wrap.addEventListener("mousedown", (e) => {
+      if (e.target === hA || e.target === hB) return;
+      const rect = wrap.getBoundingClientRect();
+      const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      dragMode = Math.abs(pct - state.convTrimA) <= Math.abs(pct - state.convTrimB) ? "A" : "B";
+      updateFromClientX(e.clientX);
+    });
+    window.addEventListener("mousemove", (e) => { if (dragMode) updateFromClientX(e.clientX); });
+    window.addEventListener("mouseup", () => { dragMode = null; });
+  })();
   if ("mediaSession" in navigator) {
     try {
       navigator.mediaSession.setActionHandler("play", () => handleGlobalMediaCommand("toggle"));
@@ -3806,14 +4699,14 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("dlFxPitchOn").onchange = onCustomDlSlider;
 
-  $("btnPreviewTrack").onclick = () => { if (state.currentMedia) previewOnlineItemWithLiveFx(state.currentMedia); };
+  $("btnPreviewTrack").onclick = () => { if (state.currentMedia) previewOnlineItemWithLiveFx(state.currentMedia, null, { useDlFx: false }); };
   $("btnDlFxLivePreview").onclick = () => {
     if (!state.currentMedia) { showToast("Încarcă mai întâi o melodie pentru preview."); return; }
     if (state.currentMedia.tracks && state.currentMedia.tracks.length > 0) {
-      previewOnlineItemWithLiveFx({ ...state.currentMedia.tracks[0], platform: state.currentMedia.platform });
+      previewOnlineItemWithLiveFx({ ...state.currentMedia.tracks[0], platform: state.currentMedia.platform }, null, { useDlFx: true });
       return;
     }
-    previewOnlineItemWithLiveFx(state.currentMedia);
+    previewOnlineItemWithLiveFx(state.currentMedia, null, { useDlFx: true });
   };
 
   $("btnToggleAspect").onclick = () => { state.useSquareCover = !state.useSquareCover; refreshArtwork(false); };
@@ -3955,16 +4848,58 @@ document.addEventListener("DOMContentLoaded", () => {
   $("btnDockPrev").onclick = () => playNextOrPrev(-1);
   $("btnDockNext").onclick = () => playNextOrPrev(1);
 
-  $("btnMpShuffle").onclick = () => {
+  const toggleShuffleState = () => {
     state.playerShuffle = !state.playerShuffle;
-    $("btnMpShuffle").classList.toggle("active", state.playerShuffle);
+    $("btnMpShuffle")?.classList.toggle("active", state.playerShuffle);
+    $("btnDockShuffle")?.classList.toggle("active", state.playerShuffle);
   };
-  $("btnMpRepeat").onclick = () => {
+  const cycleRepeatState = () => {
     const order = ["off", "all", "one"];
     state.playerRepeat = order[(order.indexOf(state.playerRepeat) + 1) % order.length];
-    $("btnMpRepeat").classList.toggle("active", state.playerRepeat !== "off");
-    $("mpRepeatOneBadge").hidden = state.playerRepeat !== "one";
+    const isOn = state.playerRepeat !== "off";
+    $("btnMpRepeat")?.classList.toggle("active", isOn);
+    $("btnDockRepeat")?.classList.toggle("active", isOn);
+    if ($("mpRepeatOneBadge")) $("mpRepeatOneBadge").hidden = state.playerRepeat !== "one";
   };
+  $("btnMpShuffle").onclick = toggleShuffleState;
+  if ($("btnDockShuffle")) $("btnDockShuffle").onclick = toggleShuffleState;
+  $("btnMpRepeat").onclick = cycleRepeatState;
+  if ($("btnDockRepeat")) $("btnDockRepeat").onclick = cycleRepeatState;
+
+  if ($("btnDockMute")) {
+    $("btnDockMute").onclick = () => {
+      state.playerMuted = !state.playerMuted;
+      audio.muted = state.playerMuted;
+      video.muted = state.playerMuted;
+      $("btnDockMute").classList.toggle("active", state.playerMuted);
+    };
+  }
+  if ($("btnMpSendToFx")) {
+    $("btnMpSendToFx").onclick = () => {
+      const targetPath = state.currentPlayingFilePath || (state.playerTracks[0] && state.playerTracks[0].path);
+      if (!targetPath) { showToast("Redă sau adaugă mai întâi o piesă locală."); return; }
+      sendFileToFxStudio(targetPath);
+    };
+  }
+  if ($("btnMpSendToStems")) {
+    $("btnMpSendToStems").onclick = () => {
+      const targetPath = state.currentPlayingFilePath || (state.playerTracks[0] && state.playerTracks[0].path);
+      const targetTitle = ($("mpNowTitle") ? $("mpNowTitle").textContent : "") || "Melodie";
+      if (!targetPath) { showToast("Redă sau adaugă mai întâi o piesă locală."); return; }
+      sendPathToStemSplitter(targetPath, targetTitle);
+    };
+  }
+  if ($("btnMpSmartShuffle")) {
+    $("btnMpSmartShuffle").onclick = () => {
+      if (state.playerTracks.length < 2) return;
+      for (let i = state.playerTracks.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [state.playerTracks[i], state.playerTracks[j]] = [state.playerTracks[j], state.playerTracks[i]];
+      }
+      applyPlayerTrackFilter();
+      showToast("Ordinea pieselor a fost amestecată!");
+    };
+  }
 
   const syncPlayIcons = (playing) => {
     setSvgHidden($("iconPlay"), playing);
@@ -4268,6 +5203,35 @@ document.addEventListener("DOMContentLoaded", () => {
   $("fxChkLoudnorm").onchange = readFxSlidersIntoTrack;
   Array.from(document.querySelectorAll(".eq-slider")).forEach((sl) => { sl.oninput = readFxSlidersIntoTrack; });
 
+  // Interactive Vertical 5-Band Studio EQ Faders
+  document.querySelectorAll(".eq-fader-track[data-faderidx]").forEach((trackEl) => {
+    const idx = Number(trackEl.dataset.faderidx);
+    const sl = document.querySelector(`.eq-slider[data-eqidx="${idx}"]`);
+    if (!sl) return;
+    let draggingEq = false;
+    const setEqFromClientY = (clientY) => {
+      const rect = trackEl.getBoundingClientRect();
+      if (rect.height <= 10) return;
+      const norm = 1 - Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+      const db = Math.round(((norm * 24) - 12) * 2) / 2;
+      sl.value = String(Math.max(-12, Math.min(12, db)));
+      readFxSlidersIntoTrack();
+    };
+    trackEl.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      draggingEq = true;
+      setEqFromClientY(e.clientY);
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (draggingEq) setEqFromClientY(e.clientY);
+    });
+    window.addEventListener("mouseup", () => { draggingEq = false; });
+    trackEl.addEventListener("dblclick", () => {
+      sl.value = "0";
+      readFxSlidersIntoTrack();
+    });
+  });
+
   $("btnResetEq").onclick = () => {
     Array.from(document.querySelectorAll(".eq-slider")).forEach((sl) => (sl.value = 0));
     readFxSlidersIntoTrack();
@@ -4342,6 +5306,8 @@ document.addEventListener("DOMContentLoaded", () => {
       state.stemPlaying = true;
       setSvgHidden($("stemsIconPlay"), true);
       setSvgHidden($("stemsIconPause"), false);
+      const stSpan = $("btnStemsPlayToggle").querySelector("span");
+      if (stSpan) stSpan.textContent = "Pauză Mix";
       const t0 = state.stemAudios[0].audioEl.currentTime;
       for (const s of state.stemAudios) {
         s.audioEl.currentTime = t0;
@@ -4369,8 +5335,10 @@ document.addEventListener("DOMContentLoaded", () => {
       volume: (anySolo ? s.solo : !s.muted) ? s.volume : 0,
     }));
     const btn = $("btnExportStemMix");
+    const lblSpan = btn.querySelector("span");
     btn.disabled = true;
-    btn.textContent = "Se salvează...";
+    if (lblSpan) lblSpan.textContent = "Se salvează...";
+    else btn.textContent = "Se salvează...";
     try {
       const res = await fetch("/api/stems/export-mix", {
         method: "POST",
@@ -4394,9 +5362,70 @@ document.addEventListener("DOMContentLoaded", () => {
       showToast(err.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = "Salvează Mixul";
+      if (lblSpan) lblSpan.textContent = "Salvează Mix Custom";
+      else btn.textContent = "Salvează Mix Custom";
     }
   };
+
+  // Search Quick Chips & Duration Filter Tabs
+  document.querySelectorAll("#searchSubbar .sq-chip").forEach((chip) => {
+    chip.onclick = () => {
+      const term = chip.dataset.qterm || chip.textContent.trim();
+      $("urlInput").value = term;
+      updatePlatformBadge(term);
+      handleAnalyze(term);
+    };
+  });
+  document.querySelectorAll("#searchTypeTabs .smt-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.searchTypeFilter = btn.dataset.stype || "all";
+      document.querySelectorAll("#searchTypeTabs .smt-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      if (state.lastSearchPayload) renderSearchView(state.lastSearchPayload);
+    };
+  });
+
+  // Queue Filter Pills, Library View Modes & Category Filters
+  document.querySelectorAll("#dlFilterPills .dl-fp").forEach((btn) => {
+    btn.onclick = () => {
+      state.dlFilter = btn.dataset.dlfilter || btn.dataset.dlf || "all";
+      document.querySelectorAll("#dlFilterPills .dl-fp").forEach((b) => b.classList.toggle("active", b === btn));
+      renderQueue();
+    };
+  });
+  if ($("libViewGrid")) {
+    $("libViewGrid").onclick = () => {
+      state.libViewMode = "grid";
+      $("libViewGrid").classList.add("active");
+      $("libViewList")?.classList.remove("active");
+      renderHistoryList();
+    };
+  }
+  if ($("libViewList")) {
+    $("libViewList").onclick = () => {
+      state.libViewMode = "list";
+      $("libViewList").classList.add("active");
+      $("libViewGrid")?.classList.remove("active");
+      renderHistoryList();
+    };
+  }
+  document.querySelectorAll("#libCatChips .lib-cat-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.libCatFilter = btn.dataset.libcat || "all";
+      document.querySelectorAll("#libCatChips .lib-cat-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderHistoryList();
+    };
+  });
+  if ($("btnScanLibrary")) {
+    $("btnScanLibrary").onclick = async () => {
+      showToast("Se scanează folderul de descărcări...");
+      await loadHistory(true);
+      loadPlayerLibrary(false);
+      showToast(`Bibliotecă sincronizată (${state.history.length} fișiere).`);
+    };
+  }
+  if ($("btnLibOpenFolder")) {
+    $("btnLibOpenFolder").onclick = () => { if (state.outputDir) revealPath(state.outputDir); };
+  }
 
   // Queue & Library
   $("libSearchInput").oninput = renderHistoryList;
@@ -4465,9 +5494,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const d = await res.json();
     if (d.chosen) {
       state.outputDir = d.chosen;
-      const parts = d.chosen.split(/[/\\]/).filter(Boolean);
-      $("folderPathText").textContent = parts.slice(-2).join("\\") || d.chosen;
-      $("folderPathText").title = d.chosen;
+      syncFolderDisplays(d.chosen);
+      loadHistory(true);
       loadPlayerLibrary(false);
     }
   };
@@ -4520,7 +5548,7 @@ function renderExploreShelf() {
     btn.type = "button";
     btn.className = `exp-chart-card ${ch.id === state.exploreChartId ? "active" : ""}`;
     btn.innerHTML = `
-      <span class="aura-sticker-inline ${ch.sticker_cls || "st-indigo"}">${ch.badge || "TOP"}</span>
+      <span class="exp-cc-badge">${ch.badge || "TOP"}</span>
       <div class="exp-cc-title"></div>
       <div class="exp-cc-sub"></div>
     `;
@@ -4535,6 +5563,7 @@ async function loadExploreChart(chartId, forceRefresh = false) {
   state.exploreChartId = chartId;
   renderExploreShelf();
 
+  if ($("expRefreshIco")) $("expRefreshIco").classList.add("spin-slow");
   if ($("expLoadingBox")) $("expLoadingBox").hidden = false;
   if ($("expLoadedWrap")) $("expLoadedWrap").hidden = true;
   const metaSpec = state.exploreCatalog.find((c) => c.id === chartId);
@@ -4556,6 +5585,7 @@ async function loadExploreChart(chartId, forceRefresh = false) {
   } catch (err) {
     showToast(err.message || "Eroare la încărcarea topului.");
   } finally {
+    if ($("expRefreshIco")) $("expRefreshIco").classList.remove("spin-slow");
     if ($("expLoadingBox")) $("expLoadingBox").hidden = true;
     if ($("expLoadedWrap")) $("expLoadedWrap").hidden = false;
   }
@@ -4606,7 +5636,6 @@ function renderExploreChartContent() {
   $("expHeroImg").src = resolveCoverSrc(ch.cover || (ch.tracks && ch.tracks[0] ? ch.tracks[0].thumbnail : ""));
   const stEl = $("expHeroSticker");
   if (stEl) {
-    stEl.className = `aura-sticker ${ch.sticker_cls || "st-emerald"} exp-hero-sticker`;
     stEl.textContent = ch.badge || "TOP";
   }
 
@@ -4631,7 +5660,7 @@ function renderExploreChartContent() {
 
   const showPodium = !q && filtered.length >= 3;
   podium.hidden = !showPodium;
-  const medals = ["🥇 #1", "🥈 #2", "🥉 #3"];
+  const medals = ["#1", "#2", "#3"];
 
   if (showPodium) {
     filtered.slice(0, 3).forEach((tr, idx) => {
@@ -4640,16 +5669,21 @@ function renderExploreChartContent() {
       const card = document.createElement("div");
       card.className = `exp-podium-card rank-${idx + 1} ${isPlaying ? "playing" : ""}`;
       card.innerHTML = `
-        <span class="exp-pod-medal">${medals[idx]}</span>
-        <img class="exp-pod-cov" data-exptrid="${tr.id || ""}" src="${resolveCoverSrc(tr.thumbnail)}" alt="" loading="lazy" />
-        <div class="exp-pod-body">
-          <div class="exp-pod-title"></div>
-          <div class="exp-pod-artist"></div>
-          <div class="exp-pod-btns">
-            <button type="button" class="chip-btn primary-soft exp-btn-play">${SVG_PLAY_MINI}<span>Redă</span></button>
-            <button type="button" class="chip-btn exp-btn-dl">⬇ Salvează</button>
-            <button type="button" class="icon-btn exp-btn-st" title="Deschide în Convertor">🎛️</button>
+        <div class="exp-pod-top">
+          <div class="exp-pod-art">
+            <img class="exp-pod-cov" data-exptrid="${tr.id || ""}" src="${resolveCoverSrc(tr.thumbnail)}" alt="" loading="lazy" />
+            <span class="exp-pod-medal">${medals[idx]}</span>
           </div>
+          <div class="exp-pod-info">
+            <div class="exp-pod-title"></div>
+            <div class="exp-pod-artist"></div>
+            <div class="exp-pod-spec">${tr.duration ? `${formatDuration(tr.duration)} • ` : ""}HI-RES STREAM</div>
+          </div>
+        </div>
+        <div class="exp-pod-btns">
+          <button type="button" class="pod-play accent-bg exp-btn-play">${SVG_PLAY_MINI}<span>Redă</span></button>
+          <button type="button" class="pod-dl exp-btn-dl" title="Salvează direct">${SVG_DL_MINI}<span>Salvează</span></button>
+          <button type="button" class="pod-dl exp-btn-st" title="Deschide în Convertor">${SVG_SLIDERS}</button>
         </div>
       `;
       card.querySelector(".exp-pod-title").textContent = tr.title;
@@ -4673,7 +5707,7 @@ function renderExploreChartContent() {
     const row = document.createElement("div");
     row.className = `exp-track-row ${isPlaying ? "playing" : ""}`;
     row.innerHTML = `
-      <span class="exp-tr-rank">${String(tr.index).padStart(2, "0")}</span>
+      <span class="exp-tr-rank">${isPlaying ? "▶" : String(tr.index).padStart(2, "0")}</span>
       <img class="exp-tr-cov" data-exptrid="${tr.id || ""}" src="${resolveCoverSrc(tr.thumbnail)}" alt="" loading="lazy" />
       <div class="exp-tr-meta">
         <div class="exp-tr-title"></div>
@@ -4682,8 +5716,8 @@ function renderExploreChartContent() {
       <div class="exp-tr-actions">
         <span class="exp-tr-dur">${tr.duration ? formatDuration(tr.duration) : ""}</span>
         <button type="button" class="chip-btn primary-soft exp-r-play" title="Redă instant">${SVG_PLAY_MINI}<span>Play</span></button>
-        <button type="button" class="chip-btn exp-r-dl" title="Descarcă direct cu 1 click">⬇ Download</button>
-        <button type="button" class="icon-btn exp-r-st" title="Configurează în Convertor">🎛️</button>
+        <button type="button" class="chip-btn exp-r-dl" title="Descarcă direct cu 1 click">${SVG_DL_MINI}<span>Salvează</span></button>
+        <button type="button" class="icon-btn exp-r-st" title="Configurează în Convertor">${SVG_SLIDERS}</button>
       </div>
     `;
     row.querySelector(".exp-tr-title").textContent = tr.title;

@@ -464,7 +464,7 @@ def extract_existing_metadata_and_cover(src_path: Path) -> tuple[dict[str, Any],
             uslts = tags.getall("USLT")
             if uslts:
                 lyr = str(uslts[0].text or "")
-                if "[0" in lyr and "]" in lyr:
+                if re.search(r"\[\d{1,2}:\d{2}", lyr):
                     meta["lyrics_synced"] = lyr
                 else:
                     meta["lyrics_plain"] = lyr
@@ -481,7 +481,7 @@ def extract_existing_metadata_and_cover(src_path: Path) -> tuple[dict[str, Any],
                 meta["genre"] = (mp4.tags.get("\xa9gen") or [""])[0]
                 lyr = (mp4.tags.get("\xa9lyr") or [""])[0]
                 if lyr:
-                    if "[0" in lyr and "]" in lyr:
+                    if re.search(r"\[\d{1,2}:\d{2}", str(lyr)):
                         meta["lyrics_synced"] = lyr
                     else:
                         meta["lyrics_plain"] = lyr
@@ -497,7 +497,7 @@ def extract_existing_metadata_and_cover(src_path: Path) -> tuple[dict[str, Any],
             meta["genre"] = (fl.get("GENRE") or [""])[0]
             lyr = (fl.get("LYRICS") or [""])[0]
             if lyr:
-                if "[0" in lyr and "]" in lyr:
+                if re.search(r"\[\d{1,2}:\d{2}", str(lyr)):
                     meta["lyrics_synced"] = lyr
                 else:
                     meta["lyrics_plain"] = lyr

@@ -38,6 +38,31 @@ class _PROCESSENTRY32W(ctypes.Structure):
     ]
 
 
+class _VM_COUNTERS_EX(ctypes.Structure):
+    _fields_ = [
+        ("PeakVirtualSize", ctypes.c_size_t),
+        ("VirtualSize", ctypes.c_size_t),
+        ("PageFaultCount", wintypes.ULONG),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+        ("PrivateUsage", ctypes.c_size_t),
+    ]
+
+
+class _VM_COUNTERS_EX2(ctypes.Structure):
+    _fields_ = [
+        ("CountersEx", _VM_COUNTERS_EX),
+        ("PrivateWorkingSetSize", ctypes.c_size_t),
+        ("SharedCommitUsage", ctypes.c_uint64),
+    ]
+
+
 def apply_webview2_startup_flags() -> None:
     """Configure Edge WebView2 startup flags before webview.start() for lower RAM usage."""
     if os.name != "nt":
@@ -122,6 +147,7 @@ class WebViewMemoryManager:
         self._minimized: bool = False
         self._lock = threading.Lock()
         self._k32 = _setup_win32_mem_funcs() if os.name == "nt" else None
+        self._ntdll = ctypes.WinDLL("ntdll") if os.name == "nt" else None
 
     def attach(self, form) -> None:
         """Attach on the WinForms STA UI thread."""
@@ -218,6 +244,70 @@ class WebViewMemoryManager:
         if trim:
             threading.Thread(target=self._delayed_trim, args=(0.6,), daemon=True).start()
 
+    def get_app_tree_pids(self) -> list[int]:
+        if os.name != "nt" or self._k32 is None:
+            return [os.getpid()]
+        k32 = self._k32
+        pids = list(_collect_process_tree_pids(k32, os.getpid()))
+        seen = set(pids)
+        if self._browser_pid > 0 and self._browser_pid not in seen:
+            for bpid in _collect_process_tree_pids(k32, self._browser_pid):
+                if bpid not in seen:
+                    seen.add(bpid)
+                    pids.append(bpid)
+        return pids
+
+    def _query_pid_private_ws_bytes(self, pid: int) -> int:
+        if os.name != "nt" or self._k32 is None or self._ntdll is None or pid <= 0:
+            return 0
+        hproc = self._k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not hproc:
+            return 0
+        try:
+            vm = _VM_COUNTERS_EX2()
+            ret_len = wintypes.ULONG(0)
+            status = self._ntdll.NtQueryInformationProcess(
+                wintypes.HANDLE(hproc),
+                3,  # ProcessVmCounters
+                ctypes.byref(vm),
+                ctypes.sizeof(vm),
+                ctypes.byref(ret_len),
+            )
+            if status == 0:
+                priv = int(vm.PrivateWorkingSetSize)
+                return priv if priv > 0 else int(vm.CountersEx.WorkingSetSize)
+        except Exception:
+            pass
+        finally:
+            try:
+                self._k32.CloseHandle(hproc)
+            except Exception:
+                pass
+        return 0
+
+    def get_ram_stats(self) -> dict[str, int]:
+        if os.name != "nt" or self._k32 is None:
+            return {"ram_mb": 48, "python_mb": 48, "process_count": 1}
+        pids = self.get_app_tree_pids()
+        self_pid = os.getpid()
+        total_bytes = 0
+        py_bytes = 0
+        alive_count = 0
+        for pid in pids:
+            b = self._query_pid_private_ws_bytes(pid)
+            if b > 0:
+                alive_count += 1
+                total_bytes += b
+                if pid == self_pid:
+                    py_bytes = b
+        total_mb = max(8, int(round(total_bytes / (1024 * 1024))))
+        py_mb = max(4, int(round(py_bytes / (1024 * 1024))))
+        return {
+            "ram_mb": total_mb,
+            "python_mb": py_mb,
+            "process_count": max(1, alive_count),
+        }
+
     def trim_process_tree(self) -> dict[str, int]:
         if os.name != "nt" or self._k32 is None:
             return {"trimmed_processes": 0, "browser_pid": 0}
@@ -226,34 +316,24 @@ class WebViewMemoryManager:
         trimmed = 0
         neg_one = ctypes.c_size_t(-1)
 
-        # 1. Trim current Python host process working set (64-bit safe HANDLE & size_t)
-        try:
-            hcur = k32.GetCurrentProcess()
-            if k32.SetProcessWorkingSetSize(hcur, neg_one, neg_one):
-                trimmed += 1
-        except Exception:
-            pass
+        # Trim current Python host + all child processes (WebView2, go-librespot, etc.)
+        for pid in self.get_app_tree_pids():
+            hproc = None
+            try:
+                hproc = k32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+                if hproc:
+                    if k32.SetProcessWorkingSetSize(hproc, neg_one, neg_one):
+                        trimmed += 1
+            except Exception:
+                pass
+            finally:
+                if hproc:
+                    try:
+                        k32.CloseHandle(hproc)
+                    except Exception:
+                        pass
 
-        # 2. Trim only THIS app's own Edge WebView2 process tree
-        browser_pid = self._browser_pid
-        if browser_pid > 0:
-            for pid in _collect_process_tree_pids(k32, browser_pid):
-                hproc = None
-                try:
-                    hproc = k32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-                    if hproc:
-                        if k32.SetProcessWorkingSetSize(hproc, neg_one, neg_one):
-                            trimmed += 1
-                except Exception:
-                    pass
-                finally:
-                    if hproc:
-                        try:
-                            k32.CloseHandle(hproc)
-                        except Exception:
-                            pass
-
-        return {"trimmed_processes": trimmed, "browser_pid": browser_pid}
+        return {"trimmed_processes": trimmed, "browser_pid": self._browser_pid}
 
 
 webview_memory = WebViewMemoryManager()

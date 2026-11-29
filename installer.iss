@@ -1,6 +1,6 @@
 #define MyAppName "Aura Music"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.1.0"
+  #define MyAppVersion "2.2.0"
 #endif
 #define MyAppPublisher "MariusInfo"
 #define MyAppURL "https://github.com/MariusInfo/aura-music"

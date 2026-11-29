@@ -14,4 +14,10 @@ stage_runtime/
 *.spec
 *.tmp_*
 *.log
+*.key
 cookies.txt
+spotify_oauth.json
+settings.json
+history.json
+player_*.json
+Citeste aici cod.html

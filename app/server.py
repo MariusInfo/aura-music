@@ -54,6 +54,7 @@ from .metadata_engine import (
     search_youtube,
 )
 from .dj_engine import analyze_local_dj_sync, enrich_spotify_dj_batch
+from .librespot_engine import librespot_engine
 from .paths import RUNTIME_DIR, STATIC_DIR
 from .stem_engine import (
     export_custom_stem_mix_sync,
@@ -147,6 +148,7 @@ async def lifespan(app: FastAPI):
     if _IMAGE_PROXY_CLIENT is not None and not _IMAGE_PROXY_CLIENT.is_closed:
         await _IMAGE_PROXY_CLIENT.aclose()
         _IMAGE_PROXY_CLIENT = None
+    await librespot_engine.stop()
     await spotify_session.close()
 
 
@@ -206,6 +208,8 @@ class DownloadRequest(BaseModel):
     generate_m3u: Optional[bool] = None
     skip_existing: Optional[bool] = None
     is_collection_item: bool = False
+    trim_start: Optional[float] = None
+    trim_end: Optional[float] = None
     audio_fx: Optional[dict[str, Any]] = None
     output_dir: Optional[str] = None
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -286,6 +290,19 @@ class SpotifyQueueAddRequest(BaseModel):
     device_id: str = ""
 
 
+class LibrespotStartRequest(BaseModel):
+    open_browser: bool = False
+
+
+class LibrespotCommandRequest(BaseModel):
+    action: str
+    value: Any = None
+
+
+class SoloistApiKeyRequest(BaseModel):
+    api_key: str
+
+
 class PlaybackStateRequest(BaseModel):
     playing: bool = False
     title: str = ""
@@ -300,6 +317,19 @@ class DjAnalyzeSpotifyRequest(BaseModel):
     tracks: list[dict[str, Any]] = Field(default_factory=list)
 
 
+def _get_process_ram_mb() -> int:
+    return webview_memory.get_ram_stats()["ram_mb"]
+
+
+@app.get("/api/system/ram")
+async def api_system_ram() -> dict[str, Any]:
+    return {
+        "ok": True,
+        **webview_memory.get_ram_stats(),
+        "low_memory": bool(webview_memory._preferred_low),
+    }
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {
@@ -307,6 +337,7 @@ async def health() -> dict[str, Any]:
         "version": APP_VERSION,
         "settings": load_settings(),
         "ai_device": get_active_compute_device(),
+        "ram_mb": _get_process_ram_mb(),
     }
 
 
@@ -402,7 +433,7 @@ async def api_system_trim_ram(req: Optional[TrimRamRequest] = Body(default=None)
         webview_memory.set_low_memory(req.low_memory, trim=False)
     do_trim = True if req is None else bool(req.trim)
     stats = webview_memory.trim_process_tree() if do_trim else {"trimmed_processes": 0, "browser_pid": 0}
-    return {"ok": True, **stats}
+    return {"ok": True, "ram_mb": _get_process_ram_mb(), **stats}
 
 
 @app.post("/api/dj/analyze-local")
@@ -479,6 +510,7 @@ async def api_spotify_callback(
 
 @app.post("/api/spotify/disconnect")
 async def api_spotify_disconnect() -> dict[str, Any]:
+    await librespot_engine.reset_auth()
     spotify_session.disconnect()
     return {"ok": True}
 
@@ -540,6 +572,44 @@ async def api_spotify_like(req: SpotifyLikeRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/spotify/like/check")
+async def api_spotify_like_check(track_id: str = Query(..., min_length=1)) -> dict[str, Any]:
+    try:
+        return {"liked": await spotify_session.check_liked(track_id)}
+    except Exception:
+        return {"liked": False}
+
+
+@app.get("/api/spotify/search/playlists")
+async def api_spotify_search_playlists_more(
+    q: str = Query(..., min_length=1),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    try:
+        return await spotify_session.search_playlists_more(q, offset=offset)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/artist/{artist_id}")
+async def api_spotify_artist_detail(artist_id: str) -> dict[str, Any]:
+    try:
+        return await spotify_session.get_artist_full(artist_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/artist/{artist_id}/discography")
+async def api_spotify_artist_discography_more(
+    artist_id: str,
+    album_offset: int = Query(8, ge=0),
+) -> dict[str, Any]:
+    try:
+        return await spotify_session.get_artist_discography_more(artist_id, album_offset=album_offset)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/spotify/play")
 async def api_spotify_play(req: SpotifyPlayRequest) -> dict[str, Any]:
     try:
@@ -579,8 +649,60 @@ async def api_spotify_devices() -> dict[str, Any]:
 
 @app.get("/api/spotify/queue")
 async def api_spotify_queue() -> dict[str, Any]:
+    if librespot_engine.is_running():
+        local_q = await librespot_engine.get_queue()
+        if local_q:
+            return {"queue": local_q}
     try:
         return await spotify_session.get_queue()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/librespot/status")
+async def api_librespot_status() -> dict[str, Any]:
+    return await librespot_engine.get_status()
+
+
+@app.post("/api/spotify/librespot/start")
+async def api_librespot_start(req: Optional[LibrespotStartRequest] = Body(default=None)) -> dict[str, Any]:
+    try:
+        open_br = bool(req.open_browser) if req is not None else False
+        return await librespot_engine.start(open_pair_browser=open_br)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/librespot/stop")
+async def api_librespot_stop() -> dict[str, Any]:
+    return await librespot_engine.stop()
+
+
+@app.post("/api/spotify/librespot/play")
+async def api_librespot_play(req: SpotifyPlayRequest) -> dict[str, Any]:
+    try:
+        return await librespot_engine.play(
+            uris=req.uris or None,
+            context_uri=req.context_uri,
+            offset_uri=req.offset_uri,
+            spotify_web_session=spotify_session,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/librespot/command")
+async def api_librespot_command(req: LibrespotCommandRequest) -> dict[str, Any]:
+    try:
+        return await librespot_engine.command(req.action, req.value)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/librespot/api-key")
+async def api_librespot_save_key(req: SoloistApiKeyRequest) -> dict[str, Any]:
+    try:
+        return await librespot_engine.set_api_key(req.api_key)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -960,8 +1082,53 @@ async def api_clear_jobs() -> dict[str, Any]:
 
 
 @app.get("/api/history")
-async def api_history() -> dict[str, Any]:
+async def api_history(scan: bool = Query(False)) -> dict[str, Any]:
     items = load_history()
+    if scan:
+        out_dir = Path(load_settings()["output_dir"])
+        if out_dir.exists():
+            known = {str(Path(it["file_path"])).lower() for it in items if it.get("file_path")}
+            disk_files = sorted(
+                [
+                    p for p in out_dir.rglob("*")
+                    if p.is_file()
+                    and p.suffix.lower() in MEDIA_EXTS
+                    and not p.name.startswith(".tmp_")
+                    and "stems_cache" not in {pt.lower() for pt in p.parts}
+                    and "staged_inputs" not in {pt.lower() for pt in p.parts}
+                ],
+                key=lambda x: x.stat().st_mtime,
+                reverse=True,
+            )
+            for fp in disk_files[:200]:
+                norm_p = str(fp).lower()
+                if norm_p in known:
+                    continue
+                meta, cov = await asyncio.to_thread(extract_existing_metadata_and_cover, fp)
+                if cov and len(_COVER_MEM_CACHE) < 200:
+                    _COVER_MEM_CACHE[str(fp)] = cov
+                is_stem = "stems" in {pt.lower() for pt in fp.parts}
+                ext_up = fp.suffix.lstrip(".").upper()
+                entry = {
+                    "id": f"scan_{int(fp.stat().st_mtime)}_{fp.stem[:12]}",
+                    "title": meta.get("title") or fp.stem,
+                    "artist": meta.get("artist") or (fp.parent.name if fp.parent != out_dir else ""),
+                    "album": meta.get("album") or "",
+                    "platform": "stems" if is_stem else "local",
+                    "mode": "video" if fp.suffix.lower() in VIDEO_EXTS else "audio",
+                    "format": ext_up,
+                    "quality": "Lossless" if ext_up in ("FLAC", "WAV") else ("Video" if fp.suffix.lower() in VIDEO_EXTS else "Hi-Fi"),
+                    "thumbnail": f"/api/local/cover?path={fp}" if cov else "",
+                    "file_path": str(fp),
+                    "file_name": fp.name,
+                    "artwork_file_path": "",
+                    "file_size_mb": round(fp.stat().st_size / (1024 * 1024), 2),
+                    "timestamp": fp.stat().st_mtime,
+                }
+                append_history(entry)
+                known.add(norm_p)
+            items = load_history()
+
     for it in items:
         fp = it.get("file_path")
         it["exists"] = bool(fp and Path(fp).exists())
@@ -1709,9 +1876,9 @@ async def websocket_endpoint(ws: WebSocket):
         await ws.send_json({"type": "snapshot", "jobs": snapshot, "stem_jobs": stem_snap})
         while True:
             msg = await q.get()
-            if isinstance(msg, dict) and msg.get("type") in ("stem_update", "app_update", "media_command"):
+            if isinstance(msg, dict) and msg.get("type") in ("stem_update", "app_update", "media_command", "window_state"):
                 await ws.send_json(msg)
-            else:
+            elif isinstance(msg, dict) and msg.get("id") and msg.get("status"):
                 await ws.send_json({"type": "job_update", "job": msg})
     except WebSocketDisconnect:
         pass

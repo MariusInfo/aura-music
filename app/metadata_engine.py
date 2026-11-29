@@ -244,6 +244,310 @@ async def enrich_from_deezer(
     return {}
 
 
+_LYRICS_CACHE: dict[str, dict[str, str]] = {}
+_LRC_TS_RE = re.compile(r"\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]")
+_LRC_CREDIT_RE = re.compile(
+    r"^\s*(?:作词|作曲|编曲|制作人|混音|母带|录音|和声|吉他|贝斯|鼓|弦乐|监制|出品|词|曲|Lyricist|Composer|Arranger|Producer|Mixed by|Mastered by)\s*[:：]",
+    re.IGNORECASE,
+)
+_NOISE_BRACKETS_RE = re.compile(
+    r"\s*[\(\[\{][^)\]\}]*?(?:feat\.?|ft\.?|with\s|from\s|official|video|audio|visualizer|lyric|remaster|hd|4k|hq|live\sat|version|edit)[^)\]\}]*?[\)\]\}]",
+    re.IGNORECASE,
+)
+_VARIANT_WORDS = ("remix", "slowed", "sped up", "nightcore", "instrumental", "karaoke", "live", "8d", "cover", "acoustic")
+
+
+def _has_synced_timestamps(lrc_text: str) -> bool:
+    if not lrc_text:
+        return False
+    return len(_LRC_TS_RE.findall(lrc_text)) >= 3
+
+
+def _normalize_and_clean_lrc(lrc_text: str) -> str:
+    if not lrc_text:
+        return ""
+    cleaned_lines: list[str] = []
+    for raw_ln in lrc_text.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        # Skip metadata tags like [ti:...], [ar:...], [al:...], [by:...], [offset:...]
+        if re.match(r"^\[(?:ti|ar|al|by|offset|re|ve|length):", ln, re.IGNORECASE):
+            continue
+        matches = list(_LRC_TS_RE.finditer(ln))
+        if not matches:
+            continue
+        lyric_body = _LRC_TS_RE.sub("", ln).strip()
+        if not lyric_body or _LRC_CREDIT_RE.search(lyric_body):
+            continue
+        # Normalize [mm:ss:xx] -> [mm:ss.xx] for universal compatibility
+        norm_tags = []
+        for m in matches:
+            mm = int(m.group(1))
+            ss = int(m.group(2))
+            frac = m.group(3)
+            if frac:
+                ms2 = frac[:2].ljust(2, "0")
+                norm_tags.append(f"[{mm:02d}:{ss:02d}.{ms2}]")
+            else:
+                norm_tags.append(f"[{mm:02d}:{ss:02d}.00]")
+        cleaned_lines.append("".join(norm_tags) + lyric_body)
+    return "\n".join(cleaned_lines)
+
+
+def _lrc_to_plain(lrc_text: str) -> str:
+    lines: list[str] = []
+    for raw_ln in (lrc_text or "").splitlines():
+        txt = _LRC_TS_RE.sub("", raw_ln).strip()
+        if txt and not _LRC_CREDIT_RE.search(txt) and not txt.startswith("["):
+            lines.append(txt)
+    return "\n".join(lines)
+
+
+def _norm_tokens(s: str) -> str:
+    s = (s or "").lower()
+    s = re.sub(r"[^\w\s]", " ", s, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _clean_artist_and_title(artist: str, title: str) -> tuple[str, str, str]:
+    raw_title = (title or "").strip()
+    raw_artist = (artist or "").strip()
+    raw_artist = re.sub(r"\s*-\s*Topic$", "", raw_artist, flags=re.IGNORECASE).strip()
+
+    # If title looks like "Artist - Track" and artist is missing or a YouTube channel
+    if " - " in raw_title and (not raw_artist or "vevo" in raw_artist.lower()):
+        left, right = raw_title.split(" - ", 1)
+        if not raw_artist or "vevo" in raw_artist.lower():
+            raw_artist = left.strip()
+        raw_title = right.strip()
+
+    primary_artist = re.split(r",|&|;|/|\bfeat\.?\b|\bft\.?\b|\bx\b", raw_artist, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+
+    clean_title = _NOISE_BRACKETS_RE.sub("", raw_title).strip()
+    clean_title = re.sub(r"\s+(?:feat\.?|ft\.?)\s+.*$", "", clean_title, flags=re.IGNORECASE).strip()
+    clean_title = re.sub(r"\s+-\s+(?:Remastered|From\s|Single|Radio\sEdit).*$", "", clean_title, flags=re.IGNORECASE).strip()
+    if not clean_title:
+        clean_title = raw_title
+    return primary_artist, clean_title, raw_title
+
+
+def _score_lyrics_match(
+    cand_title: str,
+    cand_artist: str,
+    cand_dur: float,
+    has_synced: bool,
+    target_clean_title: str,
+    target_raw_title: str,
+    target_artist: str,
+    target_dur: Optional[int],
+) -> float:
+    score = 1000.0 if has_synced else 0.0
+    nt_cand = _norm_tokens(cand_title)
+    nt_target = _norm_tokens(target_clean_title)
+    nt_raw = _norm_tokens(target_raw_title)
+
+    if nt_cand == nt_target or nt_cand == nt_raw:
+        score += 340.0
+    elif nt_target and (nt_target in nt_cand or nt_cand in nt_target):
+        score += 200.0
+    else:
+        t_words = set(nt_target.split())
+        c_words = set(nt_cand.split())
+        if t_words:
+            overlap = len(t_words & c_words) / len(t_words)
+            score += overlap * 180.0 - (1.0 - overlap) * 220.0
+
+    # Penalize unwanted variants (remix, slowed, live, karaoke) if original song isn't that variant
+    raw_low = f"{target_raw_title} {target_artist}".lower()
+    cand_low = f"{cand_title} {cand_artist}".lower()
+    for vw in _VARIANT_WORDS:
+        if vw in cand_low and vw not in raw_low:
+            score -= 380.0
+
+    na_target = _norm_tokens(target_artist)
+    na_cand = _norm_tokens(cand_artist)
+    if na_target and na_cand:
+        if na_target in na_cand or na_cand in na_target:
+            score += 260.0
+        else:
+            a_words = set(na_target.split())
+            ca_words = set(na_cand.split())
+            if a_words & ca_words:
+                score += 130.0
+            else:
+                score -= 140.0
+
+    if target_dur and target_dur > 15 and cand_dur and cand_dur > 15:
+        diff = abs(float(cand_dur) - float(target_dur))
+        if diff <= 2.5:
+            score += 260.0
+        elif diff <= 5.5:
+            score += 180.0
+        elif diff <= 11.0:
+            score += 65.0
+        elif diff > 20.0:
+            score -= min(450.0, diff * 10.0)
+
+    return score
+
+
+async def _search_lrclib_candidates(
+    client: httpx.AsyncClient,
+    primary_artist: str,
+    clean_title: str,
+    raw_title: str,
+    album: str,
+    duration: Optional[int],
+) -> tuple[str, str]:
+    all_items: list[dict[str, Any]] = []
+
+    # 1. Exact /api/get when artist + duration exist
+    if primary_artist and clean_title and duration and duration > 15:
+        try:
+            g_params: dict[str, Any] = {
+                "artist_name": primary_artist,
+                "track_name": clean_title,
+                "duration": int(duration),
+            }
+            if album:
+                g_params["album_name"] = album
+            gr = await client.get("https://lrclib.net/api/get", params=g_params, timeout=4.2)
+            if gr.status_code == 200:
+                gd = gr.json()
+                if isinstance(gd, dict) and (gd.get("syncedLyrics") or gd.get("plainLyrics")):
+                    all_items.append(gd)
+        except Exception:
+            pass
+
+    # 2. Structured /api/search with cleaned title
+    queries: list[dict[str, Any]] = []
+    if primary_artist:
+        queries.append({"track_name": clean_title, "artist_name": primary_artist})
+    queries.append({"q": f"{primary_artist} {clean_title}".strip()})
+    if clean_title.lower() != raw_title.lower() and primary_artist:
+        queries.append({"track_name": raw_title, "artist_name": primary_artist})
+
+    for qp in queries:
+        # Stop early if we already found a high-confidence synced match!
+        if any(_has_synced_timestamps(it.get("syncedLyrics") or "") for it in all_items):
+            break
+        try:
+            resp = await client.get("https://lrclib.net/api/search", params=qp, timeout=4.8)
+            if resp.status_code == 200:
+                arr = resp.json()
+                if isinstance(arr, list):
+                    all_items.extend(arr)
+        except Exception:
+            continue
+
+    if not all_items:
+        return "", ""
+
+    best_synced = ""
+    best_synced_score = -9999.0
+    best_plain = ""
+    best_plain_score = -9999.0
+
+    for it in all_items:
+        raw_sync = it.get("syncedLyrics") or ""
+        norm_sync = _normalize_and_clean_lrc(raw_sync) if _has_synced_timestamps(raw_sync) else ""
+        has_sync = _has_synced_timestamps(norm_sync)
+        sc = _score_lyrics_match(
+            cand_title=str(it.get("trackName") or it.get("name") or ""),
+            cand_artist=str(it.get("artistName") or ""),
+            cand_dur=float(it.get("duration") or 0),
+            has_synced=has_sync,
+            target_clean_title=clean_title,
+            target_raw_title=raw_title,
+            target_artist=primary_artist,
+            target_dur=duration,
+        )
+        if has_sync and sc > best_synced_score:
+            best_synced_score = sc
+            best_synced = norm_sync
+        plain_txt = (it.get("plainLyrics") or "").strip() or (_lrc_to_plain(norm_sync) if norm_sync else "")
+        if plain_txt and sc > best_plain_score:
+            best_plain_score = sc
+            best_plain = plain_txt
+
+    if best_synced and best_synced_score >= 1120.0:
+        return best_synced, best_plain or _lrc_to_plain(best_synced)
+    return "", best_plain if best_plain_score >= 120.0 else ""
+
+
+async def _search_netease_synced_lrc(
+    client: httpx.AsyncClient,
+    primary_artist: str,
+    clean_title: str,
+    raw_title: str,
+    duration: Optional[int],
+) -> tuple[str, str]:
+    kw = f"{primary_artist} {clean_title}".strip()
+    if not kw:
+        return "", ""
+    ne_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://music.163.com/",
+    }
+    try:
+        r = await client.post(
+            "https://music.163.com/api/cloudsearch/pc",
+            data={"s": kw, "type": 1, "limit": 8, "offset": 0},
+            headers=ne_headers,
+            timeout=5.2,
+        )
+        if r.status_code != 200:
+            return "", ""
+        songs = ((r.json().get("result") or {}).get("songs")) or []
+        if not isinstance(songs, list) or not songs:
+            return "", ""
+
+        scored_songs: list[tuple[float, dict[str, Any]]] = []
+        for sg in songs:
+            sg_title = str(sg.get("name") or "")
+            ar_list = sg.get("ar") or sg.get("artists") or []
+            sg_artist = ", ".join(str(a.get("name") or "") for a in ar_list if isinstance(a, dict))
+            sg_dur = float(sg.get("dt") or sg.get("duration") or 0) / 1000.0
+            sc = _score_lyrics_match(
+                cand_title=sg_title,
+                cand_artist=sg_artist,
+                cand_dur=sg_dur,
+                has_synced=True,
+                target_clean_title=clean_title,
+                target_raw_title=raw_title,
+                target_artist=primary_artist,
+                target_dur=duration,
+            )
+            if sc >= 1120.0 and sg.get("id"):
+                scored_songs.append((sc, sg))
+
+        scored_songs.sort(key=lambda x: x[0], reverse=True)
+        best_plain_fallback = ""
+
+        for _, sg in scored_songs[:3]:
+            sid = sg["id"]
+            lr = await client.get(
+                f"https://music.163.com/api/song/lyric?os=pc&id={sid}&lv=-1&kv=-1",
+                headers=ne_headers,
+                timeout=4.5,
+            )
+            if lr.status_code != 200:
+                continue
+            raw_lrc = ((lr.json().get("lrc") or {}).get("lyric")) or ""
+            if not raw_lrc:
+                continue
+            norm_sync = _normalize_and_clean_lrc(raw_lrc)
+            if _has_synced_timestamps(norm_sync):
+                return norm_sync, _lrc_to_plain(norm_sync)
+            if not best_plain_fallback:
+                best_plain_fallback = _lrc_to_plain(raw_lrc)
+
+        return "", best_plain_fallback
+    except Exception:
+        return "", ""
+
+
 async def fetch_lyrics(
     client: httpx.AsyncClient,
     artist: str,
@@ -252,29 +556,42 @@ async def fetch_lyrics(
     duration: Optional[int] = None,
 ) -> dict[str, str]:
     if not title:
-        return {"plain": "", "synced": ""}
-    primary_artist = re.split(r",|&|feat\.?|ft\.?", artist or "", maxsplit=1, flags=re.IGNORECASE)[0].strip()
-    try:
-        params: dict[str, Any] = {"track_name": title}
-        if primary_artist:
-            params["artist_name"] = primary_artist
-        resp = await client.get("https://lrclib.net/api/search", params=params, timeout=5.5)
-        if resp.status_code == 200:
-            items = resp.json()
-            if isinstance(items, list) and items:
-                best = items[0]
-                if duration:
-                    best = min(
-                        items,
-                        key=lambda x: abs((x.get("duration") or duration) - duration),
-                    )
-                return {
-                    "plain": best.get("plainLyrics") or "",
-                    "synced": best.get("syncedLyrics") or "",
-                }
-    except Exception:
-        pass
-    return {"plain": "", "synced": ""}
+        return {"plain": "", "synced": "", "source": ""}
+
+    primary_artist, clean_title, raw_title = _clean_artist_and_title(artist, title)
+    dur_bucket = int(round((duration or 0) / 3.0) * 3) if duration else 0
+    cache_key = f"{_norm_tokens(primary_artist)}|{_norm_tokens(clean_title)}|{dur_bucket}"
+    cached = _LYRICS_CACHE.get(cache_key)
+    if cached and (cached.get("synced") or cached.get("plain")):
+        return cached
+
+    # Stage 1: LRCLIB (Exact + Cleaned + Fuzzy, strictly preferring real synced .lrc!)
+    lrc_synced, lrc_plain = await _search_lrclib_candidates(
+        client, primary_artist, clean_title, raw_title, album, duration
+    )
+    if lrc_synced:
+        out = {"plain": lrc_plain or _lrc_to_plain(lrc_synced), "synced": lrc_synced, "source": "LRCLIB"}
+        if len(_LYRICS_CACHE) > 400:
+            _LYRICS_CACHE.clear()
+        _LYRICS_CACHE[cache_key] = out
+        return out
+
+    # Stage 2: NetEase Cloud Music LRC API (Real millisecond-synced Karaoke database)
+    ne_synced, ne_plain = await _search_netease_synced_lrc(
+        client, primary_artist, clean_title, raw_title, duration
+    )
+    if ne_synced:
+        out = {"plain": lrc_plain or ne_plain or _lrc_to_plain(ne_synced), "synced": ne_synced, "source": "NetEase LRC"}
+        if len(_LYRICS_CACHE) > 400:
+            _LYRICS_CACHE.clear()
+        _LYRICS_CACHE[cache_key] = out
+        return out
+
+    final_plain = lrc_plain or ne_plain or ""
+    out = {"plain": final_plain, "synced": "", "source": "Text" if final_plain else ""}
+    if final_plain:
+        _LYRICS_CACHE[cache_key] = out
+    return out
 
 
 _SPOTIFY_COVER_CACHE: dict[str, str] = {}
