@@ -7348,6 +7348,11 @@ body.eco-ram-mode .spw-holo-card::after { display: none; }
   border: 1px solid rgba(16, 185, 129, 0.38);
   color: #a7f3d0;
 }
+.cloud-alert.info {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  color: #bae6fd;
+}
 
 .cloud-card {
   padding: 15px 16px;

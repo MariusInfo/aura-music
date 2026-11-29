@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ro" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Autentificare Google — Aura Music Cloud</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background:
+        radial-gradient(620px 420px at 20% 15%, rgba(14, 165, 233, 0.22), transparent 60%),
+        radial-gradient(560px 420px at 85% 85%, rgba(16, 185, 129, 0.18), transparent 60%),
+        #070a12;
+      color: #f8fafc;
+    }
+    .card {
+      width: min(440px, 100%);
+      padding: 32px 28px;
+      border-radius: 22px;
+      background: rgba(15, 21, 35, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(18px);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+    .orb {
+      width: 58px;
+      height: 58px;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.25), rgba(16, 185, 129, 0.25));
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      color: #38bdf8;
+    }
+    .kicker {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #38bdf8;
+    }
+    h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+    p { font-size: 13.5px; color: #94a3b8; line-height: 1.55; max-width: 350px; }
+    .google-btn {
+      width: 100%;
+      height: 46px;
+      border: none;
+      border-radius: 12px;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: inherit;
+      font-size: 14.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.18s ease, opacity 0.15s ease;
+    }
+    .google-btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 12px 28px rgba(255, 255, 255, 0.2);
+    }
+    .google-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .status {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.45;
+      display: none;
+    }
+    .status.show { display: block; }
+    .status.info { background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #bae6fd; }
+    .status.ok { background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.4); color: #a7f3d0; }
+    .status.err { background: rgba(244, 63, 94, 0.15); border: 1px solid rgba(244, 63, 94, 0.38); color: #fecdd3; }
+    .foot { font-size: 11.5px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="orb">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+      </svg>
+    </div>
+    <div class="kicker">AURA MUSIC CLOUD</div>
+    <h1>Conectare cu Google</h1>
+    <p id="leadText">Apasă butonul de mai jos pentru a alege contul tău Google și a-l sincroniza automat cu aplicația <strong>Aura Music</strong>.</p>
+
+    <div id="statusBox" class="status"></div>
+
+    <button type="button" id="btnGoogleGo" class="google-btn">
+      <svg width="18" height="18" viewBox="0 0 24 24">
+        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+      </svg>
+      <span>Continuă cu Google</span>
+    </button>
+
+    <div class="foot">Transfer securizat local (127.0.0.1) către aplicația desktop Aura Music.</div>
+  </main>
+
+  <script src="./firebase_config.js?v=3.8.3"></script>
+  <script type="module">
+    const FB_CDN = "https://www.gstatic.com/firebasejs/11.6.0";
+    const params = new URLSearchParams(location.search);
+    const state = params.get("state") || "";
+    const btn = document.getElementById("btnGoogleGo");
+    const statusBox = document.getElementById("statusBox");
+    const leadText = document.getElementById("leadText");
+
+    function setStatus(msg, kind = "info") {
+      if (!msg) {
+        statusBox.className = "status";
+        statusBox.textContent = "";
+        return;
+      }
+      statusBox.className = `status show ${kind}`;
+      statusBox.textContent = msg;
+    }
+
+    async function loadConfig() {
+      let cfg = window.AURA_DEFAULT_FIREBASE_CONFIG;
+      try {
+        const r = await fetch("/api/db/status");
+        if (r.ok) {
+          const d = await r.json();
+          if (d?.firebase_config?.apiKey && d?.firebase_config?.projectId) {
+            cfg = d.firebase_config;
+          }
+        }
+      } catch (_) {}
+      if (!cfg || !cfg.apiKey || !cfg.projectId || !cfg.appId) {
+        throw new Error("Configurația Firebase lipsește din Aura Music.");
+      }
+      return cfg;
+    }
+
+    if (!state) {
+      btn.disabled = true;
+      setStatus("Link invalid (lipsește parametrul state). Pornește autentificarea din Aura Music.", "err");
+    } else {
+      let fbReady = null;
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        setStatus("Se deschide fereastra Google Sign-In...", "info");
+        try {
+          if (!fbReady) {
+            const cfg = await loadConfig();
+            const [appMod, authMod] = await Promise.all([
+              import(`${FB_CDN}/firebase-app.js`),
+              import(`${FB_CDN}/firebase-auth.js`),
+            ]);
+            const app = appMod.getApps().find((a) => a.name === "aura_handoff") || appMod.initializeApp(cfg, "aura_handoff");
+            const auth = authMod.getAuth(app);
+            fbReady = { auth, authMod };
+          }
+
+          const { auth, authMod } = fbReady;
+          const provider = new authMod.GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: "select_account" });
+          const result = await authMod.signInWithPopup(auth, provider);
+          const cred = authMod.GoogleAuthProvider.credentialFromResult(result);
+          const idToken = cred?.idToken || result?._tokenResponse?.oauthIdToken || "";
+          const accessToken = cred?.accessToken || result?._tokenResponse?.oauthAccessToken || "";
+
+          if (!idToken && !accessToken) {
+            throw new Error("Google nu a returnat token-ul de autentificare. Încearcă din nou.");
+          }
+
+          setStatus("Se trimite sesiunea securizată către Aura Music...", "info");
+          const resp = await fetch("/api/db/google-auth/complete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ state, id_token: idToken, access_token: accessToken }),
+          });
+          if (!resp.ok) {
+            const errD = await resp.json().catch(() => ({}));
+            throw new Error(errD.detail || "Sesiunea a expirat. Încearcă din nou din aplicație.");
+          }
+
+          try { await authMod.signOut(auth); } catch (_) {}
+
+          const name = result.user?.displayName || result.user?.email || "Google";
+          leadText.textContent = `Conectat ca ${name}! Te poți întoarce acum în fereastra Aura Music.`;
+          setStatus("✓ Conectat cu succes! Poți închide această filă.", "ok");
+          btn.style.display = "none";
+          setTimeout(() => { try { window.close(); } catch (_) {} }, 1800);
+        } catch (err) {
+          const code = String(err?.code || "");
+          let msg = String(err?.message || "Eroare la conectarea cu Google.");
+          if (code === "auth/popup-closed-by-user") {
+            msg = "Ai închis fereastra Google înainte de finalizare. Apasă din nou butonul pentru a încerca.";
+          } else if (code === "auth/popup-blocked") {
+            msg = "Browserul a blocat fereastra pop-up. Permite pop-up-urile pentru 127.0.0.1 și apasă din nou.";
+          }
+          setStatus(msg, "err");
+          btn.disabled = false;
+        }
+      });
+    }
+  </script>
+</body>
+</html>

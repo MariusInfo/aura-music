@@ -5,9 +5,11 @@ import ctypes
 import gc
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import time
+import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -2572,6 +2574,81 @@ async def api_db_download_sqlite():
         filename="aura_music.db",
         media_type="application/x-sqlite3",
     )
+
+
+# ---- Desktop Google Sign-In Browser Bridge (Bypass pywebview popup blocker) ----
+_GOOGLE_AUTH_SESSIONS: dict[str, dict[str, Any]] = {}
+
+
+def _prune_google_auth_sessions() -> None:
+    now = time.time()
+    stale = [k for k, v in _GOOGLE_AUTH_SESSIONS.items() if now - float(v.get("created_at") or 0) > 300]
+    for k in stale:
+        _GOOGLE_AUTH_SESSIONS.pop(k, None)
+
+
+class GoogleAuthCompleteRequest(BaseModel):
+    state: str
+    id_token: str = ""
+    access_token: str = ""
+    error: str = ""
+
+
+@app.post("/api/db/google-auth/start")
+async def api_db_google_auth_start(request: Request) -> dict[str, Any]:
+    _prune_google_auth_sessions()
+    state = secrets.token_urlsafe(24)
+    _GOOGLE_AUTH_SESSIONS[state] = {
+        "status": "pending",
+        "created_at": time.time(),
+        "id_token": "",
+        "access_token": "",
+        "error": "",
+    }
+    port = request.url.port or 8765
+    auth_url = f"http://127.0.0.1:{port}/google-auth.html?state={state}"
+    try:
+        await asyncio.to_thread(webbrowser.open, auth_url)
+    except Exception:
+        pass
+    return {"ok": True, "state": state, "auth_url": auth_url}
+
+
+@app.post("/api/db/google-auth/complete")
+async def api_db_google_auth_complete(req: GoogleAuthCompleteRequest) -> dict[str, Any]:
+    _prune_google_auth_sessions()
+    sess = _GOOGLE_AUTH_SESSIONS.get(req.state)
+    if not sess:
+        raise HTTPException(status_code=400, detail="Sesiune Google Sign-In invalidă sau expirată.")
+    if req.error:
+        sess["status"] = "error"
+        sess["error"] = req.error[:300]
+    elif req.id_token or req.access_token:
+        sess["status"] = "done"
+        sess["id_token"] = req.id_token
+        sess["access_token"] = req.access_token
+    else:
+        sess["status"] = "error"
+        sess["error"] = "Token Google lipsă din răspunsul de autentificare."
+    return {"ok": True}
+
+
+@app.get("/api/db/google-auth/poll")
+async def api_db_google_auth_poll(state: str = Query(...)) -> dict[str, Any]:
+    _prune_google_auth_sessions()
+    sess = _GOOGLE_AUTH_SESSIONS.get(state)
+    if not sess:
+        return {"status": "expired"}
+    st = sess.get("status", "pending")
+    if st in ("done", "error"):
+        popped = _GOOGLE_AUTH_SESSIONS.pop(state, sess)
+        return {
+            "status": st,
+            "id_token": popped.get("id_token", ""),
+            "access_token": popped.get("access_token", ""),
+            "error": popped.get("error", ""),
+        }
+    return {"status": "pending"}
 
 
 @app.websocket("/ws")

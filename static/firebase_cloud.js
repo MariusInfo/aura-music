@@ -23,6 +23,7 @@ const cloudState = {
   syncInFlight: false,
   authTab: "login", // "login" | "register" | "reset"
   pollTimer: null,
+  googlePollTimer: null,
   existingProfileCreatedAt: null,
 };
 
@@ -337,6 +338,8 @@ async function handleFirebaseAuthState(user) {
   setAuthAlert("");
 
   if (user) {
+    stopGoogleBrowserPolling();
+    if ($("btnCloudGoogleSignIn")) $("btnCloudGoogleSignIn").disabled = false;
     const isGoogle = (user.providerData || []).some((pd) => pd.providerId === "google.com");
     const provider = isGoogle ? "google" : "email";
     const displayName = user.displayName || (user.email ? user.email.split("@")[0] : "Aura User");
@@ -674,11 +677,88 @@ async function handleEmailAuthSubmit(e) {
   }
 }
 
+function isDesktopWebView() {
+  const isLocal = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+  return isLocal && (Boolean(window.pywebview) || document.body.classList.contains("is-frameless-desktop"));
+}
+
+function stopGoogleBrowserPolling() {
+  if (cloudState.googlePollTimer) {
+    clearInterval(cloudState.googlePollTimer);
+    cloudState.googlePollTimer = null;
+  }
+}
+
+async function startDesktopGoogleBrowserAuth() {
+  stopGoogleBrowserPolling();
+  const btn = $("btnCloudGoogleSignIn");
+  if (btn) btn.disabled = true;
+  setAuthAlert("Se deschide browserul (Chrome/Edge) pentru autentificarea Google...", "info");
+
+  try {
+    const startRes = await fetch("/api/db/google-auth/start", { method: "POST" });
+    if (!startRes.ok) {
+      throw new Error("Nu s-a putut porni autentificarea Google în browser.");
+    }
+    const { state } = await startRes.json();
+    setAuthAlert(
+      "Am deschis browserul tău implicit. Apasă «Continuă cu Google» acolo, iar Aura Music te va conecta automat!",
+      "info"
+    );
+
+    const startedAt = Date.now();
+    cloudState.googlePollTimer = setInterval(async () => {
+      if (Date.now() - startedAt > 240_000) {
+        stopGoogleBrowserPolling();
+        if (btn) btn.disabled = false;
+        setAuthAlert("Timpul pentru conectarea cu Google a expirat. Apasă din nou «Continuă cu Google».", "error");
+        return;
+      }
+      try {
+        const pr = await fetch(`/api/db/google-auth/poll?state=${encodeURIComponent(state)}`);
+        if (!pr.ok) return;
+        const pd = await pr.json();
+        if (pd.status === "pending") return;
+
+        stopGoogleBrowserPolling();
+        if (pd.status === "done" && (pd.id_token || pd.access_token)) {
+          setAuthAlert("Token Google primit! Se conectează contul tău Cloud...", "info");
+          const { auth, mods } = cloudState.fb;
+          const cred = mods.GoogleAuthProvider.credential(pd.id_token || null, pd.access_token || null);
+          await mods.signInWithCredential(auth, cred);
+          toast("Conectat cu Google în Aura Cloud ✓");
+        } else if (pd.status === "error") {
+          setAuthAlert(pd.error || "Autentificarea Google a fost anulată.", "error");
+        } else {
+          setAuthAlert("Sesiunea Google Sign-In a expirat. Încearcă din nou.", "error");
+        }
+        if (btn) btn.disabled = false;
+      } catch (pollErr) {
+        stopGoogleBrowserPolling();
+        if (btn) btn.disabled = false;
+        setAuthAlert(friendlyFirebaseError(pollErr), "error");
+      }
+    }, 900);
+  } catch (err) {
+    stopGoogleBrowserPolling();
+    if (btn) btn.disabled = false;
+    setAuthAlert(friendlyFirebaseError(err), "error");
+  }
+}
+
 async function handleGoogleSignIn() {
   if (!cloudState.fb) {
     setAuthAlert("Configurează mai întâi cheile Firebase din panoul de mai jos.");
     return;
   }
+
+  // Inside Aura Music Desktop (pywebview / Edge WebView2), popups are intercepted into Chrome.
+  // Use the seamless local system-browser handoff -> signInWithCredential flow!
+  if (isDesktopWebView()) {
+    await startDesktopGoogleBrowserAuth();
+    return;
+  }
+
   const btn = $("btnCloudGoogleSignIn");
   if (btn) btn.disabled = true;
   setAuthAlert("");
@@ -689,9 +769,14 @@ async function handleGoogleSignIn() {
     await mods.signInWithPopup(auth, provider);
     toast("Conectat cu Google în Aura Cloud ✓");
   } catch (err) {
+    const isLocal = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+    if (err?.code === "auth/popup-blocked" && isLocal) {
+      await startDesktopGoogleBrowserAuth();
+      return;
+    }
     setAuthAlert(friendlyFirebaseError(err), "error");
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn && !cloudState.googlePollTimer) btn.disabled = false;
   }
 }
 
