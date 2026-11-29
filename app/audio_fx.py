@@ -16,6 +16,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
+from .database import aura_db
 from .metadata_engine import embed_rich_metadata
 from .paths import BIN_DIR, ROOT_DIR, RUNTIME_DIR
 
@@ -403,6 +404,13 @@ def build_ffmpeg_fx_args(
 
 
 def load_custom_fx_presets() -> list[dict[str, Any]]:
+    try:
+        aura_db.migrate_legacy_json_if_needed()
+        db_items = aura_db.load_fx_presets()
+        if db_items:
+            return db_items
+    except Exception:
+        pass
     if CUSTOM_PRESETS_FILE.exists():
         try:
             items = json.loads(CUSTOM_PRESETS_FILE.read_text(encoding="utf-8"))
@@ -423,15 +431,19 @@ def save_custom_fx_preset(name: str, fx_raw: dict[str, Any]) -> list[dict[str, A
     # Replace if same name exists
     presets = [p for p in presets if p.get("name", "").lower() != clean_name.lower()]
     presets.append({"id": preset_id, "name": clean_name, "fx": norm})
-    CUSTOM_PRESETS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    CUSTOM_PRESETS_FILE.write_text(json.dumps(presets, indent=2, ensure_ascii=False), encoding="utf-8")
+    try:
+        aura_db.save_fx_presets(presets)
+    except Exception:
+        pass
     return presets
 
 
 def delete_custom_fx_preset(preset_id: str) -> list[dict[str, Any]]:
     presets = [p for p in load_custom_fx_presets() if p.get("id") != preset_id]
-    CUSTOM_PRESETS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    CUSTOM_PRESETS_FILE.write_text(json.dumps(presets, indent=2, ensure_ascii=False), encoding="utf-8")
+    try:
+        aura_db.save_fx_presets(presets)
+    except Exception:
+        pass
     return presets
 
 

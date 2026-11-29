@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.1.5" />
+  <link rel="stylesheet" href="./styles.css?v=3.8.1" />
 </head>
 <body class="is-frameless-desktop">
   <canvas id="auroraCanvas"></canvas>
@@ -79,14 +79,31 @@
       </button>
     </div>
 
-    <!-- Right: FFmpeg GPU Status + Eco RAM Toggle + Window Controls -->
+    <!-- Right: Cloud Account + Achievements Hub Pill + Eco RAM Toggle + Window Controls -->
     <div class="tb-right">
-      <div class="tb-gpu-pill" id="topGpuPill">
-        <span class="tb-dot-emerald"></span>
-        <span class="tb-gpu-lbl">FFmpeg</span>
-        <span class="tb-sep-dot">•</span>
-        <span id="topGpuDevice" class="tb-gpu-mono">GPU Ready</span>
-      </div>
+      <button type="button" id="btnCloudAccount" class="tb-cloud-pill" data-sync="local" title="Cont Cloud Firebase &amp; Bază de Date Locală SQLite">
+        <span class="tb-cloud-ava-wrap">
+          <img id="topCloudAvatar" class="tb-cloud-avatar" src="" alt="" hidden />
+          <svg id="topCloudIco" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+          </svg>
+        </span>
+        <span class="tb-cloud-name" id="topCloudName">SQLite Local</span>
+        <span class="tb-cloud-dot st-local" id="topCloudDot"></span>
+      </button>
+
+      <button type="button" id="btnAchievementsTop" class="tb-ach-pill" data-tier="bronze" title="Realizări, XP, Misiuni Zilnice & Recompense (Ctrl+Shift+A)">
+        <span class="tb-ach-ico" aria-hidden="true">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
+          </svg>
+        </span>
+        <span class="tb-ach-lvl tnum" id="topAchLevel">LVL 1</span>
+        <span class="tb-ach-lbl">Realizări</span>
+        <span class="tb-ach-cnt tnum" id="topAchCount">0/120</span>
+        <span class="tb-ach-dot" id="topAchDot" hidden></span>
+        <span class="tb-ach-xp-track"><span class="tb-ach-xp-fill" id="topAchXpBar" style="width:0%"></span></span>
+      </button>
 
       <button type="button" id="btnEcoRamTop" class="tb-eco-pill" title="Comută modul Eco RAM (dezactivează blur-ul și eliberează memoria)">
         <svg class="ico-leaf" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -135,6 +152,10 @@
           <div class="nav-label brand-text-wrap">
             <div class="brand-name-row">
               <span class="brand-name">AURA MUSIC</span>
+            </div>
+            <div class="brand-badge-chip" id="brandEquippedBadge" hidden>
+              <span class="bbc-sym" id="brandBadgeSym">♪</span>
+              <span class="bbc-txt" id="brandBadgeTxt">Aura Listener</span>
             </div>
           </div>
         </div>
@@ -1373,6 +1394,11 @@
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                     <span>Caută pe Spotify</span>
                   </button>
+                  <button type="button" class="sp-nav-btn sp-nav-stats-btn" id="btnSpTabStats">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/></svg>
+                    <span>Raport &amp; Wrapped</span>
+                    <span class="sp-nav-new-pill">WEEKLY</span>
+                  </button>
                 </div>
               </div>
 
@@ -1448,7 +1474,7 @@
               <div class="sp-search-cards" id="spSearchCards" hidden></div>
 
               <!-- High-Contrast Tracklist Table -->
-              <div class="obsidian-table-card">
+              <div class="obsidian-table-card" id="spTrackTableCard">
                 <div class="sp-table-header">
                   <div class="center">#</div>
                   <div>Titlu</div>
@@ -1462,6 +1488,46 @@
 
               <div class="sp-load-more-row" id="spLoadMoreRow" hidden>
                 <button type="button" class="obsidian-sec-btn" id="btnSpLoadMoreLiked">Încarcă mai multe melodii apreciate</button>
+              </div>
+
+              <!-- =========================================================== -->
+              <!-- SPOTIFY-ONLY WEEKLY REPORT & MONTHLY WRAPPED WORKSPACE      -->
+              <!-- =========================================================== -->
+              <div class="sp-stats-workspace" id="spStatsWorkspace" hidden>
+                <div class="sp-stats-topbar">
+                  <div class="sp-stats-mode-seg" id="spStatsModeSeg">
+                    <button type="button" class="sp-sm-btn active" data-spstatmode="weekly" id="btnSpModeWeekly">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/></svg>
+                      <span>Raport Săptămânal</span>
+                    </button>
+                    <button type="button" class="sp-sm-btn wrapped-btn" data-spstatmode="wrapped" id="btnSpModeWrapped">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+                      <span>Wrapped Lunar</span>
+                    </button>
+                  </div>
+
+                  <div class="sp-stats-controls">
+                    <select id="spStatsWeekSelect" class="aura-select sp-stats-sel" title="Alege săptămâna"></select>
+                    <select id="spStatsMonthSelect" class="aura-select sp-stats-sel" title="Alege luna" hidden></select>
+                    <button type="button" class="obsidian-pill-btn" id="btnSpStatsSync" title="Sincronizează istoricul recent din contul tău Spotify (telefon + desktop)">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                      <span>Sincronizează</span>
+                    </button>
+                    <button type="button" class="sp-play-all-btn sp-stats-play-btn" id="btnSpStatsPlayMix">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      <span>Redă Top-ul</span>
+                    </button>
+                    <button type="button" class="obsidian-pill-btn strong" id="btnSpStatsSharePng" title="Salvează imagine PNG tip Spotify Share Card">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                      <span>Card PNG</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Dynamic Content Host (Weekly Mobile Report OR Monthly Wrapped Dashboard) -->
+                <div class="sp-stats-body" id="spStatsBody">
+                  <div class="empty-box">Se sincronizează statisticile tale Spotify...</div>
+                </div>
               </div>
             </div>
 
@@ -2408,7 +2474,7 @@
           <label>Versiune &amp; Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Music v2.2.0</strong>
+              <strong id="settingsAppVersion">Aura Music v2.3.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">
@@ -2424,12 +2490,466 @@
     </div>
   </div>
 
+  <!-- ===================================================================== -->
+  <!-- ACHIEVEMENTS & MASTERY HUB MODAL (Full 5-Tab Trophy / XP / Quests)    -->
+  <!-- ===================================================================== -->
+  <div class="modal-overlay ach-modal-overlay" id="achievementsModal" hidden>
+    <div class="modal-window ach-modal-win glass-popover animate-pop">
+      <!-- Top Hero Banner -->
+      <div class="ach-hero" id="achHeroBanner" data-tier="bronze">
+        <div class="ach-hero-glow"></div>
+        <div class="ach-hero-left">
+          <div class="ach-rank-shield" id="achRankShield">
+            <svg class="ach-shield-svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
+            </svg>
+            <span class="ach-shield-lvl tnum" id="achHeroLvlNum">1</span>
+          </div>
+          <div class="ach-hero-identity">
+            <div class="ach-hero-kicker-row">
+              <span class="ach-rank-pill" id="achHeroRankTitle">Novice Listener</span>
+              <span class="ach-equipped-pill" id="achHeroBadgePill">♪ Aura Listener</span>
+              <span class="ach-streak-pill" id="achHeroStreakPill" title="Zile consecutive în Aura Music">🔥 1 zi</span>
+            </div>
+            <h3 class="ach-hero-title">Centru de Realizări &amp; Măiestrie</h3>
+            <div class="ach-xp-row">
+              <div class="ach-xp-track">
+                <div class="ach-xp-fill progress-shimmer" id="achHeroXpFill" style="width:0%"></div>
+              </div>
+              <span class="ach-xp-meta tnum" id="achHeroXpText">0 / 180 XP</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ach-hero-right">
+          <div class="ach-rarity-mini" id="achRarityMini"></div>
+          <div class="ach-ring-box" title="Progres total realizări">
+            <svg class="ach-ring-svg" viewBox="0 0 56 56">
+              <circle class="ach-ring-bg" cx="28" cy="28" r="23" />
+              <circle class="ach-ring-fg" id="achHeroRingFg" cx="28" cy="28" r="23" stroke-dasharray="144.51" stroke-dashoffset="144.51" />
+            </svg>
+            <div class="ach-ring-center">
+              <strong id="achHeroPct" class="tnum">0%</strong>
+              <span id="achHeroFrac" class="tnum">0/120</span>
+            </div>
+          </div>
+          <button type="button" class="tb-icon-btn ach-close-btn" id="btnCloseAchievements" title="Închide (ESC)">✕</button>
+        </div>
+      </div>
+
+      <!-- Showcase Strip (Up to 3 Pinned Favorite Trophies) -->
+      <div class="ach-showcase-strip" id="achShowcaseStrip" hidden></div>
+
+      <!-- 5 Navigation Sub-Tabs -->
+      <div class="ach-tabs-bar" id="achTabsBar">
+        <button type="button" class="ach-tab-btn active" data-achtab="trophies">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+          <span>Trofee</span>
+          <span class="ach-tab-badge tnum" id="achTabCntTrophies">0/120</span>
+        </button>
+        <button type="button" class="ach-tab-btn" data-achtab="daily">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>Misiuni Zilnice</span>
+          <span class="ach-tab-badge tnum" id="achTabCntDaily">0/3</span>
+        </button>
+        <button type="button" class="ach-tab-btn" data-achtab="rewards">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          <span>Recompense &amp; Teme</span>
+        </button>
+        <button type="button" class="ach-tab-btn" data-achtab="stats">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/></svg>
+          <span>Statistici Wrapped</span>
+        </button>
+        <button type="button" class="ach-tab-btn" data-achtab="settings">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          <span>Sunete &amp; Backup</span>
+        </button>
+      </div>
+
+      <!-- Dynamic Body -->
+      <div class="ach-modal-body custom-scroll" id="achModalBody">
+        <!-- TAB 1: TROPHIES -->
+        <div class="ach-pane" id="achPaneTrophies">
+          <div class="ach-controls-bar">
+            <div class="ach-search-wrap">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input type="text" id="achSearchInput" class="obsidian-inp with-ico" placeholder="Caută realizare..." />
+            </div>
+            <div class="ach-status-pills" id="achStatusPills">
+              <button type="button" class="ach-sp-btn active" data-achst="all">Toate</button>
+              <button type="button" class="ach-sp-btn" data-achst="unlocked">Deblocate</button>
+              <button type="button" class="ach-sp-btn" data-achst="progress">În Progres</button>
+              <button type="button" class="ach-sp-btn" data-achst="locked">Blocate</button>
+            </div>
+            <select id="achSortSelect" class="aura-select ach-sort-sel" title="Sortare">
+              <option value="default">Sortare: Implicită</option>
+              <option value="unlocked_first">Deblocate primele</option>
+              <option value="progress">Aproape de finalizare</option>
+              <option value="rarity_desc">Raritate (Mitic → Bronz)</option>
+              <option value="xp_desc">XP Maxim</option>
+            </select>
+          </div>
+          <div class="ach-cat-chips" id="achCatChips"></div>
+          <div class="ach-grid" id="achTrophiesGrid"></div>
+        </div>
+
+        <!-- TAB 2: DAILY QUESTS -->
+        <div class="ach-pane" id="achPaneDaily" hidden>
+          <div class="ach-daily-head">
+            <div>
+              <h4>Misiunile Zilei</h4>
+              <p>Completează obiectivele zilnice pentru bonus XP și progresează spre ranguri superioare.</p>
+            </div>
+            <div class="ach-daily-timer-pill">
+              <span>Resetare în</span>
+              <strong id="achDailyCountdown" class="tnum">--:--:--</strong>
+            </div>
+          </div>
+          <div class="ach-daily-list" id="achDailyQuestsList"></div>
+          <div class="ach-bonus-chest" id="achDailyBonusChest"></div>
+        </div>
+
+        <!-- TAB 3: REWARDS & THEMES -->
+        <div class="ach-pane" id="achPaneRewards" hidden>
+          <div class="ach-rew-section">
+            <div class="ach-rew-head">
+              <h4>Teme Globale Aura (Deblocabile)</h4>
+              <p>Echipează o temă exclusivă deblocată prin nivel sau realizări pentru a schimba iluminarea întregii aplicații.</p>
+            </div>
+            <div class="ach-themes-grid" id="achThemesGrid"></div>
+          </div>
+
+          <div class="ach-rew-section">
+            <div class="ach-rew-head">
+              <h4>Insigne &amp; Titluri de Profil</h4>
+              <p>Titlul echipat apare sub sigla AURA MUSIC în bara laterală și în profilul de realizări.</p>
+            </div>
+            <div class="ach-badges-grid" id="achBadgesGrid"></div>
+          </div>
+        </div>
+
+        <!-- TAB 4: WRAPPED STATS -->
+        <div class="ach-pane" id="achPaneStats" hidden>
+          <div class="ach-stats-kpis" id="achStatsKpis"></div>
+          <div class="ach-stats-2col">
+            <div class="ach-stat-panel">
+              <div class="ach-sp-head">
+                <h5>Activitate Ultimele 14 Zile</h5>
+                <span id="achHeatmapStreakLbl" class="tnum">Record: 1 zi</span>
+              </div>
+              <div class="ach-heatmap-grid" id="achHeatmapGrid"></div>
+            </div>
+            <div class="ach-stat-panel">
+              <div class="ach-sp-head">
+                <h5>Distribuție Formate &amp; Platforme</h5>
+                <span id="achPlatCountLbl" class="tnum">0 platforme</span>
+              </div>
+              <div class="ach-bars-stack" id="achFormatBars"></div>
+              <div class="ach-plat-chips" id="achPlatformChips"></div>
+            </div>
+          </div>
+          <div class="ach-stat-panel">
+            <div class="ach-sp-head">
+              <h5>Deblocări Recente</h5>
+              <span class="tnum" id="achRecentCountLbl">0 recente</span>
+            </div>
+            <div class="ach-timeline" id="achRecentTimeline"></div>
+          </div>
+        </div>
+
+        <!-- TAB 5: SOUNDS & BACKUP -->
+        <div class="ach-pane" id="achPaneSettings" hidden>
+          <div class="ach-set-grid">
+            <div class="ach-stat-panel">
+              <div class="ach-sp-head">
+                <h5>Notificări 3D &amp; Efecte</h5>
+              </div>
+              <div class="toggles-grid single-col-toggles">
+                <label class="sw-item">
+                  <span><strong>Banner 3D la deblocare:</strong> afișează notificarea animată sus</span>
+                  <input type="checkbox" id="achChkPopups" checked />
+                  <span class="sw-slider"></span>
+                </label>
+                <label class="sw-item">
+                  <span><strong>Confetti &amp; Particule:</strong> explozie festivă (dezactivată automat în Eco RAM)</span>
+                  <input type="checkbox" id="achChkConfetti" checked />
+                  <span class="sw-slider"></span>
+                </label>
+              </div>
+
+              <div class="ach-sound-picker">
+                <label>Sunet de Deblocare (Sintetizat Web Audio)</label>
+                <div class="ach-sound-row" id="achSoundBtns">
+                  <button type="button" class="ach-snd-btn active" data-sound="chime">Chime 3D</button>
+                  <button type="button" class="ach-snd-btn" data-sound="trophy">Trophy Shimmer</button>
+                  <button type="button" class="ach-snd-btn" data-sound="arcade">Arcade 8-Bit</button>
+                  <button type="button" class="ach-snd-btn" data-sound="synth">Synthwave</button>
+                  <button type="button" class="ach-snd-btn" data-sound="off">Mut</button>
+                </div>
+                <button type="button" class="obsidian-sec-btn ach-test-toast-btn" id="btnAchTestToast">
+                  Testează Notificarea 3D &amp; Sunetul
+                </button>
+              </div>
+            </div>
+
+            <div class="ach-stat-panel">
+              <div class="ach-sp-head">
+                <h5>Sincronizare &amp; Backup Progres</h5>
+              </div>
+              <p class="ach-set-desc">
+                Progresul este salvat automat local. Poți exporta un fișier JSON pentru a-l muta pe alt PC sau poți sincroniza realizările cu fișierele existente din Bibliotecă.
+              </p>
+              <div class="ach-backup-actions">
+                <button type="button" class="omni-btn primary" id="btnAchSyncHistory">Sincronizează din Bibliotecă</button>
+                <button type="button" class="obsidian-sec-btn" id="btnAchExportJson">Exportă Backup (.json)</button>
+                <button type="button" class="obsidian-sec-btn" id="btnAchImportJson">Importă Backup (.json)</button>
+                <input type="file" id="achImportFileInput" accept=".json,application/json" hidden />
+              </div>
+              <div class="ach-danger-zone">
+                <div>
+                  <strong>Resetare Completă Progres</strong>
+                  <span>Șterge toate trofeele, XP-ul și statisticile curente.</span>
+                </div>
+                <button type="button" class="mini-btn danger" id="btnAchResetAll">Resetează Tot</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- FULL-SCREEN MONTHLY SPOTIFY WRAPPED STORIES PLAYER (ANNUAL STYLE)     -->
+  <!-- ===================================================================== -->
+  <div class="modal-overlay spw-story-overlay" id="spWrappedStoryModal" hidden>
+    <div class="spw-story-shell" id="spWrappedStoryShell" data-slide="0" data-palette="acid">
+      <!-- Real-Time Audio-Reactive Kinetic Background Canvas -->
+      <canvas class="spw-bg-canvas" id="spwBgCanvas"></canvas>
+      <!-- Spotify Wrapped Kinetic Slide-Switch Wipe Curtain & Reveal Flash -->
+      <div class="spw-curtain" id="spwTransitionCurtain"></div>
+      <div class="spw-flash-layer" id="spwFlashLayer"></div>
+
+      <!-- Top 8 Progress Segments -->
+      <div class="spw-progress-bar" id="spwProgressBar"></div>
+
+      <!-- Story Header Controls -->
+      <div class="spw-story-head">
+        <div class="spw-brand-tag">
+          <span class="spw-sp-dot"></span>
+          <span id="spwStoryMonthTag">WRAPPED LUNAR</span>
+        </div>
+        <div class="spw-story-ctrls">
+          <button type="button" class="spw-ico-btn" id="btnSpwMute" title="Sunet fundal Pornit / Oprit (M)">🔊</button>
+          <button type="button" class="spw-ico-btn" id="btnSpwPause" title="Pauză / Continuă (Space)">❚❚</button>
+          <button type="button" class="spw-ico-btn" id="btnSpwClose" title="Închide (ESC)">✕</button>
+        </div>
+      </div>
+
+      <!-- Click Zones (Left = Prev, Right = Next) -->
+      <button type="button" class="spw-nav-zone left" id="btnSpwPrev" aria-label="Slide anterior"></button>
+      <button type="button" class="spw-nav-zone right" id="btnSpwNext" aria-label="Slide următor"></button>
+
+      <!-- Animated Slide Stage -->
+      <div class="spw-slide-stage" id="spwSlideStage"></div>
+
+      <!-- Floating Live Soundtrack Pill (Shows which Top Song plays on this slide!) -->
+      <div class="spw-now-playing-pill" id="spwNowPlayingPill" hidden>
+        <div class="spw-eq-mini" id="spwEqMini">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <img id="spwNpCover" class="spw-np-cov" src="" alt="" />
+        <div class="spw-np-txt">
+          <strong id="spwNpTitle">Coloana Sonoră Wrapped</strong>
+          <span id="spwNpArtist">Spotify Live</span>
+        </div>
+      </div>
+
+      <!-- Footer Navigation Hints -->
+      <div class="spw-story-foot">
+        <button type="button" class="spw-foot-btn" id="btnSpwPrevBtn">← Înapoi</button>
+        <span class="spw-slide-idx tnum" id="spwSlideCounter">1 / 8</span>
+        <button type="button" class="spw-foot-btn" id="btnSpwNextBtn">Înainte →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- CLOUD ACCOUNT & HYBRID SQLITE + FIREBASE DATABASE MODAL               -->
+  <!-- ===================================================================== -->
+  <div class="modal-overlay cloud-modal-overlay" id="cloudAccountModal" hidden>
+    <div class="modal-window cloud-modal-win glass-popover animate-pop">
+      <div class="mw-head cloud-mw-head">
+        <div class="mw-title-grp">
+          <div class="cloud-head-orb">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+            </svg>
+          </div>
+          <div>
+            <h3>Cont Cloud &amp; Bază de Date Aura Music</h3>
+            <p>Hibrid SQLite Local (instant offline) + Firebase Cloud (multi-utilizator &amp; sync online)</p>
+          </div>
+        </div>
+        <div class="cloud-head-right">
+          <span class="cloud-status-badge" id="cloudSyncStatusBadge" data-sync="local">Bază de date locală SQLite activă</span>
+          <button type="button" class="tb-icon-btn" id="btnCloseCloudModal" title="Închide (ESC)">✕</button>
+        </div>
+      </div>
+
+      <div class="cloud-modal-body custom-scroll">
+        <!-- Global Alert Banner -->
+        <div class="cloud-alert" id="cloudAuthAlert" hidden></div>
+
+        <!-- 1. Signed-In Cloud Profile Card -->
+        <section class="cloud-card cloud-profile-card" id="cloudSignedInView" hidden>
+          <div class="cloud-user-row">
+            <div class="cloud-user-ava-big">
+              <img id="cloudUserAvatar" src="" alt="" hidden />
+              <span id="cloudUserInitials">AU</span>
+            </div>
+            <div class="cloud-user-meta">
+              <div class="cloud-user-name-row">
+                <strong id="cloudUserDisplayName">Utilizator Aura</strong>
+                <span class="cloud-prov-pill" id="cloudUserProvider">Firebase Cloud</span>
+              </div>
+              <span class="cloud-user-email" id="cloudUserEmail"></span>
+              <small class="cloud-sync-note">Toate conversiile, topurile Spotify, arhivele Weekly/Wrapped și cele 120 realizări sunt sincronizate securizat în Firestore.</small>
+            </div>
+          </div>
+          <div class="cloud-profile-actions">
+            <button type="button" class="omni-btn primary" id="btnCloudSyncNow">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+              Sincronizează Acum
+            </button>
+            <button type="button" class="obsidian-sec-btn danger-soft" id="btnCloudSignOut">Deconectare</button>
+          </div>
+        </section>
+
+        <!-- 2. Auth Form Card (Email/Password + Google + Continue as Guest) -->
+        <section class="cloud-card cloud-auth-card" id="cloudAuthFormView" hidden>
+          <div class="cloud-auth-tabs" id="cloudAuthTabs">
+            <button type="button" class="cloud-tab-btn active" data-authtab="login">Autentificare</button>
+            <button type="button" class="cloud-tab-btn" data-authtab="register">Cont Nou</button>
+            <button type="button" class="cloud-tab-btn" data-authtab="reset">Resetare Parolă</button>
+          </div>
+
+          <form id="cloudEmailAuthForm" class="cloud-auth-form" autocomplete="on">
+            <div class="cloud-field" id="cloudInpNameWrap" hidden>
+              <label for="inpCloudDisplayName">Nume afișat</label>
+              <input type="text" id="inpCloudDisplayName" class="obsidian-inp" placeholder="ex: Marius" maxlength="60" />
+            </div>
+            <div class="cloud-field">
+              <label for="inpCloudEmail">Adresă Email</label>
+              <input type="email" id="inpCloudEmail" class="obsidian-inp" placeholder="nume@exemplu.ro" required autocomplete="email" />
+            </div>
+            <div class="cloud-field" id="cloudInpPassWrap">
+              <label for="inpCloudPassword">Parolă</label>
+              <input type="password" id="inpCloudPassword" class="obsidian-inp" placeholder="Minim 6 caractere" autocomplete="current-password" />
+            </div>
+            <button type="submit" class="omni-btn primary cloud-full-btn" id="btnCloudAuthSubmit">Autentificare în Cloud</button>
+          </form>
+
+          <div class="cloud-divider"><span>sau conectare rapidă</span></div>
+
+          <div class="cloud-oauth-row">
+            <button type="button" class="cloud-google-btn" id="btnCloudGoogleSignIn">
+              <svg width="16" height="16" viewBox="0 0 24 24">
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+              </svg>
+              <span>Continuă cu Google</span>
+            </button>
+            <button type="button" class="obsidian-sec-btn" id="btnCloudContinueGuest">Continuă Local (Guest)</button>
+          </div>
+          <p class="cloud-merge-hint">Datele salvate local în modul Guest se unesc automat (fără pierderi) în momentul în care te conectezi.</p>
+        </section>
+
+        <!-- 3. Firebase Not Configured Yet Banner -->
+        <section class="cloud-card cloud-setup-banner" id="cloudSetupBanner" hidden>
+          <div class="cloud-setup-top">
+            <span class="cloud-setup-tag">SQLITE LOCAL 100% ACTIV</span>
+            <h4>Conectează un proiect gratuit Firebase pentru Conturi Online &amp; Sync</h4>
+            <p>Baza ta de date locală <code>aura_music.db</code> salvează deja permanent toate conversiile, topurile și realizările. Pentru sincronizare online între PC-uri și mai mulți utilizatori, lipește mai jos blocul <code>firebaseConfig</code> din Firebase Console.</p>
+          </div>
+        </section>
+
+        <!-- 4. Live Local SQLite Vault Telemetry -->
+        <section class="cloud-card cloud-vault-card">
+          <div class="cloud-sec-head">
+            <div>
+              <h4>Seif Bază de Date SQLite</h4>
+              <span class="cloud-db-path" id="cvDbFilePath">.runtime/aura_music.db</span>
+            </div>
+            <div class="cloud-vault-actions">
+              <button type="button" class="mini-btn ghost" id="btnRevealSqliteDb" title="Deschide locația fișierului aura_music.db în Explorer">Arată în Folder</button>
+              <button type="button" class="mini-btn ghost" id="btnDownloadSqliteDb" title="Descarcă o copie de siguranță completă (.db)">Export .db</button>
+            </div>
+          </div>
+
+          <div class="cloud-vault-grid">
+            <div class="cv-stat-box">
+              <span class="cv-stat-lbl">Conversii Permanente</span>
+              <strong class="cv-stat-val tnum" id="cvStatConvs">0</strong>
+              <small id="cvStatConvsMb">0 MB salvați permanent</small>
+            </div>
+            <div class="cv-stat-box">
+              <span class="cv-stat-lbl">Redări Spotify Logate</span>
+              <strong class="cv-stat-val tnum" id="cvStatSpPlays">0</strong>
+              <small id="cvStatSpMins">0 min Spotify</small>
+            </div>
+            <div class="cv-stat-box">
+              <span class="cv-stat-lbl">Arhive Weekly &amp; Wrapped</span>
+              <strong class="cv-stat-val tnum" id="cvStatArchives">0 săpt • 0 luni</strong>
+              <small>Păstrate permanent în DB</small>
+            </div>
+            <div class="cv-stat-box">
+              <span class="cv-stat-lbl">Mărime DB / Ultimul Sync</span>
+              <strong class="cv-stat-val tnum" id="cvStatDbSize">0 KB</strong>
+              <small>Sync Cloud: <span id="cvStatLastSync">Niciodată</span></small>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. Firebase Project Configuration (Only shown if no built-in firebase_config.js) -->
+        <section class="cloud-card cloud-cfg-card" id="cloudConfigCard" hidden>
+          <div class="cloud-sec-head">
+            <div class="cloud-cfg-title-row">
+              <h4>Configurare Proiect Firebase</h4>
+              <span class="cloud-cfg-pill" id="cloudCfgStatusPill">Firebase neconfigurat</span>
+            </div>
+            <button type="button" class="mini-btn ghost" id="btnToggleCloudConfig">Arată / Ascunde</button>
+          </div>
+          <div id="cloudConfigPanel" class="cloud-cfg-panel" hidden>
+            <p class="cloud-cfg-desc">
+              Lipește aici obiectul <code>firebaseConfig</code> copiat din <strong>Firebase Console → Project Settings → Your apps (Web)</strong> (acceptă direct codul JS sau JSON):
+            </p>
+            <textarea id="inpFirebaseConfigJson" class="cloud-cfg-textarea" rows="6" spellcheck="false" placeholder='const firebaseConfig = {&#10;  apiKey: "AIza...",&#10;  authDomain: "proiectul-tau.firebaseapp.com",&#10;  projectId: "proiectul-tau",&#10;  storageBucket: "proiectul-tau.firebasestorage.app",&#10;  messagingSenderId: "123456789",&#10;  appId: "1:123456789:web:abcdef"&#10;};'></textarea>
+            <div class="cloud-cfg-btns">
+              <button type="button" class="omni-btn primary" id="btnSaveFirebaseConfig">Salvează &amp; Conectează Firebase</button>
+              <button type="button" class="mini-btn ghost" id="btnClearFirebaseConfig">Resetează Config</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top-Center 3D Achievement Unlock Banner Stage -->
+  <div class="ach-toast-stage" id="achToastStage" aria-live="polite"></div>
+
   <!-- Bottom-right Toast Notifications (Above 66px Player) -->
   <div class="toast-stack" id="toastStack"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
-  <script src="./web_engine.js?v=3.3.2"></script>
-  <script src="./app.js?v=3.3.2"></script>
-  <script src="./spotify_live.js?v=3.3.2"></script>
+  <script src="./web_engine.js?v=3.8.0"></script>
+  <script src="./firebase_config.js?v=3.8.1"></script>
+  <script src="./achievements.js?v=3.8.0"></script>
+  <script src="./app.js?v=3.8.0"></script>
+  <script src="./spotify_live.js?v=3.8.0"></script>
+  <script src="./spotify_wrapped.js?v=3.8.0"></script>
+  <script type="module" src="./firebase_cloud.js?v=3.8.2"></script>
 </body>
 </html>

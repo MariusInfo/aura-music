@@ -99,6 +99,7 @@
 
   window.routeCurrentSpotifyTrackToAuraDsp = function () {
     if (!sp.currentTrack) return;
+    if (window.AuraAchievements) window.AuraAchievements.track("spotify_dsp_route");
     const snap = window.getActiveSpotifyLiveTrack();
     const resumeSec = snap ? snap.positionSec : 0;
     window.pauseSpotifyLiveSdk();
@@ -335,6 +336,7 @@
     el("btnSpOpenQueue").classList.toggle("active", sp.drawerTab === "queue");
 
     if (sp.drawerTab === "lyrics" && sp.currentTrack) loadLyricsForCurrentSpotifyTrack(sp.currentTrack);
+    if (sp.drawerTab === "lyrics" && window.AuraAchievements) window.AuraAchievements.track("karaoke_open");
     if (sp.drawerTab === "queue") loadSpotifyQueue();
   }
 
@@ -391,6 +393,7 @@
     if (el("btnSpNowLike")) el("btnSpNowLike").hidden = !tid;
     el("btnSpNowDownload").hidden = !tid;
     el("btnSpNowDsp").hidden = !tid;
+    if (changed && window.AuraAchievements) window.AuraAchievements.track("play_track");
 
     if (tid) {
       const knownLiked = sp.likedIds.has(tid) || sp.allTracks.some((x) => x.id === tid && x.liked);
@@ -1103,6 +1106,7 @@
 
   function sendSingleSpotifyTrackToConverter(tr) {
     if (!tr || !tr.source_url) return;
+    if (window.AuraAchievements) window.AuraAchievements.track("spotify_to_converter");
     el("urlInput").value = tr.source_url;
     updatePlatformBadge(tr.source_url);
     switchView("studio");
@@ -1272,11 +1276,16 @@
 
   function setActiveSpNav(tabKey) {
     sp.activeTab = tabKey;
+    const isStats = tabKey === "stats";
     if (el("spFilterInput")) el("spFilterInput").value = "";
     el("btnSpTabHome").classList.toggle("active", tabKey === "home");
     el("btnSpTabLiked").classList.toggle("active", tabKey === "liked");
     el("btnSpTabSearch").classList.toggle("active", tabKey === "search");
+    if (el("btnSpTabStats")) el("btnSpTabStats").classList.toggle("active", isStats);
     el("spSearchForm").hidden = tabKey !== "search";
+    if (el("spContentHero")) el("spContentHero").hidden = isStats;
+    if (el("spTrackTableCard")) el("spTrackTableCard").hidden = isStats;
+    if (el("spStatsWorkspace")) el("spStatsWorkspace").hidden = !isStats;
     if (el("spCardsToolbar")) el("spCardsToolbar").hidden = true;
     el("spSearchCards").hidden = true;
     el("spLoadMoreRow").hidden = true;
@@ -1285,6 +1294,21 @@
       r.classList.toggle("active", `playlist:${r.dataset.plid}` === tabKey);
     });
   }
+
+  window.AuraSpotifyBridge = {
+    setActiveNav: setActiveSpNav,
+    playTracks(uris) {
+      if (Array.isArray(uris) && uris.length) {
+        return playSpotifyTracks({ uris: uris.filter(Boolean).slice(0, 50) });
+      }
+    },
+    openArtist(artistId) {
+      if (artistId) return loadSpArtist(artistId);
+    },
+    sendTrackToConverter(tr) {
+      if (tr) sendSingleSpotifyTrackToConverter(tr);
+    },
+  };
 
   async function loadSpHome() {
     setActiveSpNav("home");
@@ -1915,6 +1939,12 @@
       setActiveSpNav("search");
       el("spSearchInput").focus();
     };
+    if (el("btnSpTabStats")) {
+      el("btnSpTabStats").onclick = () => {
+        setActiveSpNav("stats");
+        if (window.AuraSpotifyWrapped) window.AuraSpotifyWrapped.openStatsTab();
+      };
+    }
     el("btnSpRefreshLib").onclick = loadSpPlaylistsSidebar;
     el("btnSpLoadMoreLiked").onclick = () => {
       if (sp.activeTab && sp.activeTab.startsWith("artist:")) {

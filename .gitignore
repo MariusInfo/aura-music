@@ -15,6 +15,9 @@ stage_runtime/
 *.tmp_*
 *.log
 *.key
+*.db
+*.db-wal
+*.db-shm
 cookies.txt
 spotify_oauth.json
 settings.json

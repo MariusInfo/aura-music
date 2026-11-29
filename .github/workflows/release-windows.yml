@@ -108,6 +108,7 @@ jobs:
             --collect-submodules websockets `
             --hidden-import multipart `
             --hidden-import python_multipart `
+            --hidden-import sqlite3 `
             --hidden-import scipy._cyutility `
             --hidden-import scipy.special._cdflib `
             app/desktop_app.py

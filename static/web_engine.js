@@ -1057,6 +1057,107 @@
       window.open("https://github.com/MariusInfo/aura-music/releases/latest", "_blank", "noopener");
       return jsonResp({ status: "up_to_date", is_web_pages: true });
     }
+    if (path.startsWith("/api/achievements")) {
+      return jsonResp({ web_local: true });
+    }
+    if (path.startsWith("/api/db/")) {
+      const LS_FB_CFG = "aura_web_firebase_config_v1";
+      const LS_PROFILE = "aura_web_cloud_profile_v1";
+      const defProfile = {
+        uid: "local_guest",
+        email: "",
+        display_name: "Utilizator Web",
+        photo_url: "",
+        provider: "guest",
+        is_guest: true,
+        last_sync_at: 0,
+      };
+      if (path === "/api/db/status") {
+        const hist = loadJsonLS(LS_HISTORY, []);
+        const presets = loadJsonLS(LS_PRESETS, []);
+        return jsonResp({
+          ok: true,
+          is_web_pages: true,
+          active_uid: loadJsonLS(LS_PROFILE, defProfile).uid || "local_guest",
+          dirty_rev: 0,
+          profile: loadJsonLS(LS_PROFILE, defProfile),
+          vault: {
+            uid: loadJsonLS(LS_PROFILE, defProfile).uid || "local_guest",
+            db_file: "Browser IndexedDB / LocalStorage",
+            db_size_kb: 0,
+            conversions_total: hist.length,
+            conversions_mb: 0,
+            spotify_plays_total: 0,
+            spotify_minutes_total: 0,
+            weekly_archives: 0,
+            monthly_archives: 0,
+            fx_presets_total: presets.length,
+          },
+          firebase_config: loadJsonLS(LS_FB_CFG, null),
+        });
+      }
+      if (path === "/api/db/firebase-config" && method === "POST") {
+        if (bodyObj?.clear) {
+          saveJsonLS(LS_FB_CFG, null);
+          return jsonResp({ ok: true, firebase_config: null });
+        }
+        saveJsonLS(LS_FB_CFG, bodyObj);
+        return jsonResp({ ok: true, firebase_config: bodyObj });
+      }
+      if (path === "/api/db/auth/session" && method === "POST" && bodyObj) {
+        const prof = {
+          uid: bodyObj.uid || "local_guest",
+          email: bodyObj.email || "",
+          display_name: bodyObj.display_name || "Aura User",
+          photo_url: bodyObj.photo_url || "",
+          provider: bodyObj.provider || "guest",
+          is_guest: Boolean(bodyObj.is_guest),
+          last_sync_at: Date.now() / 1000,
+        };
+        saveJsonLS(LS_PROFILE, prof);
+        return jsonResp({ ok: true, profile: prof, vault: {}, dirty_rev: 0 });
+      }
+      if (path === "/api/db/cloud-bundle") {
+        const prof = loadJsonLS(LS_PROFILE, defProfile);
+        const hist = loadJsonLS(LS_HISTORY, []);
+        const presets = loadJsonLS(LS_PRESETS, []);
+        return jsonResp({
+          uid: prof.uid || "local_guest",
+          dirty_rev: 0,
+          profile: {
+            uid: prof.uid || "local_guest",
+            displayName: prof.display_name || "Aura User",
+            photoURL: prof.photo_url || "",
+            provider: prof.provider || "guest",
+            level: 1,
+            totalXp: 0,
+            unlockedCount: 0,
+            equippedTheme: "reactive",
+            equippedBadge: "listener",
+            totalConversions: hist.length,
+            totalMbConverted: 0,
+            spotifyMinutesTotal: 0,
+          },
+          achievements: { uid: prof.uid || "local_guest", version: 2, payloadJson: "{}" },
+          conversions: {
+            uid: prof.uid || "local_guest",
+            totalCount: hist.length,
+            totalMb: 0,
+            itemsJson: JSON.stringify(hist.slice(0, 200)),
+            presetsJson: JSON.stringify(presets),
+          },
+          weekly: {},
+          wrapped: {},
+        });
+      }
+      if (path === "/api/db/cloud-merge" && method === "POST") {
+        return jsonResp({ ok: true, last_sync_at: Date.now() / 1000, merged_stats: {}, dirty_rev: 0 });
+      }
+      if (path === "/api/db/touch-sync") {
+        return jsonResp({ ok: true, last_sync_at: Date.now() / 1000, dirty_rev: 0 });
+      }
+      return jsonResp({ ok: true });
+    }
     if (path === "/api/reveal" || path === "/api/pick-folder") {
       return jsonResp({ ok: true, chosen: "", settings: getWebSettings() });
     }

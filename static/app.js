@@ -384,6 +384,7 @@ function closeAllPopovers() {
   if ($("profilePopover")) $("profilePopover").hidden = true;
   if ($("audioPopover")) $("audioPopover").hidden = true;
 }
+window.closeAllPopovers = closeAllPopovers;
 
 function syncMiniPlayerVisibility() {
   const mainAudio = $("audioElement");
@@ -431,6 +432,9 @@ function switchView(viewName) {
 
   applyReactiveTheme(viewName);
   syncMiniPlayerVisibility();
+  if (window.AuraAchievements && viewName && viewName !== prevView) {
+    window.AuraAchievements.track("view_visit", { view: viewName });
+  }
 
   if (viewName === "studio") requestAnimationFrame(drawConvTrimWaveform);
   if (viewName === "fx") requestAnimationFrame(drawFxWaveform);
@@ -496,6 +500,7 @@ function showToast(msg) {
     setTimeout(() => el.remove(), 220);
   }, 2800);
 }
+window.showToast = showToast;
 
 function detectPlatform(val) {
   const s = (val || "").trim().toLowerCase();
@@ -585,6 +590,7 @@ function setCssAccentPalette(c1, c2) {
   state.targetColor1 = [...c1];
   state.targetColor2 = [...c2];
 }
+window.setCssAccentPalette = setCssAccentPalette;
 
 function applyReactiveTheme(viewName = state.activeView, platformOverride = null) {
   const v = viewName || "studio";
@@ -602,6 +608,14 @@ function applyReactiveTheme(viewName = state.activeView, platformOverride = null
 
   document.body.dataset.platform = plat || "idle";
 
+  const customTheme = window.AuraAchievements && typeof window.AuraAchievements.getActiveThemeOverride === "function"
+    ? window.AuraAchievements.getActiveThemeOverride()
+    : null;
+  if (customTheme && Array.isArray(customTheme.c1) && Array.isArray(customTheme.c2)) {
+    if (!customTheme.prismatic) setCssAccentPalette(customTheme.c1, customTheme.c2);
+    return;
+  }
+
   if (plat && PLATFORM_THEMES[plat] && (v === "studio" || v === "search")) {
     setCssAccentPalette(PLATFORM_THEMES[plat].c1, PLATFORM_THEMES[plat].c2);
   } else if (v === "explore") {
@@ -612,6 +626,7 @@ function applyReactiveTheme(viewName = state.activeView, platformOverride = null
     setCssAccentPalette(vt.c1, vt.c2);
   }
 }
+window.applyReactiveTheme = applyReactiveTheme;
 
 function initAurora() {
   const canvas = $("auroraCanvas");
@@ -829,6 +844,7 @@ function burst(el, count = 24) {
     particleRafId = requestAnimationFrame(runParticlesLoop);
   }
 }
+window.burst = burst;
 
 window.refreshLiveRamReadout = async function refreshLiveRamReadout() {
   try {
@@ -869,7 +885,10 @@ window.toggleEcoRamMode = async function toggleEcoRamMode(forceVal = null) {
       if (d && d.ram_mb && $("ecoRamVal")) $("ecoRamVal").textContent = `${d.ram_mb} MB`;
       setTimeout(() => window.refreshLiveRamReadout(), 950);
     } catch (_) {}
-    if (forceVal === null) showToast("Eco RAM activat — blur & animații grele oprite, memorie eliberată.");
+    if (forceVal === null) {
+      showToast("Eco RAM activat — blur & animații grele oprite, memorie eliberată.");
+      if (window.AuraAchievements) window.AuraAchievements.track("eco_ram");
+    }
   } else {
     try {
       const r = await fetch("/api/system/trim-ram", {
@@ -2422,6 +2441,8 @@ function handleWsPayload(msg) {
     handleGlobalMediaCommand(msg.action);
   } else if (msg.type === "window_state") {
     applyWindowMaximizedUI(Boolean(msg.maximized), Boolean(msg.fullscreen));
+  } else if (msg.type === "achievements_update") {
+    if (window.AuraAchievements) window.AuraAchievements.onWsUpdate(msg);
   }
 }
 
@@ -2468,7 +2489,12 @@ function initFramelessWindowChrome() {
 
   if ($("btnWinMin")) $("btnWinMin").onclick = () => sendCtrl("minimize");
   if ($("btnWinMax")) $("btnWinMax").onclick = () => sendCtrl("maximize");
-  if ($("btnWinFull")) $("btnWinFull").onclick = () => sendCtrl("fullscreen");
+  if ($("btnWinFull")) {
+    $("btnWinFull").onclick = () => {
+      sendCtrl("fullscreen");
+      if (window.AuraAchievements) window.AuraAchievements.track("fullscreen");
+    };
+  }
   if ($("btnWinClose")) $("btnWinClose").onclick = () => sendCtrl("close");
   if ($("framelessDragArea")) $("framelessDragArea").ondblclick = () => sendCtrl("maximize");
 
@@ -3077,6 +3103,7 @@ async function revealPath(path) {
     body: JSON.stringify({ path }),
   });
 }
+window.revealPath = revealPath;
 
 /* ==================== UNIFIED IN-APP MUSIC PLAYER ==================== */
 function parseLrcLyrics(lrcText) {
@@ -3280,6 +3307,7 @@ function renderPlayerPlaylist() {
         if ($("selMpCrossfade")) $("selMpCrossfade").value = String(state.mpCrossfadeSec);
         renderPlayerPlaylist();
         showToast(`Crossfade DJ setat la ${state.mpCrossfadeSec}s`);
+        if (window.AuraAchievements) window.AuraAchievements.track("dj_crossfade");
       };
       wrap.appendChild(autoRow);
     }
@@ -3304,6 +3332,7 @@ async function playInDockedAndMainPlayer({
 
   state.hasLoadedPlayerTrack = true;
   state.currentPlayingFilePath = filePath || "";
+  if (window.AuraAchievements) window.AuraAchievements.track("play_track");
 
   const covResolved = resolveCoverSrc(cover);
   $("playerTitle").textContent = title || "Melodie";
@@ -3461,6 +3490,9 @@ function setMpTab(tab) {
   $("mpTabVisual").classList.toggle("active", tab === "visual");
   $("mpTabLyrics").classList.toggle("active", tab === "lyrics");
   $("mpTabFx").classList.toggle("active", tab === "fx");
+  if (tab === "lyrics" && window.AuraAchievements) {
+    window.AuraAchievements.track("karaoke_open");
+  }
 }
 
 function syncMpFxControlsUI() {
@@ -3914,9 +3946,22 @@ function mountStemMixer(job) {
       vLbl.textContent = `${stemState.volume}%`;
       syncStemVolumes();
     };
-    mBtn.onclick = () => { stemState.muted = !stemState.muted; mBtn.classList.toggle("muted", stemState.muted); syncStemVolumes(); };
-    sBtn.onclick = () => { stemState.solo = !stemState.solo; sBtn.classList.toggle("solo", stemState.solo); syncStemVolumes(); };
-    row.querySelector("[data-act='fx']").onclick = () => sendFileToFxStudio(st.file_path);
+    mBtn.onclick = () => {
+      stemState.muted = !stemState.muted;
+      mBtn.classList.toggle("muted", stemState.muted);
+      syncStemVolumes();
+      if (window.AuraAchievements) window.AuraAchievements.track("stem_console", { action: "mute" });
+    };
+    sBtn.onclick = () => {
+      stemState.solo = !stemState.solo;
+      sBtn.classList.toggle("solo", stemState.solo);
+      syncStemVolumes();
+      if (window.AuraAchievements) window.AuraAchievements.track("stem_console", { action: "solo" });
+    };
+    row.querySelector("[data-act='fx']").onclick = () => {
+      if (window.AuraAchievements) window.AuraAchievements.track("stem_to_fx");
+      sendFileToFxStudio(st.file_path);
+    };
     row.querySelector("[data-act='save']").onclick = async () => {
       const r = await fetch("/api/stems/save-single", {
         method: "POST",
@@ -4010,6 +4055,7 @@ function initGlobalDragAndDrop() {
       const data = await res.json();
       const items = data.items || [];
       if (!items.length) return;
+      if (window.AuraAchievements) window.AuraAchievements.track("drag_drop", { count: items.length });
 
       if (state.activeView === "fx") {
         for (const it of items) {
@@ -4189,6 +4235,9 @@ async function applyPlaybackProfile(profKey, showFeedback = true) {
   }
   syncMpFxControlsUI();
   syncPlaybackProfileUI();
+  if (showFeedback && window.AuraAchievements) {
+    window.AuraAchievements.track("live_profile", { profile: prof.id });
+  }
 
   // If a song is currently playing in Spotify Web Playback SDK, bridge it into Aura DSP so the profile shapes its live sound!
   const spActive = typeof window.getActiveSpotifyLiveTrack === "function" ? window.getActiveSpotifyLiveTrack() : null;
@@ -4212,11 +4261,6 @@ async function loadInitialSettings() {
     const s = h.settings || {};
     if (h.ai_device) {
       $("stemsDeviceEyebrow").textContent = `UVR MDX-NET • ${h.ai_device.toUpperCase()}`;
-      if ($("topGpuDevice")) {
-        const devStr = String(h.ai_device);
-        $("topGpuDevice").textContent = devStr.length > 18 ? devStr.slice(0, 18) : devStr;
-        if ($("topGpuPill")) $("topGpuPill").title = `FFmpeg + ONNX Engine: ${devStr}`;
-      }
     }
     if (h.ram_mb && $("ecoRamVal")) {
       $("ecoRamVal").textContent = `${h.ram_mb} MB`;
@@ -4324,7 +4368,12 @@ document.addEventListener("DOMContentLoaded", () => {
     }, 240);
   };
   if ($("btnToggleSidebar")) $("btnToggleSidebar").onclick = toggleSidebarCollapse;
-  if ($("brandHeaderBtn")) $("brandHeaderBtn").onclick = () => switchView("studio");
+  if ($("brandHeaderBtn")) {
+    $("brandHeaderBtn").onclick = () => {
+      if (window.AuraAchievements) window.AuraAchievements.onBrandLogoTap();
+      switchView("studio");
+    };
+  }
   if ($("btnEcoRamTop")) $("btnEcoRamTop").onclick = () => window.toggleEcoRamMode();
   setTimeout(() => window.refreshLiveRamReadout(), 600);
   setInterval(() => {
@@ -4389,6 +4438,8 @@ document.addEventListener("DOMContentLoaded", () => {
       { view: "search", title: "Căutare Multi-Engine", sub: "Caută pe YouTube și SoundCloud fără să ieși din app", badge: "Secțiune" },
       { view: "queue", title: "Descărcări Active", sub: "Monitorizare viteză, ETA și procesare paralelă", badge: "Secțiune" },
       { view: "library", title: "Bibliotecă Salvată", sub: "Toate fișierele tale convertite pe disc", badge: "Secțiune" },
+      { view: "__achievements__", title: "Realizări, XP & Recompense", sub: "Trofee, Misiuni Zilnice, Teme deblocabile & Statistici Wrapped", badge: "Ctrl+Shift+A" },
+      { view: "__cloud__", title: "Cont Cloud & Bază de Date", sub: "Autentificare Firebase (Email/Google), Sync Firestore & Seif SQLite", badge: "Cloud DB" },
     ];
 
     if (rawQuery && rawQuery.trim().length > 1) {
@@ -4460,6 +4511,14 @@ document.addEventListener("DOMContentLoaded", () => {
       `;
       row.onclick = () => {
         $("quickSearchModal").hidden = true;
+        if (n.view === "__achievements__") {
+          if (window.AuraAchievements) window.AuraAchievements.open("trophies");
+          return;
+        }
+        if (n.view === "__cloud__") {
+          if (window.AuraCloud) window.AuraCloud.open();
+          return;
+        }
         switchView(n.view);
       };
       box.appendChild(row);
@@ -4500,10 +4559,12 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
+      if (window.AuraAchievements) window.AuraAchievements.track("shortcut", { key: "ctrl+k" });
       if ($("quickSearchModal") && !$("quickSearchModal").hidden) $("quickSearchModal").hidden = true;
       else openQuickSearch();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
       e.preventDefault();
+      if (window.AuraAchievements) window.AuraAchievements.track("shortcut", { key: "ctrl+b" });
       toggleSidebarCollapse();
     } else if (e.key === "Escape") {
       closeAllPopovers();
@@ -4676,6 +4737,9 @@ document.addEventListener("DOMContentLoaded", () => {
     btn.onclick = () => {
       state.dlFx = cloneFx(FX_PRESETS[btn.dataset.dlpreset] || FX_PRESETS.none);
       updateDlFxControlsUI();
+      if (btn.dataset.dlpreset && btn.dataset.dlpreset !== "none" && window.AuraAchievements) {
+        window.AuraAchievements.track("fx_preset_use", { preset: btn.dataset.dlpreset });
+      }
     };
   });
 
@@ -4697,7 +4761,10 @@ document.addEventListener("DOMContentLoaded", () => {
   ["dlFxSpeed", "dlFxReverb", "dlFxPitch", "dlFxBass", "dlFx8d", "dlFxMuffled", "dlFxVinyl", "dlFxVol"].forEach((id) => {
     $(id).oninput = onCustomDlSlider;
   });
-  $("dlFxPitchOn").onchange = onCustomDlSlider;
+  $("dlFxPitchOn").onchange = () => {
+    onCustomDlSlider();
+    if ($("dlFxPitchOn").checked && window.AuraAchievements) window.AuraAchievements.track("fx_pitch_use");
+  };
 
   $("btnPreviewTrack").onclick = () => { if (state.currentMedia) previewOnlineItemWithLiveFx(state.currentMedia, null, { useDlFx: false }); };
   $("btnDlFxLivePreview").onclick = () => {
@@ -4730,6 +4797,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("lyricsModalTitle").textContent = `${m.artist} — ${m.title}`;
     $("lyricsModalBody").textContent = m.lyrics_plain || m.lyrics_synced || "";
     $("lyricsModal").hidden = false;
+    if (window.AuraAchievements) window.AuraAchievements.track("karaoke_open");
   };
   $("btnCloseLyrics").onclick = () => ($("lyricsModal").hidden = true);
   $("lyricsModal").onclick = (e) => { if (e.target === $("lyricsModal")) $("lyricsModal").hidden = true; };
@@ -4764,6 +4832,9 @@ document.addEventListener("DOMContentLoaded", () => {
       state.playerFx = cloneFx(FX_PRESETS[btn.dataset.mppreset] || FX_PRESETS.none);
       state.playerFxBypass = false;
       syncMpFxControlsUI();
+      if (btn.dataset.mppreset && btn.dataset.mppreset !== "none" && window.AuraAchievements) {
+        window.AuraAchievements.track("fx_preset_use", { preset: btn.dataset.mppreset });
+      }
     };
   });
 
@@ -4787,7 +4858,10 @@ document.addEventListener("DOMContentLoaded", () => {
   ["mpFxSpeed", "mpFxReverb", "mpFxPitch", "mpFxBass", "mpFx8d", "mpFxMuffled", "mpFxVinyl", "mpFxVol"].forEach((id) => {
     $(id).oninput = onMpFxSlider;
   });
-  $("mpFxPitchOn").onchange = onMpFxSlider;
+  $("mpFxPitchOn").onchange = () => {
+    onMpFxSlider();
+    if ($("mpFxPitchOn").checked && window.AuraAchievements) window.AuraAchievements.track("fx_pitch_use");
+  };
 
   $("btnMpAddFiles").onclick = async () => {
     const res = await fetch("/api/player/add-files", { method: "POST" });
@@ -4852,6 +4926,7 @@ document.addEventListener("DOMContentLoaded", () => {
     state.playerShuffle = !state.playerShuffle;
     $("btnMpShuffle")?.classList.toggle("active", state.playerShuffle);
     $("btnDockShuffle")?.classList.toggle("active", state.playerShuffle);
+    if (window.AuraAchievements) window.AuraAchievements.track("playback_mode", { mode: "shuffle" });
   };
   const cycleRepeatState = () => {
     const order = ["off", "all", "one"];
@@ -4860,6 +4935,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("btnMpRepeat")?.classList.toggle("active", isOn);
     $("btnDockRepeat")?.classList.toggle("active", isOn);
     if ($("mpRepeatOneBadge")) $("mpRepeatOneBadge").hidden = state.playerRepeat !== "one";
+    if (isOn && window.AuraAchievements) window.AuraAchievements.track("playback_mode", { mode: "repeat" });
   };
   $("btnMpShuffle").onclick = toggleShuffleState;
   if ($("btnDockShuffle")) $("btnDockShuffle").onclick = toggleShuffleState;
@@ -5006,6 +5082,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("selMpCrossfade").onchange = () => {
       state.mpCrossfadeSec = Number($("selMpCrossfade").value || 6);
       renderPlayerPlaylist();
+      if (window.AuraAchievements) window.AuraAchievements.track("dj_crossfade");
     };
   }
   if ($("btnMpDjSort")) {
@@ -5171,6 +5248,9 @@ document.addEventListener("DOMContentLoaded", () => {
       state.fxBypass = false;
       renderFxFilesList();
       syncFxSlidersFromTrack();
+      if (btn.dataset.fxpreset && btn.dataset.fxpreset !== "none" && window.AuraAchievements) {
+        window.AuraAchievements.track("fx_preset_use", { preset: btn.dataset.fxpreset });
+      }
     };
   });
 
@@ -5199,9 +5279,25 @@ document.addEventListener("DOMContentLoaded", () => {
   ["fxRangeSpeed", "fxRangeReverb", "fxRangePitch", "fxRangeBass", "fxRange8d", "fxRangeMuffled", "fxRangeVinyl", "fxRangeVolume"].forEach((id) => {
     $(id).oninput = readFxSlidersIntoTrack;
   });
-  $("fxChkPitch").onchange = readFxSlidersIntoTrack;
+  let _achEqTracked = false;
+  let _achPitchTracked = false;
+  $("fxChkPitch").onchange = () => {
+    readFxSlidersIntoTrack();
+    if ($("fxChkPitch").checked && !_achPitchTracked && window.AuraAchievements) {
+      _achPitchTracked = true;
+      window.AuraAchievements.track("fx_pitch_use");
+    }
+  };
   $("fxChkLoudnorm").onchange = readFxSlidersIntoTrack;
-  Array.from(document.querySelectorAll(".eq-slider")).forEach((sl) => { sl.oninput = readFxSlidersIntoTrack; });
+  Array.from(document.querySelectorAll(".eq-slider")).forEach((sl) => {
+    sl.oninput = () => {
+      readFxSlidersIntoTrack();
+      if (!_achEqTracked && Math.abs(Number(sl.value || 0)) >= 1 && window.AuraAchievements) {
+        _achEqTracked = true;
+        window.AuraAchievements.track("fx_eq_use");
+      }
+    };
+  });
 
   // Interactive Vertical 5-Band Studio EQ Faders
   document.querySelectorAll(".eq-fader-track[data-faderidx]").forEach((trackEl) => {
@@ -5216,6 +5312,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const db = Math.round(((norm * 24) - 12) * 2) / 2;
       sl.value = String(Math.max(-12, Math.min(12, db)));
       readFxSlidersIntoTrack();
+      if (!_achEqTracked && Math.abs(db) >= 1 && window.AuraAchievements) {
+        _achEqTracked = true;
+        window.AuraAchievements.track("fx_eq_use");
+      }
     };
     trackEl.addEventListener("mousedown", (e) => {
       e.preventDefault();
@@ -5744,6 +5844,7 @@ async function playExploreTrackAtIndex(idx, triggerBtn = null) {
   state.exploreQueueActive = true;
   state.explorePlayingTrackKey = makeExploreTrackKey(tr);
   if (state.activeView === "explore") renderExploreChartContent();
+  if (window.AuraAchievements) window.AuraAchievements.track("explore_play");
 
   await previewOnlineItemWithLiveFx(
     {
@@ -5810,6 +5911,7 @@ async function quickDownloadExploreTrack(tr, btnEl = null) {
       state.jobs.set(d.job.id, d.job);
       renderQueue();
       showToast(`Se descarcă: ${tr.artist} — ${tr.title} (${fmt.toUpperCase()} • ${qual})`);
+      if (window.AuraAchievements) window.AuraAchievements.track("explore_download");
     }
   } catch (err) {
     showError(err.message);
@@ -5867,6 +5969,7 @@ async function downloadExploreTopBatch(limit = 10) {
       d.jobs.forEach((j) => state.jobs.set(j.id, j));
       renderQueue();
       showToast(`Pornit: Top ${slice.length} din «${ch.title}» (${fmt.toUpperCase()})!`);
+      if (window.AuraAchievements) window.AuraAchievements.track("explore_download");
       switchView("queue");
     }
   } catch (err) {

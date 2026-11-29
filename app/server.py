@@ -19,6 +19,8 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .achievements_engine import achievements_engine
+from .database import DEFAULT_GUEST_UID, aura_db
 from .audio_fx import (
     FFPROBE_EXE,
     delete_custom_fx_preset,
@@ -63,6 +65,7 @@ from .stem_engine import (
     unload_stem_models,
 )
 from .spotify_oauth import spotify_session
+from .spotify_stats_engine import spotify_stats_engine
 from .taskbar_media import taskbar_media
 from .updater import updater
 from .version import APP_VERSION
@@ -93,7 +96,31 @@ def _get_image_proxy_client() -> httpx.AsyncClient:
     return _IMAGE_PROXY_CLIENT
 
 
+_COMPLETED_STEM_ACH_IDS: set[str] = set()
+
+
+def _broadcast_achievements_update(payload: dict[str, Any]) -> None:
+    if not manager._loop:
+        return
+    for q in list(manager.subscribers):
+        manager._loop.call_soon_threadsafe(q.put_nowait, payload)
+
+
 def _broadcast_stem_update(stem_job: dict[str, Any]) -> None:
+    if stem_job.get("status") == "completed":
+        jid = str(stem_job.get("id") or "")
+        if jid and jid not in _COMPLETED_STEM_ACH_IDS:
+            _COMPLETED_STEM_ACH_IDS.add(jid)
+            try:
+                achievements_engine.record_event(
+                    "stem_completed",
+                    {
+                        "mode": stem_job.get("mode", "2stems"),
+                        "stem_count": len(stem_job.get("stems") or []),
+                    },
+                )
+            except Exception:
+                pass
     if not manager._loop:
         return
     msg = {"type": "stem_update", "job": stem_job}
@@ -136,7 +163,16 @@ async def lifespan(app: FastAPI):
     manager.set_loop(loop)
     stem_manager.set_broadcaster(_broadcast_stem_update)
     updater.set_broadcaster(_broadcast_app_update)
+    achievements_engine.set_broadcaster(_broadcast_achievements_update)
     load_settings()
+    try:
+        aura_db.migrate_legacy_json_if_needed()
+        achievements_engine.reload_for_active_uid(broadcast=False)
+        spotify_stats_engine.reload_for_active_uid()
+        all_convs = aura_db.list_conversions(limit=500, include_deleted_from_disk=True)
+        achievements_engine.sync_from_history(all_convs or load_history(), len(load_custom_fx_presets()), force=False)
+    except Exception:
+        pass
     STAGED_DIR.mkdir(parents=True, exist_ok=True)
     # Clean temporary AI stems cache & staged drag-drop files from previous sessions
     for tmp_dir in (STEMS_CACHE_DIR, STAGED_DIR):
@@ -443,12 +479,17 @@ async def api_dj_analyze_local(req: DjAnalyzeLocalRequest) -> dict[str, Any]:
         fp = Path(raw_p)
         if fp.exists() and fp.is_file():
             out[raw_p] = await asyncio.to_thread(analyze_local_dj_sync, fp)
+    if out:
+        achievements_engine.record_event("dj_mix", {"source": "local", "count": len(out)})
     return {"dj": out}
 
 
 @app.post("/api/dj/analyze-spotify")
 async def api_dj_analyze_spotify(req: DjAnalyzeSpotifyRequest) -> dict[str, Any]:
-    return {"dj": await enrich_spotify_dj_batch(req.tracks)}
+    res = await enrich_spotify_dj_batch(req.tracks)
+    if res:
+        achievements_engine.record_event("dj_mix", {"source": "spotify", "count": len(res)})
+    return {"dj": res}
 
 
 # ==================== OFFICIAL SPOTIFY LIVE (OAUTH PKCE + WEB API + SDK) ====================
@@ -488,6 +529,7 @@ async def api_spotify_callback(
         )
     try:
         info = await spotify_session.handle_callback(code, state)
+        achievements_engine.record_event("spotify_connect")
         uname = (info.get("user") or {}).get("display_name") or "Spotify"
         return HTMLResponse(
             f"""<!doctype html><html lang="ro"><body style="background:#080a0f;color:#f8fafc;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0">
@@ -527,7 +569,9 @@ async def api_spotify_token() -> dict[str, Any]:
 @app.get("/api/spotify/home")
 async def api_spotify_home() -> dict[str, Any]:
     try:
-        return await spotify_session.get_home_feed()
+        data = await spotify_session.get_home_feed()
+        asyncio.create_task(spotify_stats_engine.sync_with_spotify(spotify_session, force=False))
+        return data
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -567,7 +611,10 @@ async def api_spotify_search(q: str = Query(..., min_length=1)) -> dict[str, Any
 @app.post("/api/spotify/like")
 async def api_spotify_like(req: SpotifyLikeRequest) -> dict[str, Any]:
     try:
-        return await spotify_session.toggle_like(req.track_id, req.like)
+        res = await spotify_session.toggle_like(req.track_id, req.like)
+        if req.like:
+            achievements_engine.record_event("spotify_like")
+        return res
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -681,12 +728,14 @@ async def api_librespot_stop() -> dict[str, Any]:
 @app.post("/api/spotify/librespot/play")
 async def api_librespot_play(req: SpotifyPlayRequest) -> dict[str, Any]:
     try:
-        return await librespot_engine.play(
+        res = await librespot_engine.play(
             uris=req.uris or None,
             context_uri=req.context_uri,
             offset_uri=req.offset_uri,
             spotify_web_session=spotify_session,
         )
+        achievements_engine.record_event("spotify_lossless")
+        return res
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -710,7 +759,9 @@ async def api_librespot_save_key(req: SoloistApiKeyRequest) -> dict[str, Any]:
 @app.post("/api/spotify/queue/add")
 async def api_spotify_queue_add(req: SpotifyQueueAddRequest) -> dict[str, Any]:
     try:
-        return await spotify_session.add_to_queue(req.uri, req.device_id)
+        res = await spotify_session.add_to_queue(req.uri, req.device_id)
+        achievements_engine.record_event("spotify_queue_add")
+        return res
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -741,6 +792,186 @@ async def api_spotify_lyrics(
         return await fetch_lyrics(client, artist, title, duration=duration)
 
 
+# ---------- SPOTIFY-ONLY WEEKLY REPORT & MONTHLY WRAPPED ----------
+@app.post("/api/spotify/stats/sync")
+async def api_spotify_stats_sync(force: bool = Query(False)) -> dict[str, Any]:
+    try:
+        return await spotify_stats_engine.sync_with_spotify(spotify_session, force=force)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/stats/scrobble")
+async def api_spotify_stats_scrobble(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    return spotify_stats_engine.record_live_scrobble(payload)
+
+
+@app.get("/api/spotify/stats/weekly")
+async def api_spotify_stats_weekly(
+    week: Optional[str] = Query(None),
+    sync: bool = Query(True),
+    force_sync: bool = Query(False),
+) -> dict[str, Any]:
+    if sync or force_sync:
+        try:
+            await spotify_stats_engine.sync_with_spotify(spotify_session, force=force_sync)
+        except Exception:
+            pass
+    report = spotify_stats_engine.get_weekly_report(week_key=week)
+    st = spotify_session.get_public_status()
+    report["user"] = st.get("user")
+    return report
+
+
+@app.get("/api/spotify/stats/wrapped")
+async def api_spotify_stats_wrapped(
+    month: Optional[str] = Query(None),
+    sync: bool = Query(True),
+    force_sync: bool = Query(False),
+) -> dict[str, Any]:
+    if sync or force_sync:
+        try:
+            await spotify_stats_engine.sync_with_spotify(spotify_session, force=force_sync)
+        except Exception:
+            pass
+    wrapped = spotify_stats_engine.get_monthly_wrapped(month_key=month)
+    st = spotify_session.get_public_status()
+    wrapped["user"] = st.get("user")
+    return wrapped
+
+
+_WRAPPED_PREVIEW_CACHE: dict[str, tuple[float, str, str]] = {}
+_ALLOWED_PREVIEW_HOSTS = (".dzcdn.net", ".mzstatic.com", ".scdn.co")
+
+
+@app.get("/api/spotify/stats/preview-url")
+async def api_spotify_wrapped_preview_url(
+    artist: str = Query(""),
+    title: str = Query(""),
+) -> dict[str, Any]:
+    """Fast 30s chorus preview resolver (Deezer + iTunes fallback) for Spotify Wrapped background music."""
+    clean_t = (title or "").strip()
+    clean_a = (artist or "").split(",")[0].strip()
+    if not clean_t:
+        return {"preview_url": "", "source": ""}
+    cache_key = f"{clean_a.lower()}|{clean_t.lower()}"
+    now = time.time()
+    cached = _WRAPPED_PREVIEW_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < 900.0:
+        raw_u, src = cached[1], cached[2]
+        from urllib.parse import quote
+        return {
+            "preview_url": f"/api/spotify/stats/preview-audio?url={quote(raw_u, safe='')}" if raw_u else "",
+            "source": src,
+        }
+
+    q = f"{clean_a} {clean_t}".strip()
+    found_url = ""
+    found_src = ""
+    async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=5.0) as client:
+        # 1) Deezer public search -> instant high-energy 30s chorus MP3s
+        try:
+            r = await client.get("https://api.deezer.com/search", params={"q": q, "limit": 4})
+            if r.status_code == 200:
+                items = (r.json() or {}).get("data") or []
+                for it in items:
+                    pu = str(it.get("preview") or "")
+                    if pu.startswith("https://"):
+                        found_url = pu
+                        found_src = "deezer"
+                        break
+        except Exception:
+            pass
+
+        # 2) Fallback: iTunes Search API -> 30s AAC/M4A previews
+        if not found_url:
+            try:
+                r2 = await client.get(
+                    "https://itunes.apple.com/search",
+                    params={"term": q, "entity": "song", "limit": 4},
+                )
+                if r2.status_code == 200:
+                    items2 = (r2.json() or {}).get("results") or []
+                    for it in items2:
+                        pu = str(it.get("previewUrl") or "")
+                        if pu.startswith("https://"):
+                            found_url = pu
+                            found_src = "itunes"
+                            break
+            except Exception:
+                pass
+
+    if len(_WRAPPED_PREVIEW_CACHE) > 200:
+        _WRAPPED_PREVIEW_CACHE.clear()
+    _WRAPPED_PREVIEW_CACHE[cache_key] = (now, found_url, found_src)
+    from urllib.parse import quote
+    return {
+        "preview_url": f"/api/spotify/stats/preview-audio?url={quote(found_url, safe='')}" if found_url else "",
+        "source": found_src,
+    }
+
+
+@app.get("/api/spotify/stats/preview-audio")
+async def api_spotify_wrapped_preview_audio(url: str = Query(...)):
+    """CORS-safe proxy for 30s Wrapped background previews so WebAudio AnalyserNode works cleanly."""
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not any(host.endswith(suf) for suf in _ALLOWED_PREVIEW_HOSTS):
+        raise HTTPException(status_code=400, detail="URL preview nepermis.")
+    try:
+        client = _get_image_proxy_client()
+        resp = await client.get(url, timeout=10.0)
+        if resp.status_code != 200:
+            raise HTTPException(status_code=404, detail="Preview indisponibil.")
+        ctype = resp.headers.get("content-type", "audio/mpeg")
+        return Response(
+            content=resp.content,
+            media_type=ctype,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Cache-Control": "public, max-age=1800",
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Eroare la încărcarea preview-ului audio.")
+
+
+class SaveWrappedPosterRequest(BaseModel):
+    data_url: str
+    filename: str = "spotify-wrapped.png"
+
+
+@app.post("/api/spotify/stats/save-poster")
+async def api_spotify_save_wrapped_poster(req: SaveWrappedPosterRequest) -> dict[str, Any]:
+    """Save generated Weekly Report / Monthly Wrapped PNG poster directly into the user's Aura Music Downloads folder."""
+    import base64
+
+    raw_url = (req.data_url or "").strip()
+    if "," not in raw_url:
+        raise HTTPException(status_code=400, detail="Imagine PNG invalidă.")
+    b64_part = raw_url.split(",", 1)[1]
+    try:
+        png_bytes = base64.b64decode(b64_part)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Nu s-a putut decoda imaginea PNG.")
+    if len(png_bytes) < 128 or len(png_bytes) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Dimensiune imagine PNG invalidă.")
+
+    out_dir = Path(load_settings()["output_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = sanitize_filename(Path(req.filename or "spotify-wrapped.png").stem) or "spotify-wrapped"
+    dest = out_dir / f"{stem}.png"
+    idx = 2
+    while dest.exists():
+        dest = out_dir / f"{stem} ({idx}).png"
+        idx += 1
+    dest.write_bytes(png_bytes)
+    return {"ok": True, "path": str(dest), "file_name": dest.name, "folder": str(out_dir)}
+
+
 @app.post("/api/analyze")
 async def api_analyze(req: AnalyzeRequest) -> dict[str, Any]:
     raw = (req.query or "").strip()
@@ -759,8 +990,10 @@ async def api_analyze(req: AnalyzeRequest) -> dict[str, Any]:
     try:
         if platform == "search":
             results = await search_youtube(raw, limit=10)
+            achievements_engine.record_event("search", {"kind": "analyze_search"})
             return {"type": "search", "query": raw, "results": results}
         info = await analyze_any_url(raw, cookies_browser=cookies_browser)
+        achievements_engine.record_event("search", {"kind": "analyze_url", "platform": platform})
         return {"type": "media", "data": info}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -769,6 +1002,7 @@ async def api_analyze(req: AnalyzeRequest) -> dict[str, Any]:
 @app.get("/api/search")
 async def api_search(q: str = Query(..., min_length=1)) -> dict[str, Any]:
     results = await search_youtube(q, limit=10)
+    achievements_engine.record_event("search", {"kind": "direct_search"})
     return {"results": results}
 
 
@@ -782,7 +1016,9 @@ async def api_explore_catalog() -> dict[str, Any]:
 async def api_explore_chart(chart_id: str, refresh: bool = Query(False)) -> dict[str, Any]:
     from .explore_engine import fetch_explore_chart
     try:
-        return await fetch_explore_chart(chart_id, force_refresh=refresh)
+        data = await fetch_explore_chart(chart_id, force_refresh=refresh)
+        achievements_engine.record_event("explore_chart", {"chart_id": chart_id})
+        return data
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1030,6 +1266,8 @@ async def api_playlist_enrich_covers(req: PlaylistCoversRequest) -> dict[str, An
 @app.post("/api/download-batch")
 async def api_download_batch(req: BatchDownloadRequest) -> dict[str, Any]:
     created = [manager.create_job(item.model_dump()) for item in req.items]
+    if len(created) >= 3:
+        achievements_engine.record_event("batch_download", {"count": len(created)})
     return {"jobs": created}
 
 
@@ -1375,6 +1613,7 @@ async def api_save_artwork(req: SaveArtworkRequest) -> dict[str, Any]:
         fname = sanitize_filename(f"{req.title} (Artwork HD)") + ".jpg"
         dest = out_dir / fname
         dest.write_bytes(jpeg)
+        achievements_engine.record_event("artwork_saved")
         return {"ok": True, "path": str(dest), "file_name": fname}
 
 
@@ -1417,6 +1656,7 @@ async def api_fx_get_presets() -> dict[str, Any]:
 @app.post("/api/fx/presets")
 async def api_fx_save_preset(req: CustomPresetRequest) -> dict[str, Any]:
     presets = save_custom_fx_preset(req.name, req.fx)
+    achievements_engine.record_event("fx_custom_preset")
     return {"presets": presets}
 
 
@@ -1531,6 +1771,33 @@ async def api_fx_export(req: FxExportRequest) -> dict[str, Any]:
                 }
             )
         exported.append(result)
+    if exported:
+        total_mb = sum(float(x.get("file_size_mb") or 0.0) for x in exported)
+        first_fx = req.items[0].fx if req.items else {}
+        preset_str = str(first_fx.get("preset") or "")
+        spd = float(first_fx.get("speed") or 1.0)
+        is_slowed = spd <= 0.92 and float(first_fx.get("reverb") or 0.0) >= 15
+        is_nightcore = spd >= 1.12
+        is_8d = bool(first_fx.get("spatial_8d")) or float(first_fx.get("pan_8d") or 0.0) > 0
+        is_underwater = float(first_fx.get("muffled") or 0.0) >= 20
+        is_lofi = float(first_fx.get("vinyl_crackle") or 0.0) >= 10
+        is_bass = float(first_fx.get("bass_boost") or 0.0) >= 15
+        is_pitch = bool(first_fx.get("pitch_enabled")) and abs(float(first_fx.get("pitch_semitones") or 0.0)) >= 0.5
+        achievements_engine.record_event(
+            "fx_export",
+            {
+                "count": len(exported),
+                "file_size_mb": total_mb,
+                "preset": preset_str,
+                "is_slowed": is_slowed,
+                "is_nightcore": is_nightcore,
+                "is_8d": is_8d,
+                "is_underwater": is_underwater,
+                "is_lofi": is_lofi,
+                "is_bass": is_bass,
+                "is_pitch": is_pitch,
+            },
+        )
     return {"exported": exported}
 
 
@@ -1606,6 +1873,7 @@ async def api_stems_export_mix(req: StemExportMixRequest) -> dict[str, Any]:
                 "timestamp": time.time(),
             }
         )
+    achievements_engine.record_event("stem_mix_export", {"file_size_mb": float(res.get("file_size_mb") or 0.0)})
     return {"exported": res}
 
 
@@ -1648,6 +1916,7 @@ async def api_stems_save_single(req: SaveSingleStemRequest) -> dict[str, Any]:
                 "timestamp": time.time(),
             }
         )
+    achievements_engine.record_event("stem_single_save", {"file_size_mb": sz_mb})
     return {"file_path": str(dest), "file_name": dest.name}
 
 
@@ -1822,6 +2091,7 @@ async def api_player_add_files() -> dict[str, Any]:
     if picked:
         cur = _load_extra_player_paths()
         _save_extra_player_paths(picked + cur)
+        achievements_engine.record_event("local_import", {"count": len(picked)})
     tracks = await asyncio.to_thread(_build_player_library_sync)
     return {"added": len(picked), "tracks": tracks}
 
@@ -1858,8 +2128,450 @@ async def api_player_add_folder() -> dict[str, Any]:
             added = len(found)
             cur = _load_extra_player_paths()
             _save_extra_player_paths(found + cur)
+            achievements_engine.record_event("local_import", {"count": added})
     tracks = await asyncio.to_thread(_build_player_library_sync)
     return {"added": added, "folder": chosen, "tracks": tracks}
+
+
+# ==================== ACHIEVEMENTS, XP, DAILY QUESTS & REWARDS ====================
+class AchievementEventRequest(BaseModel):
+    event: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.get("/api/achievements")
+async def api_get_achievements() -> dict[str, Any]:
+    return achievements_engine.get_snapshot()
+
+
+@app.post("/api/achievements/event")
+async def api_record_achievement_event(req: AchievementEventRequest) -> dict[str, Any]:
+    ev = (req.event or "").strip()
+    if not ev:
+        raise HTTPException(status_code=400, detail="Eveniment lipsă.")
+    return achievements_engine.record_event(ev, req.payload, broadcast=False)
+
+
+@app.post("/api/achievements/preferences")
+async def api_update_achievement_prefs(prefs: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    return achievements_engine.update_preferences(prefs)
+
+
+@app.post("/api/achievements/sync-history")
+async def api_sync_achievements_history() -> dict[str, Any]:
+    all_convs = aura_db.list_conversions(limit=500, include_deleted_from_disk=True)
+    return achievements_engine.sync_from_history(all_convs or load_history(), len(load_custom_fx_presets()), force=True)
+
+
+@app.get("/api/achievements/export")
+async def api_export_achievements() -> dict[str, Any]:
+    return {"backup": achievements_engine.export_raw()}
+
+
+@app.post("/api/achievements/import")
+async def api_import_achievements(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    raw = body.get("backup") if isinstance(body, dict) and "backup" in body else body
+    try:
+        return {"ok": True, "snapshot": achievements_engine.import_raw(raw)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/achievements/reset")
+async def api_reset_achievements() -> dict[str, Any]:
+    return {"ok": True, "snapshot": achievements_engine.reset_all()}
+
+
+# ==================== SQLITE DATABASE & FIREBASE CLOUD SYNC ====================
+class FirebaseConfigRequest(BaseModel):
+    apiKey: str = ""
+    authDomain: str = ""
+    projectId: str = ""
+    storageBucket: str = ""
+    messagingSenderId: str = ""
+    appId: str = ""
+    measurementId: str = ""
+    clear: bool = False
+
+
+class AuthSessionRequest(BaseModel):
+    uid: str = DEFAULT_GUEST_UID
+    email: str = ""
+    display_name: str = ""
+    photo_url: str = ""
+    provider: str = "guest"
+    is_guest: bool = True
+    merge_guest: bool = True
+
+
+def _fit_json_list(items: list[dict[str, Any]], max_chars: int) -> str:
+    """Serialize a list to compact JSON safely staying under Firestore string-size caps."""
+    cur = list(items)
+    raw = json.dumps(cur, ensure_ascii=False, separators=(",", ":"))
+    while len(raw) > max_chars and len(cur) > 1:
+        cur = cur[: max(1, int(len(cur) * 0.75))]
+        raw = json.dumps(cur, ensure_ascii=False, separators=(",", ":"))
+    if len(raw) > max_chars:
+        return "[]"
+    return raw
+
+
+def _build_cloud_bundle_for_uid(uid: str) -> dict[str, Any]:
+    # Ensure current week & current month snapshots are freshly archived before exporting
+    try:
+        spotify_stats_engine.get_weekly_report()
+        spotify_stats_engine.get_monthly_wrapped()
+    except Exception:
+        pass
+
+    profile = aura_db.get_user_profile(uid)
+    vault = aura_db.get_vault_stats(uid)
+    ach_snap = achievements_engine.get_snapshot()
+    ach_raw = achievements_engine.get_raw_state()
+    ach_summary = ach_snap.get("summary") or {}
+    ach_prefs = ach_snap.get("preferences") or {}
+
+    provider = str(profile.get("provider") or "guest").lower()
+    if provider not in ("guest", "email", "google"):
+        provider = "email"
+
+    profile_doc = {
+        "uid": uid[:128],
+        "displayName": str(profile.get("display_name") or "Aura User")[:80],
+        "photoURL": str(profile.get("photo_url") or "")[:512],
+        "provider": provider,
+        "level": max(1, min(500, int(ach_summary.get("level") or 1))),
+        "totalXp": max(0, min(10_000_000, int(ach_summary.get("total_xp") or 0))),
+        "unlockedCount": max(0, min(500, int(ach_summary.get("unlocked_count") or 0))),
+        "equippedTheme": str(ach_prefs.get("equipped_theme") or "reactive")[:40],
+        "equippedBadge": str(ach_prefs.get("equipped_badge") or "listener")[:40],
+        "totalConversions": max(0, min(1_000_000, int(vault.get("conversions_total") or 0))),
+        "totalMbConverted": round(max(0.0, min(10_000_000.0, float(vault.get("conversions_mb") or 0.0))), 2),
+        "spotifyMinutesTotal": max(0, min(10_000_000, int(vault.get("spotify_minutes_total") or 0))),
+    }
+
+    ach_json = json.dumps(ach_raw, ensure_ascii=False, separators=(",", ":"))
+    if len(ach_json) > 240_000:
+        trimmed_raw = dict(ach_raw)
+        trimmed_raw["recent_unlocks"] = (ach_raw.get("recent_unlocks") or [])[:20]
+        ach_json = json.dumps(trimmed_raw, ensure_ascii=False, separators=(",", ":"))[:245_000]
+    achievements_doc = {
+        "uid": uid[:128],
+        "version": 2,
+        "payloadJson": ach_json,
+    }
+
+    convs = aura_db.list_conversions(uid=uid, limit=400, include_deleted_from_disk=True)
+    compact_convs = [
+        {
+            "id": c.get("id", ""),
+            "title": str(c.get("title") or "")[:160],
+            "artist": str(c.get("artist") or "")[:120],
+            "album": str(c.get("album") or "")[:120],
+            "platform": str(c.get("platform") or "")[:40],
+            "mode": str(c.get("mode") or "audio")[:16],
+            "format": str(c.get("format") or "")[:16],
+            "quality": str(c.get("quality") or "")[:32],
+            "duration": int(c.get("duration") or 0),
+            "thumbnail": str(c.get("thumbnail") or "")[:300],
+            "file_name": str(c.get("file_name") or "")[:180],
+            "file_size_mb": round(float(c.get("file_size_mb") or 0.0), 2),
+            "trimmed": bool(c.get("trimmed")),
+            "loudnorm": bool(c.get("loudnorm")),
+            "has_fx": bool(c.get("has_fx")),
+            "timestamp": float(c.get("timestamp") or 0.0),
+        }
+        for c in convs
+    ]
+    presets = aura_db.load_fx_presets(uid=uid)
+    conversions_doc = {
+        "uid": uid[:128],
+        "totalCount": max(0, min(1_000_000, int(vault.get("conversions_total") or len(compact_convs)))),
+        "totalMb": round(max(0.0, min(10_000_000.0, float(vault.get("conversions_mb") or 0.0))), 2),
+        "itemsJson": _fit_json_list(compact_convs, 430_000),
+        "presetsJson": _fit_json_list(presets, 95_000),
+    }
+
+    weekly_docs: dict[str, dict[str, Any]] = {}
+    for w in aura_db.list_weekly_snapshots(uid=uid, limit=16):
+        wk = str(w.get("week_key") or "").strip()
+        if not wk:
+            continue
+        rep_clean = dict(w.get("report") or {})
+        rep_clean.pop("available_weeks", None)
+        rep_json = json.dumps(rep_clean, ensure_ascii=False, separators=(",", ":"))
+        if len(rep_json) > 195_000:
+            rep_clean["top_artists"] = (rep_clean.get("top_artists") or [])[:5]
+            rep_clean["top_tracks"] = (rep_clean.get("top_tracks") or [])[:5]
+            rep_json = json.dumps(rep_clean, ensure_ascii=False, separators=(",", ":"))[:195_000]
+        weekly_docs[wk] = {
+            "uid": uid[:128],
+            "weekKey": wk[:10],
+            "rangeLabel": str(w.get("range_label") or "")[:64],
+            "minutes": max(0, min(20_000, int(w.get("minutes") or 0))),
+            "plays": max(0, min(50_000, int(w.get("plays") or 0))),
+            "reportJson": rep_json,
+        }
+
+    # Group raw Spotify plays by YYYY-MM so Monthly Wrapped docs sync both summary AND raw plays
+    plays_by_month: dict[str, list[dict[str, Any]]] = {}
+    for ev in aura_db.load_spotify_plays(uid=uid, limit=15000):
+        ts = float(ev.get("ts") or 0)
+        if ts <= 0:
+            continue
+        t_st = time.localtime(ts)
+        mk = f"{t_st.tm_year:04d}-{t_st.tm_mon:02d}"
+        plays_by_month.setdefault(mk, []).append(ev)
+
+    wrapped_docs: dict[str, dict[str, Any]] = {}
+    for m in aura_db.list_monthly_wrapped_snapshots(uid=uid, limit=12):
+        mk = str(m.get("month_key") or "").strip()
+        if not mk:
+            continue
+        wr_clean = dict(m.get("wrapped") or {})
+        wr_clean.pop("available_months", None)
+        wr_json = json.dumps(wr_clean, ensure_ascii=False, separators=(",", ":"))
+        if len(wr_json) > 240_000:
+            wr_clean["top_artists"] = (wr_clean.get("top_artists") or [])[:5]
+            wr_clean["top_tracks"] = (wr_clean.get("top_tracks") or [])[:5]
+            wr_json = json.dumps(wr_clean, ensure_ascii=False, separators=(",", ":"))[:240_000]
+        month_events = plays_by_month.get(mk, [])[-1200:]
+        wrapped_docs[mk] = {
+            "uid": uid[:128],
+            "monthKey": mk[:10],
+            "monthLabel": str(m.get("month_label") or "")[:64],
+            "minutes": max(0, min(60_000, int(m.get("minutes") or 0))),
+            "plays": max(0, min(100_000, int(m.get("plays") or 0))),
+            "wrappedJson": wr_json,
+            "eventsJson": _fit_json_list(month_events, 430_000),
+        }
+
+    return {
+        "uid": uid,
+        "dirty_rev": aura_db.dirty_rev,
+        "profile": profile_doc,
+        "achievements": achievements_doc,
+        "conversions": conversions_doc,
+        "weekly": weekly_docs,
+        "wrapped": wrapped_docs,
+    }
+
+
+@app.get("/api/db/status")
+async def api_db_status() -> dict[str, Any]:
+    aura_db.migrate_legacy_json_if_needed()
+    return {
+        "ok": True,
+        "active_uid": aura_db.active_uid,
+        "dirty_rev": aura_db.dirty_rev,
+        "profile": aura_db.get_user_profile(),
+        "vault": aura_db.get_vault_stats(),
+        "firebase_config": aura_db.get_meta("firebase_config", None),
+    }
+
+
+@app.post("/api/db/firebase-config")
+async def api_db_save_firebase_config(req: FirebaseConfigRequest) -> dict[str, Any]:
+    if req.clear:
+        aura_db.set_meta("firebase_config", None)
+        return {"ok": True, "firebase_config": None}
+    cfg = {
+        "apiKey": req.apiKey.strip(),
+        "authDomain": req.authDomain.strip(),
+        "projectId": req.projectId.strip(),
+        "storageBucket": req.storageBucket.strip(),
+        "messagingSenderId": req.messagingSenderId.strip(),
+        "appId": req.appId.strip(),
+    }
+    if req.measurementId.strip():
+        cfg["measurementId"] = req.measurementId.strip()
+    if not cfg["apiKey"] or not cfg["projectId"] or not cfg["appId"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Configurația Firebase trebuie să conțină cel puțin apiKey, projectId și appId.",
+        )
+    if not cfg["authDomain"]:
+        cfg["authDomain"] = f"{cfg['projectId']}.firebaseapp.com"
+    aura_db.set_meta("firebase_config", cfg)
+    return {"ok": True, "firebase_config": cfg}
+
+
+@app.post("/api/db/auth/session")
+async def api_db_auth_session(req: AuthSessionRequest) -> dict[str, Any]:
+    clean_uid = (req.uid or DEFAULT_GUEST_UID).strip() or DEFAULT_GUEST_UID
+    is_guest = bool(req.is_guest) or (clean_uid == DEFAULT_GUEST_UID)
+    guest_ach_to_merge: Optional[dict[str, Any]] = None
+
+    if not is_guest and req.merge_guest:
+        aura_db.merge_guest_into_uid(clean_uid)
+        guest_ach_to_merge = aura_db.load_achievements_state(DEFAULT_GUEST_UID)
+
+    profile = aura_db.set_active_user(
+        uid=clean_uid,
+        email=req.email.strip(),
+        display_name=req.display_name.strip(),
+        photo_url=req.photo_url.strip(),
+        provider="guest" if is_guest else (req.provider.strip() or "email"),
+        is_guest=is_guest,
+    )
+
+    ach_snap = achievements_engine.reload_for_active_uid(broadcast=False)
+    if guest_ach_to_merge:
+        ach_snap = achievements_engine.merge_remote_state(guest_ach_to_merge, broadcast=False)
+    spotify_stats_engine.reload_for_active_uid()
+
+    _broadcast_achievements_update(
+        {
+            "type": "achievements_update",
+            "newly_unlocked": [],
+            "newly_completed_quests": [],
+            "level_up": None,
+            "snapshot": ach_snap,
+        }
+    )
+
+    return {
+        "ok": True,
+        "profile": profile,
+        "vault": aura_db.get_vault_stats(clean_uid),
+        "dirty_rev": aura_db.dirty_rev,
+        "achievements_snapshot": ach_snap,
+    }
+
+
+@app.get("/api/db/cloud-bundle")
+async def api_db_cloud_bundle() -> dict[str, Any]:
+    return _build_cloud_bundle_for_uid(aura_db.active_uid)
+
+
+@app.post("/api/db/cloud-merge")
+async def api_db_cloud_merge(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    uid = aura_db.active_uid
+    merged_stats = {"conversions": 0, "presets": 0, "spotify_plays": 0, "weekly": 0, "wrapped": 0, "achievements": False}
+
+    # 1) Achievements merge
+    ach_doc = body.get("achievements")
+    if isinstance(ach_doc, dict) and ach_doc.get("payloadJson"):
+        try:
+            rem_ach = json.loads(ach_doc["payloadJson"])
+            if isinstance(rem_ach, dict):
+                achievements_engine.merge_remote_state(rem_ach, broadcast=False)
+                merged_stats["achievements"] = True
+        except Exception:
+            pass
+
+    # 2) Permanent conversions & custom FX presets merge
+    conv_doc = body.get("conversions")
+    if isinstance(conv_doc, dict):
+        if conv_doc.get("itemsJson"):
+            try:
+                rem_items = json.loads(conv_doc["itemsJson"])
+                if isinstance(rem_items, list):
+                    for it in rem_items:
+                        if not isinstance(it, dict):
+                            continue
+                        fp = str(it.get("file_path") or "")
+                        exists_local = bool(fp and Path(fp).exists())
+                        aura_db.record_conversion(it, uid=uid, deleted_from_disk=not exists_local)
+                        merged_stats["conversions"] += 1
+            except Exception:
+                pass
+        if conv_doc.get("presetsJson"):
+            try:
+                rem_presets = json.loads(conv_doc["presetsJson"])
+                if isinstance(rem_presets, list) and rem_presets:
+                    local_presets = aura_db.load_fx_presets(uid=uid)
+                    by_id = {p["id"]: p for p in local_presets if isinstance(p, dict) and p.get("id")}
+                    for p in rem_presets:
+                        if isinstance(p, dict) and p.get("id"):
+                            by_id.setdefault(p["id"], p)
+                    aura_db.save_fx_presets(list(by_id.values()), uid=uid)
+                    merged_stats["presets"] = len(rem_presets)
+            except Exception:
+                pass
+
+    # 3) Weekly archived snapshots merge
+    weekly_docs = body.get("weekly")
+    if isinstance(weekly_docs, dict):
+        for wk, doc_data in weekly_docs.items():
+            if not isinstance(doc_data, dict) or not doc_data.get("reportJson"):
+                continue
+            try:
+                rep = json.loads(doc_data["reportJson"])
+                if isinstance(rep, dict):
+                    existing = aura_db.get_weekly_snapshot(wk, uid=uid)
+                    ex_plays = int(((existing or {}).get("summary") or {}).get("plays") or 0)
+                    rem_plays = int((rep.get("summary") or {}).get("plays") or doc_data.get("plays") or 0)
+                    if not existing or rem_plays >= ex_plays:
+                        aura_db.save_weekly_snapshot(wk, rep, uid=uid)
+                        merged_stats["weekly"] += 1
+            except Exception:
+                pass
+
+    # 4) Monthly wrapped snapshots & raw Spotify plays merge
+    wrapped_docs = body.get("wrapped")
+    if isinstance(wrapped_docs, dict):
+        for mk, doc_data in wrapped_docs.items():
+            if not isinstance(doc_data, dict):
+                continue
+            if doc_data.get("eventsJson"):
+                try:
+                    rem_evs = json.loads(doc_data["eventsJson"])
+                    if isinstance(rem_evs, list) and rem_evs:
+                        merged_stats["spotify_plays"] += spotify_stats_engine.merge_remote_events(rem_evs)
+                except Exception:
+                    pass
+            if doc_data.get("wrappedJson"):
+                try:
+                    wr = json.loads(doc_data["wrappedJson"])
+                    if isinstance(wr, dict):
+                        existing = aura_db.get_monthly_wrapped_snapshot(mk, uid=uid)
+                        ex_plays = int(((existing or {}).get("summary") or {}).get("plays") or 0)
+                        rem_plays = int((wr.get("summary") or {}).get("plays") or doc_data.get("plays") or 0)
+                        if not existing or rem_plays >= ex_plays:
+                            aura_db.save_monthly_wrapped_snapshot(mk, wr, uid=uid)
+                            merged_stats["wrapped"] += 1
+                except Exception:
+                    pass
+
+    last_sync = aura_db.touch_user_sync(uid)
+    ach_snap = achievements_engine.get_snapshot()
+    _broadcast_achievements_update(
+        {
+            "type": "achievements_update",
+            "newly_unlocked": [],
+            "newly_completed_quests": [],
+            "level_up": None,
+            "snapshot": ach_snap,
+        }
+    )
+
+    return {
+        "ok": True,
+        "last_sync_at": last_sync,
+        "merged_stats": merged_stats,
+        "profile": aura_db.get_user_profile(uid),
+        "vault": aura_db.get_vault_stats(uid),
+        "dirty_rev": aura_db.dirty_rev,
+        "bundle": _build_cloud_bundle_for_uid(uid),
+    }
+
+
+@app.post("/api/db/touch-sync")
+async def api_db_touch_sync() -> dict[str, Any]:
+    ts = aura_db.touch_user_sync()
+    return {"ok": True, "last_sync_at": ts, "dirty_rev": aura_db.dirty_rev}
+
+
+@app.get("/api/db/download-sqlite")
+async def api_db_download_sqlite():
+    if not aura_db.db_path.exists():
+        raise HTTPException(status_code=404, detail="Baza de date locală nu există încă.")
+    return FileResponse(
+        path=str(aura_db.db_path),
+        filename="aura_music.db",
+        media_type="application/x-sqlite3",
+    )
 
 
 @app.websocket("/ws")
@@ -1876,7 +2588,13 @@ async def websocket_endpoint(ws: WebSocket):
         await ws.send_json({"type": "snapshot", "jobs": snapshot, "stem_jobs": stem_snap})
         while True:
             msg = await q.get()
-            if isinstance(msg, dict) and msg.get("type") in ("stem_update", "app_update", "media_command", "window_state"):
+            if isinstance(msg, dict) and msg.get("type") in (
+                "stem_update",
+                "app_update",
+                "media_command",
+                "window_state",
+                "achievements_update",
+            ):
                 await ws.send_json(msg)
             elif isinstance(msg, dict) and msg.get("id") and msg.get("status"):
                 await ws.send_json({"type": "job_update", "job": msg})

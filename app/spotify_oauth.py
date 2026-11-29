@@ -396,6 +396,98 @@ class SpotifySessionManager:
 
         return {"recent": recent_tracks, "top": top_tracks}
 
+    async def get_recently_played_detailed(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Return up to 50 recently played Spotify entries with exact played_at timestamps and artist IDs."""
+        rec = await self.api_request("GET", "/me/player/recently-played", params={"limit": min(50, max(1, limit))})
+        out: list[dict[str, Any]] = []
+        for item in rec.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            raw_tr = item.get("track") or {}
+            tr = _normalize_track(raw_tr, len(out) + 1)
+            if not tr:
+                continue
+            raw_artists = [
+                {"id": str(a.get("id") or ""), "name": str(a.get("name") or "")}
+                for a in (raw_tr.get("artists") or [])
+                if isinstance(a, dict) and a.get("name")
+            ]
+            out.append(
+                {
+                    "played_at": str(item.get("played_at") or ""),
+                    "track": tr,
+                    "artists": raw_artists,
+                    "popularity": int(raw_tr.get("popularity") or 0),
+                }
+            )
+        return out
+
+    async def get_top_artists(self, time_range: str = "short_term", limit: int = 30) -> list[dict[str, Any]]:
+        tr_clean = time_range if time_range in ("short_term", "medium_term", "long_term") else "short_term"
+        d = await self.api_request(
+            "GET",
+            "/me/top/artists",
+            params={"time_range": tr_clean, "limit": min(50, max(1, limit))},
+        )
+        artists: list[dict[str, Any]] = []
+        for idx, ar in enumerate(d.get("items") or [], start=1):
+            if not isinstance(ar, dict) or not ar.get("name"):
+                continue
+            imgs = ar.get("images") or []
+            artists.append(
+                {
+                    "rank": idx,
+                    "id": str(ar.get("id") or ""),
+                    "name": str(ar.get("name") or ""),
+                    "avatar": imgs[0].get("url", "") if imgs else "",
+                    "genres": [str(g) for g in (ar.get("genres") or []) if g],
+                    "popularity": int(ar.get("popularity") or 0),
+                    "followers": int(((ar.get("followers") or {}).get("total")) or 0),
+                }
+            )
+        return artists
+
+    async def get_top_tracks_detailed(self, time_range: str = "short_term", limit: int = 30) -> list[dict[str, Any]]:
+        tr_clean = time_range if time_range in ("short_term", "medium_term", "long_term") else "short_term"
+        d = await self.api_request(
+            "GET",
+            "/me/top/tracks",
+            params={"time_range": tr_clean, "limit": min(50, max(1, limit))},
+        )
+        tracks: list[dict[str, Any]] = []
+        for idx, raw_tr in enumerate(d.get("items") or [], start=1):
+            tr = _normalize_track(raw_tr, idx)
+            if not tr:
+                continue
+            tr["rank"] = idx
+            tr["popularity"] = int(raw_tr.get("popularity") or 0)
+            tr["artists_meta"] = [
+                {"id": str(a.get("id") or ""), "name": str(a.get("name") or "")}
+                for a in (raw_tr.get("artists") or [])
+                if isinstance(a, dict) and a.get("name")
+            ]
+            tracks.append(tr)
+        return tracks
+
+    async def get_artists_batch(self, artist_ids: list[str]) -> dict[str, dict[str, Any]]:
+        clean_ids = list(dict.fromkeys([str(aid).strip() for aid in artist_ids if aid and len(str(aid).strip()) >= 10]))[:50]
+        if not clean_ids:
+            return {}
+        d = await self.api_request("GET", "/artists", params={"ids": ",".join(clean_ids)})
+        out: dict[str, dict[str, Any]] = {}
+        for ar in d.get("artists") or []:
+            if not isinstance(ar, dict) or not ar.get("id"):
+                continue
+            imgs = ar.get("images") or []
+            out[str(ar["id"])] = {
+                "id": str(ar["id"]),
+                "name": str(ar.get("name") or ""),
+                "avatar": imgs[0].get("url", "") if imgs else "",
+                "genres": [str(g) for g in (ar.get("genres") or []) if g],
+                "popularity": int(ar.get("popularity") or 0),
+            }
+        return out
+
     async def search_catalog(self, query: str) -> dict[str, Any]:
         d = await self.api_request(
             "GET",

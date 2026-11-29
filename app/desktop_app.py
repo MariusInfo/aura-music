@@ -132,6 +132,10 @@ def main() -> None:
 
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=3.0) as r:
             assert r.status == 200
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/db/status", timeout=3.0) as r:
+            assert r.status == 200
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/achievements", timeout=3.0) as r:
+            assert r.status == 200
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3.0) as r:
             assert r.status == 200
         assert (BIN_DIR / "ffmpeg.exe").exists(), f"Missing ffmpeg in {BIN_DIR}"

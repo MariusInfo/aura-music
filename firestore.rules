@@ -1,0 +1,320 @@
+rules_version = '2';
+
+// ============================================================================
+// Assumed Data Model — Aura Music Hybrid Cloud Sync (Firestore)
+// ============================================================================
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Access: Owner-only read/create/update; no public or cross-user read; no delete.
+// Fields:
+//   - uid: string (required, immutable, == userId, 1..128 chars)
+//   - displayName: string (required, 1..80 chars)
+//   - photoURL: string (required, empty "" or http(s) URL, 0..512 chars)
+//   - provider: string (required, enum: 'guest' | 'email' | 'google')
+//   - level: int (required, 1..500)
+//   - totalXp: int (required, 0..10000000)
+//   - unlockedCount: int (required, 0..500)
+//   - equippedTheme: string (required, 1..40 chars)
+//   - equippedBadge: string (required, 1..40 chars)
+//   - totalConversions: int (required, 0..1000000)
+//   - totalMbConverted: number (required, 0..10000000)
+//   - spotifyMinutesTotal: int (required, 0..10000000)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{userId}/cloud
+// Document ID: "achievements"
+// Access: Owner-only read; create/update require parent users/{userId} to exist.
+// Fields:
+//   - uid: string (required, immutable, == userId, 1..128 chars)
+//   - version: int (required, 1..10)
+//   - payloadJson: string (required, 2..250000 chars) - serialized achievements state
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{userId}/cloud
+// Document ID: "conversions"
+// Access: Owner-only read; create/update require parent users/{userId} to exist.
+// Fields:
+//   - uid: string (required, immutable, == userId, 1..128 chars)
+//   - totalCount: int (required, 0..1000000)
+//   - totalMb: number (required, 0..10000000)
+//   - itemsJson: string (required, 2..450000 chars) - serialized conversion log
+//   - presetsJson: string (required, 2..100000 chars) - serialized custom FX presets
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{userId}/weekly
+// Document ID: {weekKey} (ISO week key matching ^\d{4}-W\d{2}$)
+// Access: Owner-only read; create/update require parent users/{userId} to exist.
+// Fields:
+//   - uid: string (required, immutable, == userId, 1..128 chars)
+//   - weekKey: string (required, immutable, == {weekKey}, 7..10 chars)
+//   - rangeLabel: string (required, 0..64 chars)
+//   - minutes: int (required, 0..20000)
+//   - plays: int (required, 0..50000)
+//   - reportJson: string (required, 2..200000 chars) - archived weekly report snapshot
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{userId}/wrapped
+// Document ID: {monthKey} (Month key matching ^\d{4}-\d{2}$)
+// Access: Owner-only read; create/update require parent users/{userId} to exist.
+// Fields:
+//   - uid: string (required, immutable, == userId, 1..128 chars)
+//   - monthKey: string (required, immutable, == {monthKey}, 7..10 chars)
+//   - monthLabel: string (required, 0..64 chars)
+//   - minutes: int (required, 0..60000)
+//   - plays: int (required, 0..100000)
+//   - wrappedJson: string (required, 2..250000 chars) - archived monthly wrapped snapshot
+//   - eventsJson: string (required, 2..450000 chars) - monthly Spotify play events
+//   - updatedAt: timestamp (required, == request.time)
+//
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================================
+    // Helper Functions
+    // ========================================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return 'uid' in request.resource.data &&
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return 'uid' in request.resource.data &&
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalUrl(url) {
+      return url is string &&
+             url.size() <= 512 &&
+             (url == '' || url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function validIntRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function validNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // ========================================================================
+    // Domain Validators (Invoked on BOTH create and update)
+    // ========================================================================
+    function isValidUserProfile(data, userId) {
+      let allowed = [
+        'uid',
+        'displayName',
+        'photoURL',
+        'provider',
+        'level',
+        'totalXp',
+        'unlockedCount',
+        'equippedTheme',
+        'equippedBadge',
+        'totalConversions',
+        'totalMbConverted',
+        'spotifyMinutesTotal',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validString(data.displayName, 1, 80) &&
+             isValidOptionalUrl(data.photoURL) &&
+             data.provider in ['guest', 'email', 'google'] &&
+             validIntRange(data.level, 1, 500) &&
+             validIntRange(data.totalXp, 0, 10000000) &&
+             validIntRange(data.unlockedCount, 0, 500) &&
+             validString(data.equippedTheme, 1, 40) &&
+             validString(data.equippedBadge, 1, 40) &&
+             validIntRange(data.totalConversions, 0, 1000000) &&
+             validNumberRange(data.totalMbConverted, 0, 10000000) &&
+             validIntRange(data.spotifyMinutesTotal, 0, 10000000) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidAchievementsDoc(data, userId) {
+      let allowed = ['uid', 'version', 'payloadJson', 'updatedAt'];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validIntRange(data.version, 1, 10) &&
+             validString(data.payloadJson, 2, 250000) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidConversionsDoc(data, userId) {
+      let allowed = ['uid', 'totalCount', 'totalMb', 'itemsJson', 'presetsJson', 'updatedAt'];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validIntRange(data.totalCount, 0, 1000000) &&
+             validNumberRange(data.totalMb, 0, 10000000) &&
+             validString(data.itemsJson, 2, 450000) &&
+             validString(data.presetsJson, 2, 100000) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidWeeklyDoc(data, userId, weekKey) {
+      let allowed = ['uid', 'weekKey', 'rangeLabel', 'minutes', 'plays', 'reportJson', 'updatedAt'];
+      return weekKey.matches('^\\d{4}-W\\d{2}$') &&
+             hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validString(data.weekKey, 7, 10) &&
+             data.weekKey == weekKey &&
+             validString(data.rangeLabel, 0, 64) &&
+             validIntRange(data.minutes, 0, 20000) &&
+             validIntRange(data.plays, 0, 50000) &&
+             validString(data.reportJson, 2, 200000) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidWrappedDoc(data, userId, monthKey) {
+      let allowed = ['uid', 'monthKey', 'monthLabel', 'minutes', 'plays', 'wrappedJson', 'eventsJson', 'updatedAt'];
+      return monthKey.matches('^\\d{4}-\\d{2}$') &&
+             hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validString(data.monthKey, 7, 10) &&
+             data.monthKey == monthKey &&
+             validString(data.monthLabel, 0, 64) &&
+             validIntRange(data.minutes, 0, 60000) &&
+             validIntRange(data.plays, 0, 100000) &&
+             validString(data.wrappedJson, 2, 250000) &&
+             validString(data.eventsJson, 2, 450000) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    // ========================================================================
+    // User-Scoped Collections (Strict Owner-Only Isolation)
+    // ========================================================================
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       uidUnchanged() &&
+                       request.resource.data.createdAt == request.time &&
+                       isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+                       isDocOwner() &&
+                       uidNotModified() &&
+                       areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+                       isValidUserProfile(request.resource.data, userId);
+      allow delete: if false;
+
+      match /cloud/achievements {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         uidUnchanged() &&
+                         isValidAchievementsDoc(request.resource.data, userId);
+        allow update: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         isDocOwner() &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['uid']) &&
+                         isValidAchievementsDoc(request.resource.data, userId);
+        allow delete: if false;
+      }
+
+      match /cloud/conversions {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         uidUnchanged() &&
+                         isValidConversionsDoc(request.resource.data, userId);
+        allow update: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         isDocOwner() &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['uid']) &&
+                         isValidConversionsDoc(request.resource.data, userId);
+        allow delete: if false;
+      }
+
+      match /weekly/{weekKey} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         uidUnchanged() &&
+                         isValidWeeklyDoc(request.resource.data, userId, weekKey);
+        allow update: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         isDocOwner() &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['uid', 'weekKey']) &&
+                         isValidWeeklyDoc(request.resource.data, userId, weekKey);
+        allow delete: if false;
+      }
+
+      match /wrapped/{monthKey} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         uidUnchanged() &&
+                         isValidWrappedDoc(request.resource.data, userId, monthKey);
+        allow update: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         isDocOwner() &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['uid', 'monthKey']) &&
+                         isValidWrappedDoc(request.resource.data, userId, monthKey);
+        allow delete: if false;
+      }
+    }
+
+    // ========================================================================
+    // Default Deny All Other Paths
+    // ========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

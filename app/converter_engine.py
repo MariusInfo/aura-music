@@ -28,6 +28,7 @@ from .metadata_engine import (
     prepare_cover_jpeg,
 )
 
+from .database import aura_db
 from .paths import BIN_DIR, DEFAULT_DOWNLOAD_DIR, ROOT_DIR, RUNTIME_DIR
 
 FFMPEG_EXE = BIN_DIR / "ffmpeg.exe"
@@ -93,20 +94,28 @@ def save_settings(new_settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_history() -> list[dict[str, Any]]:
+    try:
+        aura_db.migrate_legacy_json_if_needed()
+        db_items = aura_db.list_conversions(limit=300, include_deleted_from_disk=False)
+        valid = []
+        for it in db_items:
+            fp = it.get("file_path") or ""
+            if fp and Path(fp).exists():
+                valid.append(it)
+            elif fp:
+                # Keep permanent DB statistics intact, only flag missing local disk file
+                aura_db.mark_conversion_deleted_from_disk(fp)
+        return valid[:250]
+    except Exception:
+        pass
     if HISTORY_FILE.exists():
         try:
             items = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
             if isinstance(items, list):
-                # Automatically prune ghost entries whose files were deleted from disk
                 valid = [
                     it for it in items
                     if it.get("file_path") and Path(it["file_path"]).exists()
                 ]
-                if len(valid) != len(items):
-                    HISTORY_FILE.write_text(
-                        json.dumps(valid[:250], indent=2, ensure_ascii=False),
-                        encoding="utf-8",
-                    )
                 return valid[:250]
         except Exception:
             pass
@@ -114,6 +123,11 @@ def load_history() -> list[dict[str, Any]]:
 
 
 def remove_history_by_path(file_path: str) -> None:
+    try:
+        # Permanent DB log retains the conversion count & MB; only flag disk deletion
+        aura_db.mark_conversion_deleted_from_disk(file_path)
+    except Exception:
+        pass
     if not HISTORY_FILE.exists():
         return
     try:
@@ -130,11 +144,10 @@ def remove_history_by_path(file_path: str) -> None:
 
 
 def append_history(entry: dict[str, Any]) -> None:
-    items = load_history()
-    items = [it for it in items if it.get("file_path") != entry.get("file_path")]
-    items.insert(0, entry)
-    HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    HISTORY_FILE.write_text(json.dumps(items[:250], indent=2, ensure_ascii=False), encoding="utf-8")
+    try:
+        aura_db.record_conversion(entry, deleted_from_disk=False)
+    except Exception:
+        pass
     # Un-exclude newly saved file from Music Player if it was previously removed
     excl_file = ROOT_DIR / ".runtime" / "player_excluded.json"
     if excl_file.exists() and entry.get("file_path"):
@@ -788,6 +801,42 @@ class DownloadManager:
                         "timestamp": time.time(),
                     }
                 )
+                try:
+                    from .achievements_engine import achievements_engine
+                    afx = job.get("audio_fx") or {}
+                    has_loudnorm = bool(afx.get("loudnorm") or job.get("loudnorm"))
+                    has_creative_fx = bool(
+                        afx.get("enabled")
+                        and (
+                            float(afx.get("reverb") or 0) > 0
+                            or abs(float(afx.get("speed") or 1.0) - 1.0) > 0.01
+                            or float(afx.get("bass_boost") or 0) > 0
+                            or float(afx.get("pan_8d") or 0) > 0
+                            or float(afx.get("muffled") or 0) > 0
+                            or float(afx.get("vinyl_crackle") or 0) > 0
+                            or (afx.get("pitch_enabled") and abs(float(afx.get("pitch_semitones") or 0)) > 0.1)
+                        )
+                    )
+                    is_trimmed = bool(
+                        (job.get("trim_start") is not None and float(job["trim_start"]) > 0.2)
+                        or (job.get("trim_end") is not None and float(job["trim_end"]) > 0)
+                    )
+                    achievements_engine.record_event(
+                        "download_completed",
+                        {
+                            "format": job["format"],
+                            "quality": job["quality"],
+                            "platform": job["platform"],
+                            "mode": job["mode"],
+                            "file_size_mb": size_mb,
+                            "loudnorm": has_loudnorm,
+                            "embed_lyrics": bool(job.get("embed_lyrics", True)),
+                            "trimmed": is_trimmed,
+                            "has_fx": has_creative_fx,
+                        },
+                    )
+                except Exception:
+                    pass
             except JobCancelledError:
                 job["status"] = "cancelled"
                 job["stage"] = "Anulat de utilizator"
