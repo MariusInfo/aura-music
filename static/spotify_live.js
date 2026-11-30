@@ -50,7 +50,13 @@
     librespotPairTimer: null,
     librespotPollTimer: null,
     volThrottleTimer: null,
+    lastVolSendTs: 0,
+    pendingSoloistVolInt: null,
+    lastSentSoloistInt: null,
     lastVolDragTs: 0,
+    volMuted: false,
+    volUi: 0.85,
+    prevVolUi: 0.85,
   };
 
   const SVG_HEART_OFF = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
@@ -72,6 +78,9 @@
     const dot = el("navSpotifyDot");
     if (dot) dot.hidden = !playing;
     syncProgressTicker();
+    if (typeof window.syncMiniPlayerVisibility === "function") {
+      window.syncMiniPlayerVisibility();
+    }
     if (typeof window.notifyTaskbarPlaybackState === "function") {
       window.notifyTaskbarPlaybackState(
         playing,
@@ -83,6 +92,14 @@
 
   window.isSpotifyLiveConnected = function () {
     return Boolean(sp.connected);
+  };
+
+  window.isSpotifyLivePlaying = function () {
+    return Boolean(sp.isPlaying);
+  };
+
+  window.hasActiveSpotifyTrack = function () {
+    return Boolean(sp.currentTrack);
   };
 
   window.getActiveSpotifyLiveTrack = function () {
@@ -102,17 +119,21 @@
     if (window.AuraAchievements) window.AuraAchievements.track("spotify_dsp_route");
     const snap = window.getActiveSpotifyLiveTrack();
     const resumeSec = snap ? snap.positionSec : 0;
-    window.pauseSpotifyLiveSdk();
+    const durSec = Math.round((sp.durationMs || 0) / 1000) || Number(sp.currentTrack.duration || 0) || 0;
+    const fallbackUrl = sp.currentTrack.id
+      ? `https://open.spotify.com/track/${sp.currentTrack.id}`
+      : "https://open.spotify.com/";
+    window.pauseSpotifyLiveSdk(true);
     if (typeof previewOnlineItemWithLiveFx === "function") {
       previewOnlineItemWithLiveFx(
         {
           platform: "spotify",
-          source_url: sp.currentTrack.source_url,
-          title: sp.currentTrack.title,
-          artist: sp.currentTrack.artist,
-          duration: sp.currentTrack.duration || 0,
-          cover_square: sp.currentTrack.cover,
-          thumbnail: sp.currentTrack.cover,
+          source_url: sp.currentTrack.source_url || fallbackUrl,
+          title: sp.currentTrack.title || "Melodie Spotify",
+          artist: sp.currentTrack.artist || "",
+          duration: durSec,
+          cover_square: sp.currentTrack.cover || "",
+          thumbnail: sp.currentTrack.cover || "",
         },
         null,
         { useDlFx: false, seekToSec: resumeSec }
@@ -147,20 +168,107 @@
     }
   }
 
+  function syncSpotifyVolumeUI(uiVal, muted = sp.volMuted) {
+    const u = Math.max(0, Math.min(1, Number(uiVal) || 0));
+    const isMuted = Boolean(muted) || u <= 0.004;
+    const displayVal = isMuted ? 0 : u;
+    if (el("spVolRange")) el("spVolRange").value = displayVal;
+    if (el("btnSpMute")) el("btnSpMute").classList.toggle("active", isMuted);
+    if (typeof window.updateAuraVolControlUI === "function") {
+      window.updateAuraVolControlUI(el("spVolControl"), displayVal, isMuted, isUsingNative320() ? "soloist" : "dsp");
+    }
+  }
+
   function setSpotifyVolumeNorm(volNorm, immediate = false) {
-    const v = Math.max(0, Math.min(1, Number(volNorm || 0)));
+    const u = Math.max(0, Math.min(1, Number(volNorm || 0)));
     if (isUsingNative320()) {
-      const sendNow = () => sendLibrespotCmd("volume", Math.round(v * 100));
-      if (immediate) return sendNow();
-      if (sp.volThrottleTimer) clearTimeout(sp.volThrottleTimer);
-      sp.volThrottleTimer = setTimeout(sendNow, 70);
+      const volInt =
+        typeof window.auraSoloistUiToInt === "function"
+          ? window.auraSoloistUiToInt(u)
+          : Math.round(u * 100);
+
+      const dispatchInt = (targetInt) => {
+        sp.lastVolSendTs = Date.now();
+        sp.lastSentSoloistInt = targetInt;
+        sp.pendingSoloistVolInt = null;
+        return sendLibrespotCmd("volume", targetInt);
+      };
+
+      if (immediate) {
+        if (sp.volThrottleTimer) {
+          clearTimeout(sp.volThrottleTimer);
+          sp.volThrottleTimer = null;
+        }
+        return dispatchInt(volInt);
+      }
+
+      if (volInt === sp.lastSentSoloistInt && !sp.volThrottleTimer) {
+        return Promise.resolve();
+      }
+
+      // True leading + trailing throttle (45ms): sends live DURING continuous drag, never freezes!
+      const elapsed = Date.now() - (sp.lastVolSendTs || 0);
+      if (elapsed >= 45) {
+        if (sp.volThrottleTimer) {
+          clearTimeout(sp.volThrottleTimer);
+          sp.volThrottleTimer = null;
+        }
+        dispatchInt(volInt);
+      } else {
+        sp.pendingSoloistVolInt = volInt;
+        if (!sp.volThrottleTimer) {
+          sp.volThrottleTimer = setTimeout(() => {
+            sp.volThrottleTimer = null;
+            if (sp.pendingSoloistVolInt !== null && sp.pendingSoloistVolInt !== sp.lastSentSoloistInt) {
+              dispatchInt(sp.pendingSoloistVolInt);
+            }
+          }, Math.max(12, 45 - elapsed));
+        }
+      }
       return Promise.resolve();
     }
     if (sp.player) {
-      return sp.player.setVolume(v).catch(() => {});
+      const gain = typeof window.auraVolUiToGain === "function" ? window.auraVolUiToGain(u) : u;
+      return sp.player.setVolume(gain).catch(() => {});
     }
     return Promise.resolve();
   }
+
+  function applySpotifyUiVolume(val, opts = {}) {
+    const u = Math.max(0, Math.min(1, Number(val) || 0));
+    if (u <= 0.004) {
+      sp.volMuted = true;
+      sp.volUi = 0;
+    } else {
+      sp.volMuted = false;
+      sp.volUi = u;
+      sp.prevVolUi = u;
+      if (!opts.skipSave) {
+        try { localStorage.setItem("aura_sp_vol", String(u)); } catch (_) {}
+      }
+    }
+    if (!opts.fromPoll) sp.lastVolDragTs = Date.now();
+    syncSpotifyVolumeUI(sp.volUi, sp.volMuted);
+    if (!opts.uiOnly) {
+      setSpotifyVolumeNorm(sp.volMuted ? 0 : sp.volUi, Boolean(opts.immediate));
+    }
+  }
+
+  function toggleSpotifyMute() {
+    if (sp.volMuted || sp.volUi <= 0.004) {
+      const restore = sp.prevVolUi > 0.04 ? sp.prevVolUi : 0.65;
+      applySpotifyUiVolume(restore, { immediate: true });
+      if (window.AuraFX) window.AuraFX.mute(el("btnSpMute"), false);
+    } else {
+      if (sp.volUi > 0.04) sp.prevVolUi = sp.volUi;
+      sp.volMuted = true;
+      sp.lastVolDragTs = Date.now();
+      syncSpotifyVolumeUI(0, true);
+      setSpotifyVolumeNorm(0, true);
+      if (window.AuraFX) window.AuraFX.mute(el("btnSpMute"), true);
+    }
+  }
+  window.toggleSpotifyMute = toggleSpotifyMute;
 
   window.handleSpotifyMediaCommand = function (action) {
     if (isUsingNative320()) {
@@ -181,15 +289,16 @@
     if (el("spRepOneDot")) el("spRepOneDot").hidden = sp.repeatMode !== "track";
   }
 
-  window.pauseSpotifyLiveSdk = function () {
+  window.pauseSpotifyLiveSdk = function (force = false) {
+    sp.pauseGuardUntil = Date.now() + 2800;
     if (isUsingNative320()) {
-      if (sp.isPlaying) {
+      if (sp.isPlaying || force) {
         sendLibrespotCmd("pause");
         setSpPlayIcons(false);
       }
       return;
     }
-    if (sp.player && sp.isPlaying) {
+    if (sp.player && (sp.isPlaying || force)) {
       sp.player.pause().catch(() => {});
       setSpPlayIcons(false);
     }
@@ -282,32 +391,42 @@
     }
   }
 
-  async function loadSpotifyQueue() {
+  async function loadSpotifyQueue(silent = false) {
     const box = el("spQueueList");
     if (!box) return;
-    box.innerHTML = `<div class="empty-box" style="padding:14px">Se încarcă coada...</div>`;
+    const countLbl = el("spQueueCountLbl");
+    if (!silent) {
+      box.innerHTML = `<div class="empty-box" style="padding:14px">Se încarcă coada...</div>`;
+    }
     try {
-      const r = await fetch("/api/spotify/queue");
+      const r = await fetch(`/api/spotify/queue?t=${Date.now()}`, { cache: "no-store" });
       const d = await r.json();
       const q = d.queue || [];
+      if (countLbl) {
+        countLbl.textContent = q.length ? `URMEAZĂ • ${q.length} ${q.length === 1 ? "PIESĂ" : "PIESE"}` : "COADĂ GOALĂ";
+      }
       box.innerHTML = "";
       if (!q.length) {
         box.innerHTML = `<div class="empty-box" style="padding:16px">Coada de redare este goală.</div>`;
         return;
       }
-      q.forEach((tr) => {
+      q.forEach((tr, qIdx) => {
         const row = document.createElement("div");
         row.className = "sp-pl-row";
         row.innerHTML = `
+          <span class="mono-muted tnum" style="width:18px;text-align:right;flex-shrink:0;opacity:0.65">${String(qIdx + 1).padStart(2, "0")}</span>
           <img class="sp-pl-cov" src="${resolveCoverSrc(tr.cover_small || tr.thumbnail)}" alt="" loading="lazy" decoding="async" />
-          <div style="min-width:0">
+          <div style="min-width:0;flex:1">
             <div class="sp-pl-name"></div>
             <div class="sp-pl-sub"></div>
           </div>
         `;
         row.querySelector(".sp-pl-name").textContent = tr.title;
         row.querySelector(".sp-pl-sub").textContent = tr.artist;
-        row.onclick = () => playSpotifyTracks({ uris: [tr.uri] });
+        row.onclick = () => {
+          const restUris = q.slice(qIdx).map((x) => x.uri).filter(Boolean);
+          playSpotifyTracks({ uris: restUris.length ? restUris : [tr.uri] });
+        };
         box.appendChild(row);
       });
     } catch (_) {
@@ -370,6 +489,7 @@
         headSub.textContent = "Web SDK: AAC 256k • Activează Soloist pt. Lossless 24-bit";
       }
     }
+    syncSpotifyVolumeUI(sp.volUi, sp.volMuted);
   }
 
   function applySpotifyTrackMetadata(trMeta) {
@@ -383,6 +503,8 @@
       uri: trMeta.uri || "",
       title: trMeta.title,
       artist: artists,
+      artists: Array.isArray(trMeta.artists) ? trMeta.artists : [],
+      album: trMeta.album || "",
       cover: cov,
       duration: Number(trMeta.duration || 0),
       source_url: trMeta.source_url || (tid ? `https://open.spotify.com/track/${tid}` : ""),
@@ -443,19 +565,26 @@
         syncShuffleRepeatUI();
 
         if (
-          typeof pl.volume_norm === "number" &&
+          typeof pl.volume === "number" &&
           el("spVolRange") &&
           !sp.djTransitionRunning &&
-          Date.now() - (sp.lastVolDragTs || 0) > 2200
+          Date.now() - (sp.lastVolDragTs || 0) > 2200 &&
+          pl.volume !== sp.lastSentSoloistInt
         ) {
-          el("spVolRange").value = pl.volume_norm;
+          sp.lastSentSoloistInt = pl.volume;
+          const remoteUi =
+            typeof window.auraSoloistIntToUi === "function"
+              ? window.auraSoloistIntToUi(pl.volume)
+              : pl.volume / 100;
+          applySpotifyUiVolume(remoteUi, { uiOnly: true, fromPoll: true, skipSave: true });
         }
 
         const playing = Boolean(pl.playing);
-        if (playing && typeof stopAllAudioExcept === "function") {
+        const underPauseGuard = Date.now() < (sp.pauseGuardUntil || 0);
+        if (playing && !underPauseGuard && typeof stopAllAudioExcept === "function") {
           stopAllAudioExcept("spotifySdk");
         }
-        setSpPlayIcons(playing);
+        setSpPlayIcons(underPauseGuard ? false : playing);
 
         if (pl.track) {
           sp.positionMs = Number(pl.track.position_ms || 0);
@@ -527,14 +656,21 @@
     }
 
     const savedVol = localStorage.getItem("aura_sp_vol");
-    if (authSt.player && typeof authSt.player.volume_norm === "number" && !wasPlayingOnWebSdk && savedVol === null) {
-      if (el("spVolRange")) el("spVolRange").value = authSt.player.volume_norm;
+    if (authSt.player && typeof authSt.player.volume === "number" && !wasPlayingOnWebSdk && savedVol === null) {
+      sp.lastSentSoloistInt = authSt.player.volume;
+      const remoteUi =
+        typeof window.auraSoloistIntToUi === "function"
+          ? window.auraSoloistIntToUi(authSt.player.volume)
+          : authSt.player.volume / 100;
+      applySpotifyUiVolume(remoteUi, { uiOnly: true, fromPoll: true, skipSave: true });
     } else if (savedVol !== null) {
       const parsedVol = Math.max(0, Math.min(1, Number(savedVol)));
-      if (el("spVolRange")) el("spVolRange").value = parsedVol;
+      applySpotifyUiVolume(parsedVol, { uiOnly: true, skipSave: true });
       if (!authSt.player || !authSt.player.playing) {
         await setSpotifyVolumeNorm(parsedVol, true);
       }
+    } else {
+      syncSpotifyVolumeUI(sp.volUi, sp.volMuted);
     }
 
     ensureLibrespotPolling();
@@ -783,30 +919,34 @@
   async function runSpotifyDjAutoFade() {
     if (sp.djTransitionRunning || (!isUsingNative320() && !sp.player)) return;
     sp.djTransitionRunning = true;
-    const targetVol = Number(el("spVolRange").value || 0.85);
+    const targetVol = sp.volMuted ? 0 : sp.volUi;
     const fadeOutMs = Math.max(1500, Math.round(sp.djFadeSec * 650));
     const steps = 14;
     try {
-      for (let i = 1; i <= steps; i++) {
-        if (!sp.djMix || !sp.isPlaying) break;
-        const p = i / steps;
-        const v = Math.max(0.03, Math.cos(p * Math.PI * 0.5) * targetVol);
-        await setSpotifyVolumeNorm(v, true);
-        await new Promise((res) => setTimeout(res, Math.round(fadeOutMs / steps)));
+      if (targetVol > 0.004) {
+        for (let i = 1; i <= steps; i++) {
+          if (!sp.djMix || !sp.isPlaying) break;
+          const p = i / steps;
+          const v = Math.max(0.03, Math.cos(p * Math.PI * 0.5) * targetVol);
+          await setSpotifyVolumeNorm(v, true);
+          await new Promise((res) => setTimeout(res, Math.round(fadeOutMs / steps)));
+        }
       }
       if (sp.djMix && sp.isPlaying) {
         if (isUsingNative320()) await sendLibrespotCmd("next");
         else if (sp.player) await sp.player.nextTrack().catch(() => {});
-        await new Promise((res) => setTimeout(res, 260));
-        for (let i = 1; i <= 10; i++) {
-          const p = i / 10;
-          const v = Math.min(targetVol, Math.sin(p * Math.PI * 0.5) * targetVol);
-          await setSpotifyVolumeNorm(v, true);
-          await new Promise((res) => setTimeout(res, 110));
+        if (targetVol > 0.004) {
+          await new Promise((res) => setTimeout(res, 260));
+          for (let i = 1; i <= 10; i++) {
+            const p = i / 10;
+            const v = Math.min(targetVol, Math.sin(p * Math.PI * 0.5) * targetVol);
+            await setSpotifyVolumeNorm(v, true);
+            await new Promise((res) => setTimeout(res, 110));
+          }
         }
       }
     } finally {
-      await setSpotifyVolumeNorm(targetVol, true);
+      await setSpotifyVolumeNorm(sp.volMuted ? 0 : sp.volUi, true);
       setTimeout(() => { sp.djTransitionRunning = false; }, 3500);
     }
   }
@@ -903,7 +1043,10 @@
             if (r.ok && d.access_token) cb(d.access_token);
           } catch (_) {}
         },
-        volume: Number(el("spVolRange").value || 0.85),
+        volume:
+          typeof window.auraVolUiToGain === "function"
+            ? window.auraVolUiToGain(sp.volMuted ? 0 : sp.volUi)
+            : Number(el("spVolRange").value || 0.85),
       });
 
       sp.player.addListener("ready", ({ device_id }) => {
@@ -965,12 +1108,21 @@
         if (tr) {
           const imgs = (tr.album && tr.album.images) || [];
           const cov = imgs[0] ? imgs[0].url : "";
-          const artists = (tr.artists || []).map((a) => a.name).join(", ");
+          const artistsMeta = (tr.artists || [])
+            .map((a) => {
+              const aUri = String((a && a.uri) || "");
+              const aId = aUri.includes(":artist:") ? aUri.split(":").pop() : "";
+              return { id: aId, name: String((a && a.name) || "").trim() };
+            })
+            .filter((a) => a.name);
+          const artists = artistsMeta.map((a) => a.name).join(", ");
           applySpotifyTrackMetadata({
             id: tr.id,
             uri: tr.uri,
             title: tr.name,
             artist: artists,
+            artists: artistsMeta,
+            album: (tr.album && tr.album.name) || "",
             cover: cov,
             duration: Math.round((tr.duration_ms || 0) / 1000),
             source_url: tr.id ? `https://open.spotify.com/track/${tr.id}` : "",
@@ -1026,6 +1178,7 @@
   }
 
   async function playSpotifyTracks({ uris = [], contextUri = "", offsetUri = "" } = {}) {
+    sp.pauseGuardUntil = 0;
     if (typeof stopAllAudioExcept === "function") stopAllAudioExcept("spotifySdk");
 
     // Fast path: 320 kbps Native Low-RAM Engine (go-librespot WASAPI)
@@ -1046,6 +1199,10 @@
         setSpPlayIcons(true);
         setTimeout(pollLibrespotState, 220);
         setTimeout(pollLibrespotState, 750);
+        if (sp.drawerTab === "queue") {
+          setTimeout(() => loadSpotifyQueue(true), 550);
+          setTimeout(() => loadSpotifyQueue(true), 1350);
+        }
       } catch (err) {
         showToast(err.message);
       }
@@ -1099,6 +1256,10 @@
         }
       }
       setSpPlayIcons(true);
+      if (sp.drawerTab === "queue") {
+        setTimeout(() => loadSpotifyQueue(true), 600);
+        setTimeout(() => loadSpotifyQueue(true), 1400);
+      }
     } catch (err) {
       showToast(err.message);
     }
@@ -1166,6 +1327,7 @@
       likeBtn.onclick = async (e) => {
         e.stopPropagation();
         const nextLike = !likeBtn.classList.contains("liked");
+        if (window.AuraFX) window.AuraFX.like(likeBtn, nextLike);
         try {
           const r = await fetch("/api/spotify/like", {
             method: "POST",
@@ -1179,14 +1341,20 @@
         } catch (_) {}
       };
 
-      row.querySelector(".sp-q-btn").onclick = async (e) => {
+      const qBtn = row.querySelector(".sp-q-btn");
+      qBtn.onclick = async (e) => {
         e.stopPropagation();
+        if (window.AuraFX) window.AuraFX.magic(qBtn, "#38bdf8");
         try {
           if (isUsingNative320()) {
             const qRes = await sendLibrespotCmd("add_to_queue", tr.uri);
-            if (qRes && qRes.ok) {
+            const qJson = qRes ? await qRes.json().catch(() => null) : null;
+            if (qRes && qRes.ok && qJson && qJson.ok) {
               showToast(`Adăugat în coadă: ${tr.title}`);
-              if (sp.drawerTab === "queue") setTimeout(loadSpotifyQueue, 250);
+              if (sp.drawerTab === "queue") {
+                setTimeout(() => loadSpotifyQueue(true), 280);
+                setTimeout(() => loadSpotifyQueue(true), 950);
+              }
               return;
             }
           }
@@ -1197,11 +1365,16 @@
           });
           if (r.ok) {
             showToast(`Adăugat în coadă: ${tr.title}`);
-            if (sp.drawerTab === "queue") loadSpotifyQueue();
+            if (sp.drawerTab === "queue") {
+              setTimeout(() => loadSpotifyQueue(true), 300);
+              setTimeout(() => loadSpotifyQueue(true), 950);
+            }
           } else {
             showToast("Pornește mai întâi o melodie ca să poți adăuga în coadă.");
           }
-        } catch (_) {}
+        } catch (_) {
+          showToast("Nu s-a putut adăuga melodia în coadă.");
+        }
       };
 
       row.querySelector(".sp-dl-btn").onclick = (e) => {
@@ -1297,7 +1470,10 @@
 
   window.AuraSpotifyBridge = {
     setActiveNav: setActiveSpNav,
-    playTracks(uris) {
+    playTracks(uris, initialMeta = null) {
+      if (initialMeta && initialMeta.title) {
+        applySpotifyTrackMetadata(initialMeta);
+      }
       if (Array.isArray(uris) && uris.length) {
         return playSpotifyTracks({ uris: uris.filter(Boolean).slice(0, 50) });
       }
@@ -1820,12 +1996,13 @@
     if (!el("viewSpotify")) return;
 
     const savedSpVol = localStorage.getItem("aura_sp_vol");
-    if (savedSpVol !== null && el("spVolRange")) {
+    let initSpVol = 0.85;
+    if (savedSpVol !== null) {
       const pv = Number(savedSpVol);
-      if (!Number.isNaN(pv) && pv >= 0 && pv <= 1) {
-        el("spVolRange").value = pv;
-      }
+      if (!Number.isNaN(pv) && pv >= 0 && pv <= 1) initSpVol = pv;
     }
+    sp.prevVolUi = initSpVol > 0.04 ? initSpVol : 0.85;
+    applySpotifyUiVolume(initSpVol, { uiOnly: true, fromPoll: true, skipSave: true });
 
     // Pre-warm Spotify Web Playback SDK device registration silently in background so 1st click is instant!
     setTimeout(() => {
@@ -2026,6 +2203,7 @@
         if (!sp.currentTrack || !sp.currentTrack.id) return;
         const tid = sp.currentTrack.id;
         const nextLike = !el("btnSpNowLike").classList.contains("liked");
+        if (window.AuraFX) window.AuraFX.like(el("btnSpNowLike"), nextLike);
         try {
           const r = await fetch("/api/spotify/like", {
             method: "POST",
@@ -2045,16 +2223,34 @@
     }
 
     el("btnSpNowDownload").onclick = () => {
+      if (window.AuraFX) window.AuraFX.magic(el("btnSpNowDownload"), "#38bdf8");
       if (sp.currentTrack) sendSingleSpotifyTrackToConverter(sp.currentTrack);
     };
     el("btnSpNowDsp").onclick = () => {
       if (!sp.currentTrack) return;
+      if (window.AuraFX) window.AuraFX.magic(el("btnSpNowDsp"), "#e879f9");
       window.routeCurrentSpotifyTrackToAuraDsp();
       showToast("Redare pornită prin Aura Live DSP — poți schimba profilul audio în timp real!");
     };
 
+    if (el("btnSpBoostOverdrive")) {
+      el("btnSpBoostOverdrive").onclick = () => {
+        if (window.AuraFX) window.AuraFX.boost(el("btnSpBoostOverdrive"));
+        if (!sp.currentTrack) {
+          showToast("Pornește mai întâi o piesă pe Spotify pentru Boost Overdrive 200% (+12 dB)!");
+          return;
+        }
+        if (typeof window.setAuraLocalVolume === "function") {
+          window.setAuraLocalVolume(1.5, { skipFx: true });
+        }
+        window.routeCurrentSpotifyTrackToAuraDsp();
+        showToast("⚡ Boost Overdrive activat (150% / +6 dB) — trage bara până la 200% (+12 dB)!");
+      };
+    }
+
     el("btnSpShuffle").onclick = async () => {
       const next = !sp.shuffle;
+      if (window.AuraFX) window.AuraFX.shuffle(el("btnSpShuffle"), next);
       if (isUsingNative320()) {
         const res = await sendLibrespotCmd("shuffle", next);
         if (res && res.ok) {
@@ -2080,6 +2276,7 @@
       const order = ["off", "context", "track"];
       const next = order[(order.indexOf(sp.repeatMode) + 1) % order.length];
       const labels = { off: "Repeat oprit", context: "Repeat: Playlist", track: "Repeat: 1 piesă" };
+      if (window.AuraFX) window.AuraFX.repeat(el("btnSpRepeat"), next);
       if (isUsingNative320()) {
         const res = await sendLibrespotCmd("repeat", next);
         if (res && res.ok) {
@@ -2102,6 +2299,8 @@
     };
 
     el("btnSpTogglePlay").onclick = async () => {
+      sp.pauseGuardUntil = 0;
+      if (window.AuraFX) window.AuraFX.play(el("btnSpTogglePlay"), !sp.isPlaying);
       if (isUsingNative320()) {
         if (!sp.isPlaying && typeof stopAllAudioExcept === "function") {
           stopAllAudioExcept("spotifySdk");
@@ -2121,6 +2320,7 @@
       try { await sp.player.togglePlay(); } catch (_) {}
     };
     el("btnSpPrev").onclick = () => {
+      if (window.AuraFX) window.AuraFX.skip(el("btnSpPrev"), -1);
       if (isUsingNative320()) {
         sendLibrespotCmd("prev").then(() => setTimeout(pollLibrespotState, 260));
         return;
@@ -2128,6 +2328,7 @@
       if (sp.player) sp.player.previousTrack().catch(() => {});
     };
     el("btnSpNext").onclick = () => {
+      if (window.AuraFX) window.AuraFX.skip(el("btnSpNext"), 1);
       if (isUsingNative320()) {
         sendLibrespotCmd("next").then(() => setTimeout(pollLibrespotState, 260));
         return;
@@ -2141,12 +2342,22 @@
       seekSpotifyToMs(ms);
     };
 
-    el("spVolRange").oninput = () => {
-      const v = Number(el("spVolRange").value);
-      sp.lastVolDragTs = Date.now();
-      try { localStorage.setItem("aura_sp_vol", String(v)); } catch (_) {}
-      setSpotifyVolumeNorm(v);
-    };
+    if (el("btnSpMute")) {
+      el("btnSpMute").onclick = () => toggleSpotifyMute();
+    }
+
+    if (el("spVolRange")) {
+      el("spVolRange").oninput = () => {
+        applySpotifyUiVolume(el("spVolRange").value);
+      };
+    }
+
+    if (typeof window.bindAuraVolEnhancements === "function") {
+      window.bindAuraVolEnhancements(el("spVolControl"), el("spVolRange"), {
+        getCurrent: () => (sp.volMuted ? 0 : sp.volUi),
+        onChange: (next) => applySpotifyUiVolume(next),
+      });
+    }
 
     if (el("btnSpEngNative")) {
       el("btnSpEngNative").onclick = (e) => {
@@ -2187,6 +2398,12 @@
     el("btnSpOpenQueue").onclick = () => openSpDrawer("queue");
     el("btnSpDrawerLyrics").onclick = () => { if (sp.drawerTab !== "lyrics") openSpDrawer("lyrics"); };
     el("btnSpDrawerQueue").onclick = () => { if (sp.drawerTab !== "queue") openSpDrawer("queue"); };
+    if (el("btnSpQueueRefresh")) {
+      el("btnSpQueueRefresh").onclick = () => {
+        if (window.AuraFX) window.AuraFX.repeat(el("btnSpQueueRefresh"), "all");
+        loadSpotifyQueue(false);
+      };
+    }
     el("btnSpCloseDrawer").onclick = () => { if (sp.drawerTab) openSpDrawer(sp.drawerTab); };
 
     el("spDeviceStatus").onclick = (e) => {

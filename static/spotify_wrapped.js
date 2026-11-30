@@ -563,8 +563,22 @@
     `;
 
     bindRenderedInteractions(body, topTr);
-    if (el("btnSpwStartStories")) el("btnSpwStartStories").onclick = () => openWrappedStories();
-    if (el("btnSpwPosterQuick")) el("btnSpwPosterQuick").onclick = () => exportShareCardPng("wrapped", st.storyPalette);
+    if (el("btnSpwStartStories")) {
+      el("btnSpwStartStories").onclick = () => {
+        if (window.AuraFX) window.AuraFX.magic(el("btnSpwStartStories"), "#1ed760");
+        openWrappedStories();
+      };
+    }
+    if (el("btnSpwPosterQuick")) {
+      el("btnSpwPosterQuick").onclick = () => {
+        if (window.AuraFX) window.AuraFX.magic(el("btnSpwPosterQuick"), "#38bdf8");
+        exportShareCardPng("wrapped", st.storyPalette);
+      };
+    }
+    // Warm up Wrapped soundtrack preview URLs silently in background while user views stats
+    if (st.wrappedData) {
+      wrappedDJ.prefetchSoundtrack(st.wrappedData).catch(() => {});
+    }
   }
 
   function bindRenderedInteractions(root, topTr) {
@@ -623,8 +637,10 @@
     freqBuf: null,
     currentTrackKey: "",
     previewMap: new Map(), // trackKey -> { url, track }
+    _prefetchPromise: null,
+    _preloadedSlide0: null,
     fadeRaf: null,
-    targetVol: 0.72,
+    targetVol: 0.88,
     beatLevel: 0,
 
     _ensureDecks() {
@@ -678,6 +694,7 @@
     },
 
     async prefetchSoundtrack(wrappedData) {
+      if (this._prefetchPromise) return this._prefetchPromise;
       const tracks = (wrappedData && wrappedData.top_tracks) || [];
       const topArName = (wrappedData && wrappedData.top_artist && wrappedData.top_artist.name || "").toLowerCase();
       // Pick up to 4 distinct tracks from user's top list (prioritize #1, #2, #3, and a #1 artist track)
@@ -699,7 +716,7 @@
       }
       if (tracks[3] && picks.length < 4) addPick(tracks[3]);
 
-      await Promise.all(
+      const run = Promise.all(
         picks.map(async ({ key, track }) => {
           if (this.previewMap.has(key)) return;
           try {
@@ -711,7 +728,125 @@
             }
           } catch (_) {}
         })
-      );
+      ).finally(() => {
+        this._prefetchPromise = null;
+      });
+      this._prefetchPromise = run;
+      return run;
+    },
+
+    async prepareFirstTrackReady(wrappedData, onProgress = null) {
+      this._preloadedSlide0 = null;
+      this._ensureDecks();
+      if (typeof onProgress === "function") {
+        onProgress(24, "Se caută coloana sonoră din Top-ul tău...", null);
+      }
+
+      // 1. Resolve preview URLs (with safety ceiling so it never hangs)
+      await Promise.race([
+        this.prefetchSoundtrack(wrappedData).catch(() => {}),
+        new Promise((res) => setTimeout(res, 6500)),
+      ]);
+
+      const chosen = this.pickTrackForSlide(0, wrappedData);
+      if (!chosen || !chosen.url) {
+        if (typeof onProgress === "function") onProgress(100, "Se pornește experiența Wrapped...", null);
+        return null;
+      }
+
+      if (typeof onProgress === "function") {
+        const trTitle = chosen.track && chosen.track.title ? `„${chosen.track.title}”` : "melodia ta";
+        const trArtist = chosen.track && chosen.track.artist ? ` — ${chosen.track.artist}` : "";
+        onProgress(58, `Se încarcă melodia: ${trTitle}${trArtist}`, chosen.track);
+      }
+
+      // 2. Buffer the actual audio stream into active deck BEFORE Slide 1 starts!
+      const deckIdx = this.activeIdx;
+      const deck = this.decks[deckIdx];
+      if (!deck) return null;
+
+      await new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          deck.removeEventListener("canplaythrough", done);
+          deck.removeEventListener("canplay", onCanPlay);
+          deck.removeEventListener("error", done);
+          resolve();
+        };
+        const onCanPlay = () => {
+          // Give a brief 120ms buffer head start after canplay so playback starts cleanly without stutter
+          setTimeout(done, 120);
+        };
+        const timer = setTimeout(done, 4800);
+        deck.addEventListener("canplaythrough", done, { once: true });
+        deck.addEventListener("canplay", onCanPlay, { once: true });
+        deck.addEventListener("error", done, { once: true });
+
+        try {
+          deck.pause();
+          deck.volume = 0;
+          deck.src = chosen.url;
+          deck.currentTime = 0;
+          deck.load();
+          if (deck.readyState >= 3) done();
+        } catch (_) {
+          done();
+        }
+      });
+
+      this._preloadedSlide0 = { key: chosen.key, deckIdx, track: chosen.track, url: chosen.url };
+      if (typeof onProgress === "function") {
+        onProgress(95, "Coloana sonoră e pregătită! Pornește show-ul...", chosen.track);
+      }
+      return this._preloadedSlide0;
+    },
+
+    startPreloadedSlide0(wrappedData) {
+      const pre = this._preloadedSlide0;
+      this._preloadedSlide0 = null;
+      if (!pre || !st.storyOpen) {
+        this.playForSlide(0, wrappedData);
+        return;
+      }
+      this._ensureDecks();
+      const deck = this.decks[pre.deckIdx];
+      const otherDeck = this.decks[1 - pre.deckIdx];
+      if (otherDeck) {
+        try { otherDeck.pause(); otherDeck.volume = 0; } catch (_) {}
+      }
+      if (!deck) {
+        this.playForSlide(0, wrappedData);
+        return;
+      }
+      this.activeIdx = pre.deckIdx;
+      this.currentTrackKey = pre.key;
+      this._updateNowPlayingHud(pre.track);
+
+      try { deck.currentTime = 0; } catch (_) {}
+      deck.volume = this.muted ? 0 : Math.min(this.targetVol, 0.22);
+      if (!st.storyPaused) {
+        deck.play().catch(() => {});
+      }
+
+      // Fast punchy 240ms ramp-in so the beat drops right on Slide 1 reveal!
+      if (this.fadeRaf) cancelAnimationFrame(this.fadeRaf);
+      const startTs = performance.now();
+      const dur = 240;
+      const startVol = deck.volume;
+      const step = (now) => {
+        const t = Math.max(0, Math.min(1, (now - startTs) / dur));
+        const goal = this.muted ? 0 : this.targetVol;
+        deck.volume = Math.max(0, Math.min(1, startVol + (goal - startVol) * t));
+        if (t < 1 && st.storyOpen) {
+          this.fadeRaf = requestAnimationFrame(step);
+        } else {
+          this.fadeRaf = null;
+        }
+      };
+      this.fadeRaf = requestAnimationFrame(step);
     },
 
     pickTrackForSlide(slideIdx, wrappedData) {
@@ -810,6 +945,7 @@
       if (d) d.volume = this.muted ? 0 : this.targetVol;
       if (el("btnSpwMute")) el("btnSpwMute").textContent = this.muted ? "🔇" : "🔊";
       if (el("spwNowPlayingPill")) el("spwNowPlayingPill").classList.toggle("is-muted", this.muted);
+      if (window.AuraFX) window.AuraFX.mute(el("btnSpwMute"), this.muted);
     },
 
     stopAll() {
@@ -817,6 +953,7 @@
         cancelAnimationFrame(this.fadeRaf);
         this.fadeRaf = null;
       }
+      this._preloadedSlide0 = null;
       this.currentTrackKey = "";
       this.beatLevel = 0;
       this.decks.forEach((d) => {
@@ -971,7 +1108,7 @@
     requestAnimationFrame(tick);
   }
 
-  function openWrappedStories() {
+  async function openWrappedStories() {
     if (!st.wrappedData) return;
     const modal = el("spWrappedStoryModal");
     if (!modal) return;
@@ -980,34 +1117,109 @@
     if (typeof window.pauseSpotifyLiveSdk === "function") window.pauseSpotifyLiveSdk();
     if (typeof stopAllAudioExcept === "function") stopAllAudioExcept("none");
 
+    // Unlock Web Audio + decks synchronously inside the user click gesture!
+    wrappedDJ._ensureDecks();
+
+    const myLaunchToken = (st.launchToken || 0) + 1;
+    st.launchToken = myLaunchToken;
     st.storyOpen = true;
     st.storySlide = 0;
     st.storyPaused = false;
     st.storyProgress = 0;
     modal.hidden = false;
+
     const shell = el("spWrappedStoryShell");
-    if (shell) shell.classList.remove("is-paused");
+    const preOverlay = el("spwPreloaderOverlay");
+    const preTitle = el("spwPreTitle");
+    const preStatus = el("spwPreStatus");
+    const preBar = el("spwPreBarFill");
+    const preCover = el("spwPreCover");
+
+    if (shell) {
+      shell.classList.remove("is-paused");
+      shell.classList.add("is-preloading");
+    }
     if (el("spwStoryMonthTag")) el("spwStoryMonthTag").textContent = `WRAPPED • ${String(st.wrappedData.month_label || "").toUpperCase()}`;
     if (el("btnSpwPause")) el("btnSpwPause").textContent = "❚❚";
     if (el("btnSpwMute")) el("btnSpwMute").textContent = wrappedDJ.muted ? "🔇" : "🔊";
 
+    if (preOverlay) {
+      preOverlay.hidden = false;
+      preOverlay.classList.remove("is-fading");
+    }
+    if (preTitle) preTitle.textContent = "Se pregătește Wrapped-ul tău...";
+    if (preStatus) preStatus.textContent = "Se încarcă coloana sonoră din Top-ul tău pentru pornire instant";
+    if (preBar) preBar.style.width = "14%";
+    if (preCover) {
+      preCover.hidden = true;
+      preCover.removeAttribute("src");
+    }
+
+    const startTs = performance.now();
+    const updatePreloader = (pct, msg, trackObj) => {
+      if (st.launchToken !== myLaunchToken || !st.storyOpen) return;
+      if (preBar) preBar.style.width = `${Math.max(12, Math.min(100, pct))}%`;
+      if (preStatus && msg) preStatus.textContent = msg;
+      if (preCover && trackObj && trackObj.cover) {
+        preCover.src = imgUrl(trackObj.cover);
+        preCover.hidden = false;
+      }
+    };
+
+    // Wait until Slide 0's song is actually buffered and ready to play!
+    await wrappedDJ.prepareFirstTrackReady(st.wrappedData, updatePreloader);
+
+    // Ensure at least ~420ms smooth transition so the preloader never flickers awkwardly when cached
+    const elapsed = performance.now() - startTs;
+    if (elapsed < 420) {
+      await new Promise((res) => setTimeout(res, 420 - elapsed));
+    }
+
+    // Abort cleanly if user closed the modal while preloading
+    if (!st.storyOpen || st.launchToken !== myLaunchToken) return;
+
+    if (preBar) preBar.style.width = "100%";
+
+    // THE DROP: Start pre-buffered music + reveal Slide 0 + start canvas & ticker AT THE EXACT SAME INSTANT!
+    if (shell) shell.classList.remove("is-preloading");
     renderStorySlideImmediate(0);
     wrappedCanvas.start();
+    wrappedDJ.startPreloadedSlide0(st.wrappedData);
     startStoryTicker();
 
-    // Prefetch user's Top Tracks 30s chorus previews & start background music seamlessly!
-    wrappedDJ.prefetchSoundtrack(st.wrappedData).then(() => {
-      if (st.storyOpen) wrappedDJ.playForSlide(st.storySlide, st.wrappedData);
-    });
+    const flash = el("spwFlashLayer");
+    if (flash) {
+      flash.classList.remove("boom");
+      void flash.offsetWidth;
+      flash.classList.add("boom");
+    }
+
+    if (preOverlay) {
+      preOverlay.classList.add("is-fading");
+      setTimeout(() => {
+        if (preOverlay && st.launchToken === myLaunchToken) {
+          preOverlay.hidden = true;
+          preOverlay.classList.remove("is-fading");
+        }
+      }, 340);
+    }
   }
 
   function closeWrappedStories() {
+    st.launchToken = (st.launchToken || 0) + 1;
     st.storyOpen = false;
     _isSwitchingSlide = false;
     if (_switchTimeout) { clearTimeout(_switchTimeout); _switchTimeout = null; }
     if (_revealTimeout) { clearTimeout(_revealTimeout); _revealTimeout = null; }
     wrappedDJ.stopAll();
     wrappedCanvas.stop();
+    const shell = el("spWrappedStoryShell");
+    if (shell) shell.classList.remove("is-preloading", "is-paused");
+    const preOverlay = el("spwPreloaderOverlay");
+    if (preOverlay) {
+      preOverlay.hidden = true;
+      preOverlay.classList.remove("is-fading");
+    }
     const modal = el("spWrappedStoryModal");
     if (modal) modal.hidden = true;
     if (st.storyTimer) {
@@ -1618,6 +1830,8 @@
             uri: tr.uri || "",
             title: tr.title,
             artist: tr.artist || "",
+            artists: Array.isArray(tr.artists) ? tr.artists : [],
+            album: tr.album || "",
             cover: tr.cover || "",
             duration_ms: (tr.duration || 180) * 1000,
             listened_ms: Math.max(25000, (tr.duration || 180) * 1000),

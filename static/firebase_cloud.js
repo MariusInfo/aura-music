@@ -25,6 +25,11 @@ const cloudState = {
   pollTimer: null,
   googlePollTimer: null,
   existingProfileCreatedAt: null,
+  authUnsub: null,
+  explicitSignOut: false,
+  hadSignedInUser: false,
+  sdkRetryTimer: null,
+  sdkRetryAttempts: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -172,9 +177,12 @@ function renderTopPill() {
   const user = cloudState.fbUser;
   const profile = cloudState.dbStatus?.profile;
   const isSignedIn = Boolean(user && !user.isAnonymous);
+  const hasSavedCloudProfile = Boolean(
+    !isSignedIn && !cloudState.sdkLoaded && profile && !profile.is_guest && profile.uid && profile.uid !== "local_guest"
+  );
 
   btn.dataset.sync = cloudState.syncStatus;
-  btn.classList.toggle("is-cloud", isSignedIn);
+  btn.classList.toggle("is-cloud", isSignedIn || hasSavedCloudProfile);
 
   if (isSignedIn) {
     const label = user.displayName || (user.email ? user.email.split("@")[0] : "Cont Cloud");
@@ -188,6 +196,18 @@ function renderTopPill() {
       icoEl.hidden = false;
     }
     btn.title = `${label} (${user.email || "Firebase Cloud"}) • ${cloudState.syncMessage}`;
+  } else if (hasSavedCloudProfile) {
+    const label = profile.display_name || (profile.email ? profile.email.split("@")[0] : "Cont Cloud");
+    if (nameEl) nameEl.textContent = label.slice(0, 16);
+    if (profile.photo_url && avatarEl && icoEl) {
+      avatarEl.src = profile.photo_url;
+      avatarEl.hidden = false;
+      icoEl.hidden = true;
+    } else if (avatarEl && icoEl) {
+      avatarEl.hidden = true;
+      icoEl.hidden = false;
+    }
+    btn.title = `${label} (${profile.email || "SQLite Local"}) • ${cloudState.syncMessage}`;
   } else {
     if (nameEl) nameEl.textContent = cloudState.activeConfig ? "Cont Cloud" : "SQLite Local";
     if (avatarEl && icoEl) {
@@ -289,8 +309,29 @@ function renderAccountSectionVisibility() {
 // ============================================================================
 // FIREBASE MODULAR SDK v11 DYNAMIC LOADER & AUTH INITIALIZATION
 // ============================================================================
+function scheduleSdkRetry() {
+  if (cloudState.sdkLoaded || cloudState.sdkRetryTimer) return;
+  const cfg = cloudState.activeConfig || resolveEffectiveFirebaseConfig();
+  if (!cfg) return;
+  const delays = [3000, 6000, 12000, 20000, 30000];
+  const delay = delays[Math.min(cloudState.sdkRetryAttempts, delays.length - 1)];
+  cloudState.sdkRetryAttempts += 1;
+  cloudState.sdkRetryTimer = setTimeout(async () => {
+    cloudState.sdkRetryTimer = null;
+    if (cloudState.sdkLoaded) return;
+    const latestCfg = resolveEffectiveFirebaseConfig();
+    if (latestCfg) {
+      await initFirebaseSdk(latestCfg);
+    }
+  }, delay);
+}
+
 async function initFirebaseSdk(cfg) {
   if (!isValidFirebaseConfig(cfg)) return false;
+  if (cloudState.sdkRetryTimer) {
+    clearTimeout(cloudState.sdkRetryTimer);
+    cloudState.sdkRetryTimer = null;
+  }
   try {
     const [appMod, authMod, fsMod] = await Promise.all([
       import(`${FB_CDN_BASE}/firebase-app.js`),
@@ -305,6 +346,30 @@ async function initFirebaseSdk(cfg) {
     const auth = authMod.getAuth(app);
     const db = fsMod.getFirestore(app);
 
+    // Explicitly enforce persistent local storage (IndexedDB -> localStorage fallback)
+    if (typeof authMod.setPersistence === "function") {
+      try {
+        if (authMod.indexedDBLocalPersistence) {
+          await authMod.setPersistence(auth, authMod.indexedDBLocalPersistence);
+        } else if (authMod.browserLocalPersistence) {
+          await authMod.setPersistence(auth, authMod.browserLocalPersistence);
+        }
+      } catch (_) {
+        try {
+          if (authMod.browserLocalPersistence) {
+            await authMod.setPersistence(auth, authMod.browserLocalPersistence);
+          }
+        } catch (_e2) {}
+      }
+    }
+
+    // Wait for Firebase Auth to finish hydrating any persisted user before attaching state handlers
+    if (typeof auth.authStateReady === "function") {
+      try {
+        await auth.authStateReady();
+      } catch (_) {}
+    }
+
     cloudState.fb = {
       app,
       auth,
@@ -312,22 +377,31 @@ async function initFirebaseSdk(cfg) {
       mods: { ...appMod, ...authMod, ...fsMod },
     };
     cloudState.sdkLoaded = true;
+    cloudState.sdkRetryAttempts = 0;
     cloudState.syncStatus = "ready";
     cloudState.syncMessage = "Firebase pregătit • Conectează-te pentru Cloud Sync";
     renderTopPill();
     renderVaultStats();
 
-    authMod.onAuthStateChanged(auth, async (user) => {
+    if (typeof cloudState.authUnsub === "function") {
+      try {
+        cloudState.authUnsub();
+      } catch (_) {}
+      cloudState.authUnsub = null;
+    }
+
+    cloudState.authUnsub = authMod.onAuthStateChanged(auth, async (user) => {
       await handleFirebaseAuthState(user);
     });
 
     return true;
   } catch (err) {
     cloudState.syncStatus = "error";
-    cloudState.syncMessage = "SDK Firebase indisponibil (mod offline SQLite)";
+    cloudState.syncMessage = "SDK Firebase indisponibil (se reîncearcă automat)";
     renderTopPill();
     renderVaultStats();
     console.warn("[AuraCloud] Firebase init warning:", err);
+    scheduleSdkRetry();
     return false;
   }
 }
@@ -338,6 +412,8 @@ async function handleFirebaseAuthState(user) {
   setAuthAlert("");
 
   if (user) {
+    cloudState.explicitSignOut = false;
+    cloudState.hadSignedInUser = true;
     stopGoogleBrowserPolling();
     if ($("btnCloudGoogleSignIn")) $("btnCloudGoogleSignIn").disabled = false;
     const isGoogle = (user.providerData || []).some((pd) => pd.providerId === "google.com");
@@ -381,27 +457,41 @@ async function handleFirebaseAuthState(user) {
       setAuthAlert(cloudState.syncMessage, "error");
     }
   } else {
-    // Switched back to local Guest SQLite profile
-    try {
-      await fetch("/api/db/auth/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          uid: "local_guest",
-          display_name: "Utilizator Local",
-          provider: "guest",
-          is_guest: true,
-          merge_guest: false,
-        }),
-      });
-      await fetchDbStatus();
-      window.AuraAchievements?.refresh?.();
-      window.AuraSpotifyWrapped?.refresh?.();
-    } catch (_) {}
-    cloudState.syncStatus = cloudState.activeConfig ? "ready" : "local";
-    cloudState.syncMessage = cloudState.activeConfig
-      ? "Mod Local (Guest) • SQLite activ"
-      : "Bază de date locală SQLite activă";
+    const savedProfile = cloudState.dbStatus?.profile;
+    const hasSavedCloudUser = Boolean(
+      savedProfile && !savedProfile.is_guest && savedProfile.uid && savedProfile.uid !== "local_guest"
+    );
+    const shouldDowngradeToGuest = cloudState.explicitSignOut || !hasSavedCloudUser;
+    cloudState.explicitSignOut = false;
+    cloudState.hadSignedInUser = false;
+
+    if (shouldDowngradeToGuest) {
+      // Explicit sign-out (or already on local Guest) -> switch SQLite active profile to local_guest
+      try {
+        await fetch("/api/db/auth/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            uid: "local_guest",
+            display_name: "Utilizator Local",
+            provider: "guest",
+            is_guest: true,
+            merge_guest: false,
+          }),
+        });
+        await fetchDbStatus();
+        window.AuraAchievements?.refresh?.();
+        window.AuraSpotifyWrapped?.refresh?.();
+      } catch (_) {}
+      cloudState.syncStatus = cloudState.activeConfig ? "ready" : "local";
+      cloudState.syncMessage = cloudState.activeConfig
+        ? "Mod Local (Guest) • SQLite activ"
+        : "Bază de date locală SQLite activă";
+    } else {
+      // Preserve the user's active SQLite profile instead of silently wiping to local_guest
+      cloudState.syncStatus = "ready";
+      cloudState.syncMessage = "Profil local păstrat • Reconectează Google pentru Cloud Sync";
+    }
   }
 
   renderTopPill();
@@ -782,10 +872,12 @@ async function handleGoogleSignIn() {
 
 async function handleSignOut() {
   if (!cloudState.fb) return;
+  cloudState.explicitSignOut = true;
   try {
     await cloudState.fb.mods.signOut(cloudState.fb.auth);
     toast("Te-ai deconectat. Ești acum în modul Local (SQLite Guest).");
   } catch (err) {
+    cloudState.explicitSignOut = false;
     toast(friendlyFirebaseError(err), true);
   }
 }
@@ -827,7 +919,12 @@ async function handleClearFirebaseConfig() {
       body: JSON.stringify({ clear: true }),
     });
     if (cloudState.fb && cloudState.fbUser) {
+      cloudState.explicitSignOut = true;
       try { await cloudState.fb.mods.signOut(cloudState.fb.auth); } catch (_) {}
+    }
+    if (typeof cloudState.authUnsub === "function") {
+      try { cloudState.authUnsub(); } catch (_) {}
+      cloudState.authUnsub = null;
     }
     cloudState.fb = null;
     cloudState.fbUser = null;
@@ -946,6 +1043,15 @@ async function boot() {
   if (!cloudState.pollTimer) {
     cloudState.pollTimer = setInterval(quietAutoPushIfDirty, 20000);
   }
+  window.addEventListener("online", () => {
+    if (!cloudState.sdkLoaded) {
+      cloudState.sdkRetryAttempts = 0;
+      const latestCfg = resolveEffectiveFirebaseConfig();
+      if (latestCfg) initFirebaseSdk(latestCfg);
+    } else if (cloudState.fbUser) {
+      quietAutoPushIfDirty();
+    }
+  });
 }
 
 window.AuraCloud = {

@@ -13,6 +13,57 @@ DB_FILE = RUNTIME_DIR / "aura_music.db"
 DEFAULT_GUEST_UID = "local_guest"
 
 
+def norm_artist_name(name: str) -> str:
+    return " ".join(str(name or "").strip().casefold().split())
+
+
+def is_same_spotify_play(ev_a: dict[str, Any], ev_b: dict[str, Any]) -> bool:
+    """Return True if two Spotify play records represent the same playback event.
+
+    Bridges Aura's live scrobbler (fires ~25s after track start, source='aura_live')
+    with Spotify's /me/player/recently-played (fires at track end, source='spotify_sync').
+    """
+    tid_a = str(ev_a.get("track_id") or "").strip()
+    tid_b = str(ev_b.get("track_id") or "").strip()
+    if tid_a and tid_b:
+        if tid_a != tid_b:
+            return False
+    else:
+        title_a = str(ev_a.get("title") or "").strip().casefold()
+        title_b = str(ev_b.get("title") or "").strip().casefold()
+        if not title_a or title_a != title_b:
+            return False
+        art_a = norm_artist_name(str(ev_a.get("artist") or "").split(",")[0])
+        art_b = norm_artist_name(str(ev_b.get("artist") or "").split(",")[0])
+        if art_a and art_b and art_a != art_b:
+            return False
+
+    ts_a = float(ev_a.get("ts") or 0.0)
+    ts_b = float(ev_b.get("ts") or 0.0)
+    src_a = str(ev_a.get("source") or "spotify_sync")
+    src_b = str(ev_b.get("source") or "spotify_sync")
+    dur_ms = max(int(ev_a.get("duration_ms") or 0), int(ev_b.get("duration_ms") or 0), 180000)
+    dur_s = min(max(dur_ms / 1000.0, 30.0), 1200.0)
+
+    # Both official Spotify recently-played timestamps: exact played_at -> narrow tolerance
+    if src_a == "spotify_sync" and src_b == "spotify_sync":
+        return abs(ts_a - ts_b) <= 30.0
+
+    # Cross-source: aura_live (~start+25s) paired with spotify_sync (played_at = track end)
+    if (src_a == "aura_live" and src_b == "spotify_sync") or (src_a == "spotify_sync" and src_b == "aura_live"):
+        t_live = ts_a if src_a == "aura_live" else ts_b
+        t_sync = ts_b if src_a == "aura_live" else ts_a
+        dt = t_sync - t_live
+        return -30.0 <= dt <= max(120.0, dur_s + 90.0)
+
+    # Same-source aura_live
+    if src_a == "aura_live" and src_b == "aura_live":
+        return abs(ts_a - ts_b) <= max(60.0, min(dur_s * 0.75, 180.0))
+
+    # Fallback for legacy cloud_sync without explicit source
+    return abs(ts_a - ts_b) <= max(95.0, min(dur_s + 60.0, 420.0))
+
+
 class AuraDatabase:
     """
     Thread-safe local SQLite database (WAL mode) for Aura Music.
@@ -478,27 +529,120 @@ class AuraDatabase:
     # ========================================================================
     # SPOTIFY PLAYS, ARTISTS CACHE, TOP CACHE & ARCHIVED WEEKLY/MONTHLY SNAPSHOTS
     # ========================================================================
-    def insert_spotify_play(self, ev: dict[str, Any], uid: Optional[str] = None) -> bool:
+    def upsert_or_dedup_spotify_play(self, ev: dict[str, Any], uid: Optional[str] = None) -> str:
+        """Insert a Spotify play, upgrade a matching aura_live scrobble to spotify_sync, or skip duplicate.
+
+        Returns 'inserted', 'upgraded', or 'duplicate'.
+        """
         target = uid or self.active_uid
         ts = float(ev.get("ts") or time.time())
-        tid = str(ev.get("track_id") or "")
-        title = str(ev.get("title") or "")
+        tid = str(ev.get("track_id") or "").strip()
+        title = str(ev.get("title") or "").strip()
+        artist = str(ev.get("artist") or "").strip()
+        src = str(ev.get("source") or "spotify_sync")
+        dur_ms = int(ev.get("duration_ms") or 0)
+        listened_ms = int(ev.get("listened_ms") or dur_ms or 180000)
+        dur_s = min(max((dur_ms or 180000) / 1000.0, 30.0), 1200.0)
+        search_window = max(150.0, dur_s + 120.0)
+
+        incoming_cmp = {
+            "ts": ts,
+            "track_id": tid,
+            "title": title,
+            "artist": artist,
+            "duration_ms": dur_ms,
+            "source": src,
+        }
+
         with self._lock:
             conn = self._connect()
             try:
-                # Deduplicate within ±95 seconds for same track
-                if tid:
-                    dup = conn.execute(
-                        "SELECT 1 FROM spotify_plays WHERE uid = ? AND track_id = ? AND ABS(ts - ?) <= 95.0 LIMIT 1",
-                        (target, tid, ts),
-                    ).fetchone()
-                else:
-                    dup = conn.execute(
-                        "SELECT 1 FROM spotify_plays WHERE uid = ? AND LOWER(title) = LOWER(?) AND ABS(ts - ?) <= 95.0 LIMIT 1",
-                        (target, title, ts),
-                    ).fetchone()
-                if dup:
-                    return False
+                candidates = conn.execute(
+                    """
+                    SELECT id, ts, track_id, title, artist, artists_json, duration_ms, source
+                    FROM spotify_plays
+                    WHERE uid = ?
+                      AND ABS(ts - ?) <= ?
+                      AND ((? != '' AND track_id = ?) OR (? != '' AND LOWER(title) = LOWER(?)))
+                    ORDER BY ABS(ts - ?) ASC
+                    """,
+                    (target, ts, search_window, tid, tid, title, title, ts),
+                ).fetchall()
+
+                matched_sync = None
+                matched_live_candidates: list[sqlite3.Row] = []
+                matched_other = None
+                for row in candidates:
+                    cand_cmp = {
+                        "ts": float(row["ts"]),
+                        "track_id": row["track_id"] or "",
+                        "title": row["title"] or "",
+                        "artist": row["artist"] or "",
+                        "duration_ms": int(row["duration_ms"] or 0),
+                        "source": row["source"] or "spotify_sync",
+                    }
+                    if not is_same_spotify_play(cand_cmp, incoming_cmp):
+                        continue
+                    r_src = cand_cmp["source"]
+                    if r_src == "spotify_sync":
+                        if matched_sync is None:
+                            matched_sync = row
+                    elif r_src == "aura_live":
+                        matched_live_candidates.append(row)
+                    else:
+                        if matched_other is None:
+                            matched_other = row
+
+                # If an official spotify_sync arrives and matches an earlier aura_live scrobble
+                # (and no spotify_sync already covers it), upgrade the aura_live row in-place
+                # so we preserve exact played_at, full artist IDs, album, and popularity.
+                if src == "spotify_sync" and matched_sync is None and matched_live_candidates:
+                    expected_dt = max(0.0, dur_s - 25.0)
+                    best_live = min(
+                        matched_live_candidates,
+                        key=lambda r: abs((ts - float(r["ts"])) - expected_dt),
+                    )
+                    conn.execute(
+                        """
+                        UPDATE spotify_plays
+                        SET ts = ?,
+                            track_id = COALESCE(NULLIF(?, ''), track_id),
+                            uri = COALESCE(NULLIF(?, ''), uri),
+                            title = COALESCE(NULLIF(?, ''), title),
+                            artist = COALESCE(NULLIF(?, ''), artist),
+                            artists_json = CASE WHEN ? != '[]' THEN ? ELSE artists_json END,
+                            album = COALESCE(NULLIF(?, ''), album),
+                            cover = COALESCE(NULLIF(?, ''), cover),
+                            duration_ms = CASE WHEN ? > 0 THEN ? ELSE duration_ms END,
+                            listened_ms = CASE WHEN ? > 0 THEN ? ELSE listened_ms END,
+                            popularity = MAX(popularity, ?),
+                            source = 'spotify_sync'
+                        WHERE id = ?
+                        """,
+                        (
+                            round(ts, 2),
+                            tid,
+                            str(ev.get("uri") or ""),
+                            title,
+                            artist,
+                            json.dumps(ev.get("artists") or [], ensure_ascii=False),
+                            json.dumps(ev.get("artists") or [], ensure_ascii=False),
+                            str(ev.get("album") or ""),
+                            str(ev.get("cover") or ""),
+                            dur_ms,
+                            dur_ms,
+                            listened_ms,
+                            listened_ms,
+                            int(ev.get("popularity") or 0),
+                            int(best_live["id"]),
+                        ),
+                    )
+                    conn.commit()
+                    self.mark_dirty()
+                    return "upgraded"
+
+                if matched_sync is not None or matched_live_candidates or matched_other is not None:
+                    return "duplicate"
 
                 conn.execute(
                     """
@@ -513,21 +657,225 @@ class AuraDatabase:
                         tid,
                         str(ev.get("uri") or ""),
                         title,
-                        str(ev.get("artist") or ""),
+                        artist,
                         json.dumps(ev.get("artists") or [], ensure_ascii=False),
                         str(ev.get("album") or ""),
                         str(ev.get("cover") or ""),
-                        int(ev.get("duration_ms") or 0),
-                        int(ev.get("listened_ms") or ev.get("duration_ms") or 180000),
+                        dur_ms,
+                        listened_ms,
                         int(ev.get("popularity") or 0),
-                        str(ev.get("source") or "spotify_sync"),
+                        src,
                     ),
                 )
                 conn.commit()
             finally:
                 conn.close()
             self.mark_dirty()
-            return True
+            return "inserted"
+
+    def insert_spotify_play(self, ev: dict[str, Any], uid: Optional[str] = None) -> bool:
+        return self.upsert_or_dedup_spotify_play(ev, uid=uid) == "inserted"
+
+    def has_spotify_plays_in_range(
+        self,
+        since_ts: float,
+        until_ts: float,
+        uid: Optional[str] = None,
+    ) -> bool:
+        target = uid or self.active_uid
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT 1 FROM spotify_plays WHERE uid = ? AND ts >= ? AND ts <= ? LIMIT 1",
+                    (target, float(since_ts), float(until_ts)),
+                ).fetchone()
+                return row is not None
+            finally:
+                conn.close()
+
+    def cleanup_duplicate_spotify_plays(self) -> dict[str, int]:
+        """Deduplicate historical aura_live vs spotify_sync duplicates, backfill missing artist IDs,
+        and merge redundant name:... artist cache rows. Safe and idempotent.
+        """
+        stats = {"deleted_plays": 0, "backfilled_plays": 0, "merged_cache": 0}
+        with self._lock:
+            conn = self._connect()
+            try:
+                # 1) Merge redundant 'name:<lower>' entries in spotify_artists_cache into real Spotify ID rows
+                cache_rows = conn.execute("SELECT * FROM spotify_artists_cache").fetchall()
+                real_by_norm: dict[str, sqlite3.Row] = {}
+                name_key_rows: list[sqlite3.Row] = []
+                for cr in cache_rows:
+                    ckey = str(cr["artist_key"] or "")
+                    cname_norm = norm_artist_name(cr["name"] or "")
+                    if ckey.startswith("name:") or not str(cr["artist_id"] or "").strip():
+                        name_key_rows.append(cr)
+                    elif cname_norm:
+                        prev = real_by_norm.get(cname_norm)
+                        if prev is None or (not prev["avatar"] and cr["avatar"]):
+                            real_by_norm[cname_norm] = cr
+
+                for nr in name_key_rows:
+                    cname_norm = norm_artist_name(nr["name"] or "")
+                    real = real_by_norm.get(cname_norm)
+                    if not real:
+                        continue
+                    try:
+                        nr_genres = json.loads(nr["genres_json"] or "[]")
+                    except Exception:
+                        nr_genres = []
+                    try:
+                        real_genres = json.loads(real["genres_json"] or "[]")
+                    except Exception:
+                        real_genres = []
+                    if nr_genres and not real_genres:
+                        conn.execute(
+                            "UPDATE spotify_artists_cache SET genres_json = ?, genre_checked = 1 WHERE artist_key = ?",
+                            (json.dumps(nr_genres, ensure_ascii=False), real["artist_key"]),
+                        )
+                    conn.execute(
+                        "DELETE FROM spotify_artists_cache WHERE artist_key = ?",
+                        (nr["artist_key"],),
+                    )
+                    stats["merged_cache"] += 1
+
+                # 2) Build global normalized artist name -> real Spotify artist ID map
+                known_name_to_id: dict[str, str] = {
+                    n: str(r["artist_id"]) for n, r in real_by_norm.items() if str(r["artist_id"] or "").strip()
+                }
+                for prow in conn.execute("SELECT artists_json FROM spotify_plays WHERE artists_json != '[]'").fetchall():
+                    try:
+                        alist = json.loads(prow["artists_json"] or "[]")
+                    except Exception:
+                        continue
+                    for a in alist:
+                        if isinstance(a, dict):
+                            aid = str(a.get("id") or "").strip()
+                            aname = norm_artist_name(a.get("name") or "")
+                            if aid and aname and aname not in known_name_to_id:
+                                known_name_to_id[aname] = aid
+
+                # 3) Deduplicate spotify_plays per uid
+                uids = [r["uid"] for r in conn.execute("SELECT DISTINCT uid FROM spotify_plays").fetchall()]
+                for u in uids:
+                    rows = conn.execute(
+                        "SELECT id, ts, track_id, title, artist, artists_json, duration_ms, source "
+                        "FROM spotify_plays WHERE uid = ? ORDER BY ts ASC, id ASC",
+                        (u,),
+                    ).fetchall()
+                    recs = []
+                    for r in rows:
+                        try:
+                            alist = json.loads(r["artists_json"] or "[]")
+                        except Exception:
+                            alist = []
+                        recs.append(
+                            {
+                                "id": int(r["id"]),
+                                "ts": float(r["ts"]),
+                                "track_id": r["track_id"] or "",
+                                "title": r["title"] or "",
+                                "artist": r["artist"] or "",
+                                "artists": alist if isinstance(alist, list) else [],
+                                "duration_ms": int(r["duration_ms"] or 0),
+                                "source": r["source"] or "spotify_sync",
+                            }
+                        )
+
+                    sync_recs = [x for x in recs if x["source"] == "spotify_sync"]
+                    live_recs = [x for x in recs if x["source"] == "aura_live"]
+                    used_sync_ids: set[int] = set()
+                    delete_ids: set[int] = set()
+
+                    # 3a) 1-to-1 match each aura_live scrobble to its official spotify_sync counterpart
+                    for lr in live_recs:
+                        dur_s = min(max((lr["duration_ms"] or 180000) / 1000.0, 30.0), 1200.0)
+                        expected_dt = max(0.0, dur_s - 25.0)
+                        best_s = None
+                        best_score = None
+                        for sr in sync_recs:
+                            if sr["id"] in used_sync_ids:
+                                continue
+                            if not is_same_spotify_play(lr, sr):
+                                continue
+                            score = abs((sr["ts"] - lr["ts"]) - expected_dt)
+                            if best_s is None or score < best_score:
+                                best_s = sr
+                                best_score = score
+                        if best_s is not None:
+                            used_sync_ids.add(best_s["id"])
+                            delete_ids.add(lr["id"])
+
+                    # 3b) Same-source duplicate sweep among surviving records
+                    kept: list[dict[str, Any]] = []
+                    for r in recs:
+                        if r["id"] in delete_ids:
+                            continue
+                        dup_idx = None
+                        for idx in range(len(kept) - 1, -1, -1):
+                            prev = kept[idx]
+                            if r["ts"] - prev["ts"] > 450.0:
+                                break
+                            if is_same_spotify_play(prev, r):
+                                dup_idx = idx
+                                break
+                        if dup_idx is not None:
+                            prev = kept[dup_idx]
+                            prev_rich = (
+                                1 if prev["source"] == "spotify_sync" else 0,
+                                sum(1 for a in prev["artists"] if isinstance(a, dict) and a.get("id")),
+                            )
+                            cur_rich = (
+                                1 if r["source"] == "spotify_sync" else 0,
+                                sum(1 for a in r["artists"] if isinstance(a, dict) and a.get("id")),
+                            )
+                            if cur_rich > prev_rich:
+                                delete_ids.add(prev["id"])
+                                kept[dup_idx] = r
+                            else:
+                                delete_ids.add(r["id"])
+                        else:
+                            kept.append(r)
+
+                    if delete_ids:
+                        conn.executemany("DELETE FROM spotify_plays WHERE id = ?", [(did,) for did in delete_ids])
+                        stats["deleted_plays"] += len(delete_ids)
+
+                    # 3c) Backfill missing Spotify artist IDs on surviving plays (e.g. unmatched aura_live)
+                    for r in kept:
+                        alist = r["artists"]
+                        if not alist and r["artist"]:
+                            alist = [{"id": "", "name": a.strip()} for a in r["artist"].split(",") if a.strip()]
+                        changed = False
+                        new_alist = []
+                        for a in alist:
+                            if not isinstance(a, dict):
+                                continue
+                            aname = str(a.get("name") or "").strip()
+                            aid = str(a.get("id") or "").strip()
+                            if not aname:
+                                continue
+                            if not aid:
+                                found_id = known_name_to_id.get(norm_artist_name(aname), "")
+                                if found_id:
+                                    aid = found_id
+                                    changed = True
+                            new_alist.append({"id": aid, "name": aname})
+                        if changed:
+                            conn.execute(
+                                "UPDATE spotify_plays SET artists_json = ? WHERE id = ?",
+                                (json.dumps(new_alist, ensure_ascii=False), r["id"]),
+                            )
+                            stats["backfilled_plays"] += 1
+
+                conn.commit()
+            finally:
+                conn.close()
+
+            if stats["deleted_plays"] or stats["backfilled_plays"] or stats["merged_cache"]:
+                self.mark_dirty()
+            return stats
 
     def load_spotify_plays(
         self,

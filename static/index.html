@@ -8,7 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.8.3" />
+  <link rel="stylesheet" href="./styles.css?v=3.8.5" />
+  <link rel="stylesheet" href="./fullscreen_now.css?v=3.9.0" />
 </head>
 <body class="is-frameless-desktop">
   <canvas id="auroraCanvas"></canvas>
@@ -1076,9 +1077,14 @@
                 </button>
               </div>
 
-              <button type="button" class="fx-ab-pill" id="btnPlayerBypassFx" title="Comută între sunetul Original și Efecte">
-                DSP: Original
-              </button>
+              <div class="mp-stage-right-ctrls">
+                <button type="button" class="fx-ab-pill" id="btnPlayerBypassFx" title="Comută între sunetul Original și Efecte">
+                  DSP: Original
+                </button>
+                <button type="button" class="tb-icon-btn" id="btnMpFullscreenNow" title="Full-Screen Now Playing cu Efecte (Shift+F)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+                </button>
+              </div>
             </div>
 
             <!-- Subpane 1: Acum Redă (Floating Album Art + Symmetric Spectrum) -->
@@ -1228,9 +1234,25 @@
                   </button>
                 </div>
 
-                <div class="mp-vol-wrap">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-                  <input type="range" class="pro-range mp-vol-slider" id="mpVolumeSlider" min="0" max="1" step="0.02" value="0.9" />
+                <div class="aura-vol-control aura-vol-boostable mp-vol-control" id="mpVolControl" data-vol-level="high">
+                  <button type="button" id="btnMpMute" class="aura-vol-btn" title="Mute / Unmute (M)">
+                    <svg class="vol-ico-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polygon class="vol-cone" points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.16"/>
+                      <path class="vol-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                      <path class="vol-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                      <line class="vol-slash-1" x1="22" y1="9" x2="16" y2="15"/>
+                      <line class="vol-slash-2" x1="16" y1="9" x2="22" y2="15"/>
+                    </svg>
+                  </button>
+                  <div class="aura-vol-track-wrap">
+                    <div class="aura-vol-bubble" id="mpVolBubble" aria-hidden="true">
+                      <span class="avb-pct tnum" id="mpVolBubblePct">80%</span>
+                      <span class="avb-db tnum" id="mpVolBubbleDb">-6.8 dB</span>
+                    </div>
+                    <div class="aura-vol-ticks" aria-hidden="true"><span></span><span class="unity-tick" title="100% Standard"></span><span></span></div>
+                    <input type="range" class="pro-range aura-vol-range mp-vol-slider" id="mpVolumeSlider" min="0" max="2" step="0.005" value="0.8" aria-label="Volum Music Player (până la 200% Boost)" />
+                  </div>
+                  <span class="aura-vol-pct tnum" id="mpVolPct" title="Scroll pe bară • Trage peste 100% pt. Boost +12 dB • Click dublu: 100% / 50%">80%</span>
                 </div>
               </div>
             </div>
@@ -1548,6 +1570,10 @@
               </div>
 
               <div class="sp-drawer-body custom-scroll" id="spDrawerQueuePane" hidden>
+                <div class="sp-queue-toolbar" style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px 10px;border-bottom:1px solid var(--border-hairline);margin-bottom:8px;">
+                  <span id="spQueueCountLbl" class="mono-muted">URMEAZĂ ÎN COADĂ</span>
+                  <button type="button" class="mini-btn ghost" id="btnSpQueueRefresh" title="Reîmprospătează coada Spotify">↻ Refresh</button>
+                </div>
                 <div class="sp-queue-list" id="spQueueList">
                   <div class="empty-box">Coada de redare este goală.</div>
                 </div>
@@ -2227,15 +2253,33 @@
 
       <canvas id="spectrumCanvas" width="76" height="22" class="hide-lg"></canvas>
 
-      <div class="dp-vol-group hide-sm">
-        <button type="button" id="btnDockMute" class="dp-mute-btn" title="Mute / Unmute">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+      <div class="aura-vol-control aura-vol-boostable dp-vol-group hide-sm" id="dockVolControl" data-vol-level="high">
+        <button type="button" id="btnDockMute" class="aura-vol-btn dp-mute-btn" title="Mute / Unmute (M)">
+          <svg class="vol-ico-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon class="vol-cone" points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.16"/>
+            <path class="vol-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path class="vol-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            <line class="vol-slash-1" x1="22" y1="9" x2="16" y2="15"/>
+            <line class="vol-slash-2" x1="16" y1="9" x2="22" y2="15"/>
+          </svg>
         </button>
-        <input type="range" class="pro-range dp-vol" id="playerVolume" min="0" max="1" step="0.02" value="0.9" />
+        <div class="aura-vol-track-wrap">
+          <div class="aura-vol-bubble" id="dockVolBubble" aria-hidden="true">
+            <span class="avb-pct tnum" id="dockVolBubblePct">80%</span>
+            <span class="avb-db tnum" id="dockVolBubbleDb">-6.8 dB</span>
+          </div>
+          <div class="aura-vol-ticks" aria-hidden="true"><span></span><span class="unity-tick" title="100% Standard"></span><span></span></div>
+          <input type="range" class="pro-range aura-vol-range dp-vol" id="playerVolume" min="0" max="2" step="0.005" value="0.8" aria-label="Volum Player (până la 200% Boost)" />
+        </div>
+        <span class="aura-vol-pct tnum" id="dockVolPct" title="Scroll pe bară • Trage peste 100% pt. Boost +12 dB • Click dublu: 100% / 50%">80%</span>
       </div>
 
       <button type="button" class="tb-icon-btn" id="btnExpandPlayer" title="Deschide Music Player">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+      </button>
+
+      <button type="button" class="tb-icon-btn" id="btnDockFullscreenNow" title="Full-Screen Now Playing cu Efecte (Shift+F)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
       </button>
     </div>
 
@@ -2352,7 +2396,32 @@
           <div id="spDevicesList"></div>
         </div>
       </div>
-      <input type="range" class="pro-range dp-vol" id="spVolRange" min="0" max="1" step="0.02" value="0.85" />
+      <div class="aura-vol-control sp-vol-control hide-sm" id="spVolControl" data-vol-level="high">
+        <button type="button" id="btnSpMute" class="aura-vol-btn" title="Mute / Unmute Spotify (M)">
+          <svg class="vol-ico-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon class="vol-cone" points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.16"/>
+            <path class="vol-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path class="vol-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            <line class="vol-slash-1" x1="22" y1="9" x2="16" y2="15"/>
+            <line class="vol-slash-2" x1="16" y1="9" x2="22" y2="15"/>
+          </svg>
+        </button>
+        <div class="aura-vol-track-wrap">
+          <div class="aura-vol-bubble" id="spVolBubble" aria-hidden="true">
+            <span class="avb-pct tnum" id="spVolBubblePct">85%</span>
+            <span class="avb-db tnum" id="spVolBubbleDb">-3.0 dB</span>
+          </div>
+          <div class="aura-vol-ticks" aria-hidden="true"><span></span><span></span><span></span></div>
+          <input type="range" class="pro-range aura-vol-range dp-vol" id="spVolRange" min="0" max="1" step="0.005" value="0.85" aria-label="Volum Spotify" />
+        </div>
+        <span class="aura-vol-pct tnum" id="spVolPct" title="Scroll pe bară pentru reglaj fin • Click dublu: 100% / 50%">85%</span>
+        <button type="button" class="aura-vol-boost-btn" id="btnSpBoostOverdrive" title="Vrei și mai tare? Activează Boost Overdrive până la 200% (+12 dB) prin Aura DSP!">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </button>
+      </div>
+      <button type="button" class="tb-icon-btn" id="btnSpFullscreenNow" title="Full-Screen Now Playing cu Efecte (Shift+F)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+      </button>
     </div>
   </footer>
 
@@ -2474,7 +2543,7 @@
           <label>Versiune &amp; Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Music v2.3.1</strong>
+              <strong id="settingsAppVersion">Aura Music v2.4.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">
@@ -2730,6 +2799,25 @@
       <div class="spw-curtain" id="spwTransitionCurtain"></div>
       <div class="spw-flash-layer" id="spwFlashLayer"></div>
 
+      <!-- Cinematic Audio-Sync Preloader Curtain (Preloads Soundtrack BEFORE Slide 1 drops!) -->
+      <div class="spw-preloader" id="spwPreloaderOverlay" hidden>
+        <div class="spw-pre-glow"></div>
+        <div class="spw-pre-orb-wrap">
+          <div class="spw-pre-ring spw-pre-ring-1"></div>
+          <div class="spw-pre-ring spw-pre-ring-2"></div>
+          <img id="spwPreCover" class="spw-pre-cover" src="" alt="" hidden />
+          <div class="spw-pre-eq" id="spwPreEq">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+        <div class="spw-pre-eyebrow">AURA × SPOTIFY WRAPPED</div>
+        <h3 class="spw-pre-title" id="spwPreTitle">Se pregătește Wrapped-ul tău...</h3>
+        <p class="spw-pre-sub" id="spwPreStatus">Se încarcă coloana sonoră din Top-ul tău pentru pornire instant</p>
+        <div class="spw-pre-bar">
+          <div class="spw-pre-bar-fill" id="spwPreBarFill"></div>
+        </div>
+      </div>
+
       <!-- Top 8 Progress Segments -->
       <div class="spw-progress-bar" id="spwProgressBar"></div>
 
@@ -2937,6 +3025,146 @@
     </div>
   </div>
 
+  <!-- ===================================================================== -->
+  <!-- FULL-SCREEN CINEMA NOW PLAYING OVERLAY ("FULLSCREEN NOW BAR")         -->
+  <!-- ===================================================================== -->
+  <div class="fsn-overlay" id="fsNowOverlay" data-fx="aurora" data-shape="square" hidden>
+    <img class="fsn-backdrop-img" id="fsnBackdropImg" src="" alt="" aria-hidden="true" />
+    <canvas class="fsn-canvas" id="fsnCanvas"></canvas>
+    <div class="fsn-vignette" aria-hidden="true"></div>
+    <div class="fsn-grain" aria-hidden="true"></div>
+
+    <!-- Top Auto-Hiding HUD Bar -->
+    <header class="fsn-topbar">
+      <div class="fsn-source-pill">
+        <span class="fsn-live-dot"></span>
+        <span id="fsnSourceLabel">NOW PLAYING • LIVE</span>
+      </div>
+
+      <div class="fsn-top-actions">
+        <div class="fsn-fx-switcher" role="group" aria-label="Efecte Fundal">
+          <button type="button" class="fsn-fx-chip active" data-fsn-fx="aurora" title="Gradient lichid + bokeh dinamic (V)">Aurora</button>
+          <button type="button" class="fsn-fx-chip" data-fsn-fx="waves" title="Unde audio circulare reactive (V)">Waves</button>
+          <button type="button" class="fsn-fx-chip" data-fsn-fx="vinyl" title="Disc Vinyl 3D rotativ + reflectoare (V)">Vinyl 3D</button>
+          <button type="button" class="fsn-fx-chip" data-fsn-fx="neon" title="Stele neon + raze cosmice (V)">Neon</button>
+          <button type="button" class="fsn-fx-chip" data-fsn-fx="minimal" title="Fundal curat pur, stil cinema (V)">Minimal</button>
+        </div>
+
+        <button type="button" class="fsn-top-btn" id="fsnShapeBtn" title="Schimbă forma coperții: Pătrat / Rotund (S)">
+          <svg id="fsnShapeIconRound" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>
+          <svg id="fsnShapeIconSquare" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" hidden><rect x="3.5" y="3.5" width="17" height="17" rx="4"/></svg>
+          <span id="fsnShapeLabel">Rotund</span>
+        </button>
+
+        <button type="button" class="fsn-top-btn" id="fsnLyricsToggleBtn" title="Versuri Live Karaoke pe ecran (L)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>
+          <span>Versuri</span>
+        </button>
+
+        <button type="button" class="fsn-top-btn icon-only" id="fsnOsFsBtn" title="Ecran Complet Windows (F)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+
+        <button type="button" class="fsn-top-btn icon-only" id="fsnCloseBtn" title="Închide Full-Screen (ESC)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Center Stage: Large Album Artwork (+ 3D Vinyl + Optional Karaoke Lyrics) -->
+    <main class="fsn-stage">
+      <div class="fsn-art-column">
+        <div class="fsn-art-halo" aria-hidden="true"></div>
+        <div class="fsn-vinyl-wrap" aria-hidden="true">
+          <div class="fsn-vinyl-spin">
+            <div class="fsn-vinyl-label">
+              <img id="fsnVinylCoverImg" src="" alt="" />
+              <span class="fsn-vinyl-hole"></span>
+            </div>
+          </div>
+        </div>
+        <div class="fsn-cover-card" id="fsnCoverCard" title="Click dublu pentru Play / Pauză">
+          <img id="fsnCoverImg" src="" alt="Album Cover" />
+          <div class="fsn-cover-sheen" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <section class="fsn-lyrics-panel" id="fsnLyricsPanel" hidden>
+        <div class="fsn-lyric-empty">Se încarcă versurile...</div>
+      </section>
+    </main>
+
+    <!-- Bottom Bar: Always-Visible Song Info (Bottom-Left) + Auto-Hiding Controls -->
+    <footer class="fsn-bottom">
+      <div class="fsn-meta-row">
+        <div class="fsn-meta-text">
+          <div class="fsn-title" id="fsnTitle">Aura Music</div>
+          <div class="fsn-subtitle">
+            <span id="fsnArtist">Alege o melodie pentru redare</span>
+            <span class="fsn-quality-tag" id="fsnQualityTag">• Lossless</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="fsn-controls-deck">
+        <div class="fsn-seek-row">
+          <span class="fsn-time tnum" id="fsnCurTime">0:00</span>
+          <input type="range" class="fsn-range" id="fsnSeekRange" min="0" max="100" step="0.1" value="0" aria-label="Derulare melodie" />
+          <span class="fsn-time right tnum" id="fsnDurTime">0:00</span>
+        </div>
+
+        <div class="fsn-controls-row">
+          <div class="fsn-left-ctrls">
+            <button type="button" class="fsn-btn" id="fsnLikeBtn" title="Apreciază melodia pe Spotify" hidden>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+            </button>
+            <span class="fsn-hints">
+              <span>SPACE Redă</span>
+              <span>•</span>
+              <span>V Efecte</span>
+              <span>•</span>
+              <span>S Formă</span>
+              <span>•</span>
+              <span>L Versuri</span>
+              <span>•</span>
+              <span>F Fullscreen</span>
+            </span>
+          </div>
+
+          <div class="fsn-center-ctrls">
+            <button type="button" class="fsn-btn" id="fsnShuffleBtn" title="Shuffle">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            </button>
+            <button type="button" class="fsn-btn" id="fsnPrevBtn" title="Anterioara (←)">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.4"/></svg>
+            </button>
+            <button type="button" class="fsn-play-btn" id="fsnPlayBtn" title="Play / Pauză (Space)">
+              <svg id="fsnIconPlay" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+              <svg id="fsnIconPause" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <button type="button" class="fsn-btn" id="fsnNextBtn" title="Următoarea (→)">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.4"/></svg>
+            </button>
+            <button type="button" class="fsn-btn" id="fsnRepeatBtn" title="Repeat">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              <span class="rep-one-dot" id="fsnRepOneDot" hidden>1</span>
+            </button>
+          </div>
+
+          <div class="fsn-right-ctrls">
+            <div class="fsn-vol-pill" id="fsnVolPill">
+              <button type="button" class="fsn-btn" id="fsnMuteBtn" style="width:26px;height:26px" title="Mute / Unmute (M)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              </button>
+              <input type="range" class="fsn-range" id="fsnVolRange" min="0" max="1" step="0.005" value="0.85" aria-label="Volum Fullscreen" />
+              <span class="fsn-vol-pct tnum" id="fsnVolPct">85%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
   <!-- Top-Center 3D Achievement Unlock Banner Stage -->
   <div class="ach-toast-stage" id="achToastStage" aria-live="polite"></div>
 
@@ -2947,9 +3175,10 @@
   <script src="./web_engine.js?v=3.8.0"></script>
   <script src="./firebase_config.js?v=3.8.3"></script>
   <script src="./achievements.js?v=3.8.0"></script>
-  <script src="./app.js?v=3.8.0"></script>
-  <script src="./spotify_live.js?v=3.8.0"></script>
-  <script src="./spotify_wrapped.js?v=3.8.0"></script>
-  <script type="module" src="./firebase_cloud.js?v=3.8.3"></script>
+  <script src="./app.js?v=3.8.9"></script>
+  <script src="./spotify_live.js?v=3.8.9"></script>
+  <script src="./spotify_wrapped.js?v=3.8.5"></script>
+  <script src="./fullscreen_now.js?v=3.9.0"></script>
+  <script type="module" src="./firebase_cloud.js?v=3.9.1"></script>
 </body>
 </html>

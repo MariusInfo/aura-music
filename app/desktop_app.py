@@ -16,17 +16,90 @@ if not getattr(sys, "frozen", False):
 
 from app.paths import BIN_DIR, ICO_PATH, RUNTIME_DIR  # noqa: E402
 
-WINDOW_TITLE = "AURA MUSIC — Convertor Universal • Music Player • Spotify Live • AI Stems & Efecte"
+WINDOW_TITLE = "Aura Music"
 APP_ID = "AuraMusic.Pro.DesktopSuite.2"
 
 
-def find_free_port(preferred: int = 8765) -> int:
+def _is_port_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        if s.connect_ex(("127.0.0.1", preferred)) != 0:
+        try:
+            if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def find_free_port(preferred: int = 8765, wait_seconds: float = 4.0) -> int:
+    """Prefer a fixed port so Edge WebView2 keeps the same origin (IndexedDB / Firebase Auth session)."""
+    deadline = time.monotonic() + max(0.0, wait_seconds)
+    while True:
+        if _is_port_free(preferred):
             return preferred
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
+
+    # Deterministic fallback ports (instead of random ephemeral ports) so origin stays stable
+    for fallback in (8766, 8767, 8768, 8769):
+        if _is_port_free(fallback):
+            return fallback
+
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def _focus_existing_aura_window() -> bool:
+    """If another Aura Music desktop window is already open, restore & bring it to the foreground."""
+    if os.name != "nt":
+        return False
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        cur_pid = os.getpid()
+        found_hwnd = 0
+
+        EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _cb(hwnd, _lparam):
+            nonlocal found_hwnd
+            try:
+                if not user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
+                    return True
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value or ""
+                if not title.startswith("AURA MUSIC"):
+                    return True
+                pid = wintypes.DWORD(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if int(pid.value) == cur_pid:
+                    return True
+                found_hwnd = int(hwnd)
+                return False
+            except Exception:
+                return True
+
+        user32.EnumWindows(EnumWindowsProc(_cb), 0)
+        if not found_hwnd:
+            return False
+
+        SW_RESTORE = 9
+        SW_SHOW = 5
+        if user32.IsIconic(found_hwnd):
+            user32.ShowWindow(found_hwnd, SW_RESTORE)
+        else:
+            user32.ShowWindow(found_hwnd, SW_SHOW)
+        user32.SetForegroundWindow(found_hwnd)
+        return True
+    except Exception:
+        return False
 
 
 def apply_windows_dark_chrome(window) -> None:
@@ -111,21 +184,63 @@ def main() -> None:
         sys.stdout = lf
         sys.stderr = lf
 
+    is_self_test = "--self-test" in sys.argv
     _mutex_handle = None
+    _k32 = None
     if os.name == "nt":
         try:
+            from ctypes import wintypes
+
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
-            # Named mutex so Inno Setup knows cleanly when Aura Music has fully exited during updates
-            _mutex_handle = ctypes.windll.kernel32.CreateMutexW(None, False, "AuraMusicSingleInstanceMutex")
+            if not is_self_test:
+                k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                k32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+                k32.CreateMutexW.restype = wintypes.HANDLE
+                k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+                k32.WaitForSingleObject.restype = wintypes.DWORD
+                k32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+                k32.ReleaseMutex.restype = wintypes.BOOL
+                k32.CloseHandle.argtypes = [wintypes.HANDLE]
+                k32.CloseHandle.restype = wintypes.BOOL
+                _k32 = k32
+
+                ERROR_ALREADY_EXISTS = 183
+                WAIT_OBJECT_0 = 0x00000000
+                WAIT_ABANDONED = 0x00000080
+                _mutex_handle = k32.CreateMutexW(None, True, "AuraMusicSingleInstanceMutex")
+                last_err = ctypes.get_last_error()
+                if _mutex_handle and last_err == ERROR_ALREADY_EXISTS:
+                    # Either another Aura Music window is open (bring it to front instead of spawning
+                    # a duplicate on a random port that loses WebView2 Firebase IndexedDB auth), OR
+                    # a closing instance is still finishing teardown (wait briefly for it to exit).
+                    wait_deadline = time.monotonic() + 4.0
+                    acquired = False
+                    while time.monotonic() < wait_deadline:
+                        if _focus_existing_aura_window():
+                            try:
+                                k32.CloseHandle(_mutex_handle)
+                            except Exception:
+                                pass
+                            os._exit(0)
+                        wr = k32.WaitForSingleObject(_mutex_handle, 100)
+                        if wr in (WAIT_OBJECT_0, WAIT_ABANDONED):
+                            acquired = True
+                            break
+                    if not acquired and _focus_existing_aura_window():
+                        try:
+                            k32.CloseHandle(_mutex_handle)
+                        except Exception:
+                            pass
+                        os._exit(0)
         except Exception:
             pass
 
-    port = find_free_port(8765)
+    port = find_free_port(8765, wait_seconds=0.0 if is_self_test else 4.0)
     server_thread = threading.Thread(target=start_backend, args=(port,), daemon=True)
     server_thread.start()
     wait_for_backend(port)
 
-    if "--self-test" in sys.argv:
+    if is_self_test:
         import onnxruntime  # noqa: F401
         import webview as _wv  # noqa: F401
         import yt_dlp  # noqa: F401
@@ -175,7 +290,12 @@ def main() -> None:
     )
     if _mutex_handle and os.name == "nt":
         try:
-            ctypes.windll.kernel32.CloseHandle(_mutex_handle)
+            k32_close = _k32 or ctypes.windll.kernel32
+            try:
+                k32_close.ReleaseMutex(_mutex_handle)
+            except Exception:
+                pass
+            k32_close.CloseHandle(_mutex_handle)
         except Exception:
             pass
     os._exit(0)

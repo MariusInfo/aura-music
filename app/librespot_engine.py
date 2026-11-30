@@ -151,11 +151,15 @@ def _parse_soloist_entity(item: Optional[dict[str, Any]]) -> Optional[dict[str, 
 
     creators = dec.get("creators") or []
     artists: list[str] = []
+    artists_meta: list[dict[str, str]] = []
     for c in creators:
         c_ent = (c.get("entity") if isinstance(c, dict) else None) or {}
         c_name = (((c_ent.get("decorations") or {}).get("identity") or {}).get("name") or "").strip()
+        c_uri = str(c_ent.get("uri") or (c.get("uri") if isinstance(c, dict) else "") or "").strip()
+        c_id = c_uri.split(":")[-1] if ":artist:" in c_uri else ""
         if c_name:
             artists.append(c_name)
+            artists_meta.append({"id": c_id, "name": c_name})
 
     parent_ent = ((dec.get("parent") or {}).get("entity") if isinstance(dec.get("parent"), dict) else None) or {}
     album_name = (((parent_ent.get("decorations") or {}).get("identity") or {}).get("name") or "").strip()
@@ -181,6 +185,7 @@ def _parse_soloist_entity(item: Optional[dict[str, Any]]) -> Optional[dict[str, 
         "uri": uri,
         "title": title,
         "artist": ", ".join(artists),
+        "artists": artists_meta,
         "album": album_name,
         "cover": cover_url,
         "duration_ms": dur_ms,
@@ -219,6 +224,7 @@ class SpotifySoloistManager:
         self._shuffle: bool = False
         self._repeat_mode: str = "off"
         self._upcoming_queue: list[dict[str, Any]] = []
+        self._queue_event: asyncio.Event = asyncio.Event()
         self._last_error: str = ""
 
         atexit.register(self.stop_sync)
@@ -341,6 +347,8 @@ class SpotifySoloistManager:
                     self._position_ms = 0
                     self._pos_ts_ms = int(time.time() * 1000)
                 self._item = parsed_item
+            if self._ws_conn is not None:
+                asyncio.create_task(self._send_ws({"type": "command", "command": "get_queue", "limit": 25}))
 
         elif etype == "playback_changed":
             new_st = str(ev.get("status") or "idle")
@@ -374,24 +382,30 @@ class SpotifySoloistManager:
             if opts.get("repeat") in ("off", "context", "track"):
                 self._repeat_mode = str(opts["repeat"])
 
-        elif etype == "queue_changed":
-            upcoming = ev.get("upcoming") or []
-            q_out: list[dict[str, Any]] = []
-            for entry in upcoming[:30]:
-                ent = entry.get("item") if isinstance(entry, dict) else None
-                parsed = _parse_soloist_entity(ent)
-                if parsed:
-                    q_out.append(
-                        {
-                            "id": parsed["id"],
-                            "uri": parsed["uri"],
-                            "title": parsed["title"],
-                            "artist": parsed["artist"],
-                            "thumbnail": parsed["cover"],
-                            "cover_small": parsed["cover"],
-                        }
-                    )
-            self._upcoming_queue = q_out
+        elif etype in ("queue_changed", "command_result"):
+            raw_upcoming = ev.get("upcoming")
+            if raw_upcoming is None and isinstance(ev.get("data"), dict):
+                raw_upcoming = ev["data"].get("upcoming")
+            if raw_upcoming is None and etype == "queue_changed":
+                raw_upcoming = ev.get("queue") or []
+            if isinstance(raw_upcoming, list):
+                q_out: list[dict[str, Any]] = []
+                for entry in raw_upcoming[:30]:
+                    ent = entry.get("item") if isinstance(entry, dict) and "item" in entry else entry
+                    parsed = _parse_soloist_entity(ent)
+                    if parsed:
+                        q_out.append(
+                            {
+                                "id": parsed["id"],
+                                "uri": parsed["uri"],
+                                "title": parsed["title"],
+                                "artist": parsed["artist"],
+                                "thumbnail": parsed["cover"],
+                                "cover_small": parsed["cover"],
+                            }
+                        )
+                self._upcoming_queue = q_out
+                self._queue_event.set()
 
         elif etype == "error":
             self._last_error = str(ev.get("message") or "")
@@ -632,13 +646,22 @@ class SpotifySoloistManager:
             "player": player_dict,
         }
 
-    async def _fill_queue_background(self, extra_uris: list[str]) -> None:
-        await asyncio.sleep(0.45)
-        for u in extra_uris:
-            if not self.is_running() or not self._logged_in:
-                break
-            await self._send_ws({"type": "command", "command": "add_to_queue", "uri": u})
-            await asyncio.sleep(0.06)
+    async def _refresh_queue_delayed(self, delay_sec: float = 0.35) -> None:
+        await asyncio.sleep(delay_sec)
+        if self.is_running() and self._logged_in and self._ws_conn is not None:
+            await self._send_ws({"type": "command", "command": "get_queue", "limit": 25})
+
+    async def _resolve_connect_device_id(self, spotify_web_session: Any) -> str:
+        if spotify_web_session is None:
+            return self._read_device_id()
+        try:
+            devs = await spotify_web_session.get_devices()
+            target = next((d for d in devs if d.get("name") == DEVICE_NAME and d.get("id")), None)
+            if target:
+                return str(target["id"])
+        except Exception:
+            pass
+        return self._read_device_id()
 
     async def play(
         self,
@@ -659,46 +682,62 @@ class SpotifySoloistManager:
             self._queue_fill_task.cancel()
             self._queue_fill_task = None
 
+        # Clear stale cached queue immediately on playlist / track switch!
+        self._upcoming_queue = []
+
         if not self._is_active:
             await self._send_ws({"type": "command", "command": "activate"})
-            await asyncio.sleep(0.12)
+            await asyncio.sleep(0.18)
 
-        clean_uris = [u for u in (uris or []) if u]
+        clean_uris = [u for u in (uris or []) if u and ":track:" in str(u)]
 
-        # 1. Context URI (playlist / album / artist)
+        # 1. Context URI (playlist / album / artist):
+        # Use Spotify Web API play_on_device on the Soloist device so Spotify NATIVELY replaces
+        # the full playback context & upcoming queue cleanly (zero stale tracks from prior playlists!).
         if context_uri:
-            if offset_uri and spotify_web_session is not None:
+            if spotify_web_session is not None:
                 try:
-                    devs = await spotify_web_session.get_devices()
-                    target = next((d for d in devs if d.get("name") == DEVICE_NAME), None)
-                    if target and target.get("id"):
+                    dev_id = await self._resolve_connect_device_id(spotify_web_session)
+                    if dev_id:
                         await spotify_web_session.play_on_device(
-                            device_id=target["id"],
+                            device_id=dev_id,
                             context_uri=context_uri,
-                            offset_uri=offset_uri,
+                            offset_uri=offset_uri or "",
                         )
+                        self._queue_fill_task = asyncio.create_task(self._refresh_queue_delayed(0.45))
                         return {"ok": True, "engine": "soloist_lossless"}
                 except Exception:
                     pass
-                # Direct WS fallback: start the chosen track immediately
-                await self._send_ws({"type": "command", "command": "play", "uri": offset_uri})
-                return {"ok": True, "engine": "soloist_lossless"}
-
-            await self._send_ws({"type": "command", "command": "play", "uri": context_uri})
+            # Direct WS fallback when Web API is unavailable
+            await self._send_ws({"type": "command", "command": "play", "uri": offset_uri or context_uri})
+            self._queue_fill_task = asyncio.create_task(self._refresh_queue_delayed(0.45))
             return {"ok": True, "engine": "soloist_lossless"}
 
-        # 2. Track URIs list
+        # 2. Track URIs list (Liked Songs, Search, Explore Top Charts, Queue click):
+        # Prefer Spotify Web API play_on_device(uris=...) so Spotify replaces the context with the
+        # exact 50-track list WITHOUT spamming persistent add_to_queue items that get stuck forever!
         if clean_uris:
             start_idx = 0
             if offset_uri and offset_uri in clean_uris:
                 start_idx = clean_uris.index(offset_uri)
-            first_uri = clean_uris[start_idx]
-            ok = await self._send_ws({"type": "command", "command": "play", "uri": first_uri})
+            ordered_uris = clean_uris[start_idx : start_idx + 50]
+            if spotify_web_session is not None:
+                try:
+                    dev_id = await self._resolve_connect_device_id(spotify_web_session)
+                    if dev_id:
+                        await spotify_web_session.play_on_device(
+                            device_id=dev_id,
+                            uris=ordered_uris,
+                        )
+                        self._queue_fill_task = asyncio.create_task(self._refresh_queue_delayed(0.45))
+                        return {"ok": True, "engine": "soloist_lossless"}
+                except Exception:
+                    pass
+            # Direct WS fallback: play first track cleanly (no persistent add_to_queue spam!)
+            ok = await self._send_ws({"type": "command", "command": "play", "uri": ordered_uris[0]})
             if not ok:
                 raise RuntimeError("Conexiunea locală WebSocket către Spotify Soloist nu este activă.")
-            extra = [u for u in clean_uris[start_idx + 1 : start_idx + 16] if ":track:" in u]
-            if extra:
-                self._queue_fill_task = asyncio.create_task(self._fill_queue_background(extra))
+            self._queue_fill_task = asyncio.create_task(self._refresh_queue_delayed(0.45))
             return {"ok": True, "engine": "soloist_lossless"}
 
         # 3. Resume current
@@ -734,6 +773,8 @@ class SpotifySoloistManager:
             en = bool(value)
             self._shuffle = en
             ok = await self._send_ws({"type": "command", "command": "set_shuffle", "enabled": en})
+            if ok:
+                asyncio.create_task(self._refresh_queue_delayed(0.35))
         elif act == "repeat":
             mode = str(value or "off").lower()
             self._repeat_mode = mode if mode in ("off", "context", "track") else "off"
@@ -747,7 +788,15 @@ class SpotifySoloistManager:
                 await self._send_ws({"type": "command", "command": "set_repeat_track", "enabled": False})
                 ok = await self._send_ws({"type": "command", "command": "set_repeat_context", "enabled": False})
         elif act == "add_to_queue":
-            ok = await self._send_ws({"type": "command", "command": "add_to_queue", "uri": str(value or "")})
+            uri = str(value or "").strip()
+            if not uri:
+                return {"ok": False, "detail": "URI invalid pentru coadă."}
+            if not self._is_active:
+                await self._send_ws({"type": "command", "command": "activate"})
+                await asyncio.sleep(0.15)
+            ok = await self._send_ws({"type": "command", "command": "add_to_queue", "uri": uri})
+            if ok:
+                asyncio.create_task(self._refresh_queue_delayed(0.22))
         elif act == "activate":
             ok = await self._send_ws({"type": "command", "command": "activate"})
         else:
@@ -756,11 +805,17 @@ class SpotifySoloistManager:
         return {"ok": ok}
 
     async def get_queue(self) -> Optional[list[dict[str, Any]]]:
-        if not self.is_running() or not self._logged_in:
+        if not self.is_running() or not self._logged_in or self._ws_conn is None:
             return None
-        await self._send_ws({"type": "command", "command": "get_queue", "limit": 25})
-        await asyncio.sleep(0.08)
-        return list(self._upcoming_queue) if self._upcoming_queue else None
+        self._queue_event.clear()
+        sent = await self._send_ws({"type": "command", "command": "get_queue", "limit": 25})
+        if not sent:
+            return None
+        try:
+            await asyncio.wait_for(self._queue_event.wait(), timeout=0.9)
+            return list(self._upcoming_queue)
+        except asyncio.TimeoutError:
+            return list(self._upcoming_queue) if self._upcoming_queue else None
 
 
 librespot_engine = SpotifySoloistManager()

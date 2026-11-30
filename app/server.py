@@ -71,6 +71,7 @@ from .spotify_stats_engine import spotify_stats_engine
 from .taskbar_media import taskbar_media
 from .updater import updater
 from .version import APP_VERSION
+from .wasapi_spectrum import wasapi_spectrum
 from .webview_memory import webview_memory
 
 STAGED_DIR = RUNTIME_DIR / "staged_inputs"
@@ -190,7 +191,7 @@ async def lifespan(app: FastAPI):
     await spotify_session.close()
 
 
-app = FastAPI(title="Aura Music Pro", lifespan=lifespan)
+app = FastAPI(title="Aura Music", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -213,7 +214,7 @@ async def allow_private_network_cors(request: Request, call_next):
         )
     response = await call_next(request)
     response.headers["Access-Control-Allow-Private-Network"] = "true"
-    if request.url.path in ("/", "/index.html", "/styles.css", "/app.js", "/spotify_live.js", "/web_engine.js"):
+    if request.url.path in ("/", "/index.html", "/styles.css", "/fullscreen_now.css", "/app.js", "/spotify_live.js", "/spotify_wrapped.js", "/fullscreen_now.js", "/web_engine.js"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
@@ -700,12 +701,15 @@ async def api_spotify_devices() -> dict[str, Any]:
 async def api_spotify_queue() -> dict[str, Any]:
     if librespot_engine.is_running():
         local_q = await librespot_engine.get_queue()
-        if local_q:
-            return {"queue": local_q}
+        if local_q is not None and len(local_q) > 0:
+            return {"queue": local_q, "source": "soloist"}
     try:
-        return await spotify_session.get_queue()
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        res = await spotify_session.get_queue()
+        if isinstance(res, dict) and res.get("queue"):
+            return res
+    except Exception:
+        pass
+    return {"queue": []}
 
 
 @app.get("/api/spotify/librespot/status")
@@ -760,8 +764,20 @@ async def api_librespot_save_key(req: SoloistApiKeyRequest) -> dict[str, Any]:
 
 @app.post("/api/spotify/queue/add")
 async def api_spotify_queue_add(req: SpotifyQueueAddRequest) -> dict[str, Any]:
+    # Try active Soloist engine first (zero latency + auto-activates device), then Spotify Web API!
+    if librespot_engine.is_running():
+        try:
+            sol_res = await librespot_engine.command("add_to_queue", req.uri)
+            if sol_res and sol_res.get("ok"):
+                achievements_engine.record_event("spotify_queue_add")
+                return {"ok": True, "engine": "soloist_lossless"}
+        except Exception:
+            pass
     try:
-        res = await spotify_session.add_to_queue(req.uri, req.device_id)
+        dev_id = req.device_id
+        if not dev_id and librespot_engine.is_running():
+            dev_id = await librespot_engine._resolve_connect_device_id(spotify_session)
+        res = await spotify_session.add_to_queue(req.uri, dev_id)
         achievements_engine.record_event("spotify_queue_add")
         return res
     except Exception as exc:
@@ -1041,7 +1057,7 @@ async def api_preview_stream(
     TikTok, Apple Music, Deezer, etc.) with Range support and CORS headers so the browser's
     WebAudio FX graph can apply live Slowed+Reverb, 8D, Underwater, Pitch, Bass & EQ!
     """
-    try:
+    async def _open_upstream(force_refresh: bool = False):
         direct_url, upstream_headers = await asyncio.to_thread(
             resolve_direct_audio_stream_sync,
             url,
@@ -1050,17 +1066,29 @@ async def api_preview_stream(
             title,
             duration,
             isrc,
+            force_refresh,
         )
+        fwd_headers = dict(upstream_headers)
+        if "range" in request.headers:
+            fwd_headers["Range"] = request.headers["range"]
+        c = httpx.AsyncClient(follow_redirects=True, timeout=30.0)
+        req_up = c.build_request("GET", direct_url, headers=fwd_headers)
+        resp_up = await c.send(req_up, stream=True)
+        return c, resp_up
+
+    try:
+        client, resp_up = await _open_upstream(force_refresh=False)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    fwd_headers = dict(upstream_headers)
-    if "range" in request.headers:
-        fwd_headers["Range"] = request.headers["range"]
-
-    client = httpx.AsyncClient(follow_redirects=True, timeout=30.0)
-    req_up = client.build_request("GET", direct_url, headers=fwd_headers)
-    resp_up = await client.send(req_up, stream=True)
+    if resp_up.status_code >= 400:
+        await resp_up.aclose()
+        await client.aclose()
+        # Retry once with fresh extraction in case cached stream URL expired (403/410)
+        try:
+            client, resp_up = await _open_upstream(force_refresh=True)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
 
     if resp_up.status_code >= 400:
         await resp_up.aclose()
@@ -2492,15 +2520,37 @@ async def api_db_cloud_merge(body: dict[str, Any] = Body(...)) -> dict[str, Any]
             except Exception:
                 pass
 
-    # 3) Weekly archived snapshots merge
+    # 3) Raw Spotify plays merge FIRST (so local plays stay authoritative & deduplicated)
+    wrapped_docs = body.get("wrapped")
+    if isinstance(wrapped_docs, dict):
+        for mk, doc_data in wrapped_docs.items():
+            if not isinstance(doc_data, dict) or not doc_data.get("eventsJson"):
+                continue
+            try:
+                rem_evs = json.loads(doc_data["eventsJson"])
+                if isinstance(rem_evs, list) and rem_evs:
+                    merged_stats["spotify_plays"] += spotify_stats_engine.merge_remote_events(rem_evs)
+            except Exception:
+                pass
+
+    covered_weeks, covered_months = spotify_stats_engine.get_covered_periods()
+    if merged_stats["spotify_plays"] > 0 or covered_weeks or covered_months:
+        spotify_stats_engine.refresh_snapshots_from_events()
+
+    from .spotify_stats_engine import _sanitize_archived_top_artists
+
+    # 4) Weekly archived snapshots merge (only adopt remote archive when no local raw plays cover that week)
     weekly_docs = body.get("weekly")
     if isinstance(weekly_docs, dict):
         for wk, doc_data in weekly_docs.items():
+            if wk in covered_weeks:
+                continue
             if not isinstance(doc_data, dict) or not doc_data.get("reportJson"):
                 continue
             try:
                 rep = json.loads(doc_data["reportJson"])
                 if isinstance(rep, dict):
+                    _sanitize_archived_top_artists(rep)
                     existing = aura_db.get_weekly_snapshot(wk, uid=uid)
                     ex_plays = int(((existing or {}).get("summary") or {}).get("plays") or 0)
                     rem_plays = int((rep.get("summary") or {}).get("plays") or doc_data.get("plays") or 0)
@@ -2510,31 +2560,25 @@ async def api_db_cloud_merge(body: dict[str, Any] = Body(...)) -> dict[str, Any]
             except Exception:
                 pass
 
-    # 4) Monthly wrapped snapshots & raw Spotify plays merge
-    wrapped_docs = body.get("wrapped")
+    # 5) Monthly wrapped archived snapshots merge (only adopt remote archive when no local raw plays cover that month)
     if isinstance(wrapped_docs, dict):
         for mk, doc_data in wrapped_docs.items():
-            if not isinstance(doc_data, dict):
+            if mk in covered_months:
                 continue
-            if doc_data.get("eventsJson"):
-                try:
-                    rem_evs = json.loads(doc_data["eventsJson"])
-                    if isinstance(rem_evs, list) and rem_evs:
-                        merged_stats["spotify_plays"] += spotify_stats_engine.merge_remote_events(rem_evs)
-                except Exception:
-                    pass
-            if doc_data.get("wrappedJson"):
-                try:
-                    wr = json.loads(doc_data["wrappedJson"])
-                    if isinstance(wr, dict):
-                        existing = aura_db.get_monthly_wrapped_snapshot(mk, uid=uid)
-                        ex_plays = int(((existing or {}).get("summary") or {}).get("plays") or 0)
-                        rem_plays = int((wr.get("summary") or {}).get("plays") or doc_data.get("plays") or 0)
-                        if not existing or rem_plays >= ex_plays:
-                            aura_db.save_monthly_wrapped_snapshot(mk, wr, uid=uid)
-                            merged_stats["wrapped"] += 1
-                except Exception:
-                    pass
+            if not isinstance(doc_data, dict) or not doc_data.get("wrappedJson"):
+                continue
+            try:
+                wr = json.loads(doc_data["wrappedJson"])
+                if isinstance(wr, dict):
+                    _sanitize_archived_top_artists(wr)
+                    existing = aura_db.get_monthly_wrapped_snapshot(mk, uid=uid)
+                    ex_plays = int(((existing or {}).get("summary") or {}).get("plays") or 0)
+                    rem_plays = int((wr.get("summary") or {}).get("plays") or doc_data.get("plays") or 0)
+                    if not existing or rem_plays >= ex_plays:
+                        aura_db.save_monthly_wrapped_snapshot(mk, wr, uid=uid)
+                        merged_stats["wrapped"] += 1
+            except Exception:
+                pass
 
     last_sync = aura_db.touch_user_sync(uid)
     ach_snap = achievements_engine.get_snapshot()
@@ -2679,6 +2723,29 @@ async def websocket_endpoint(ws: WebSocket):
         pass
     finally:
         manager.unsubscribe(q)
+
+
+@app.websocket("/ws/spectrum")
+async def websocket_spectrum_endpoint(ws: WebSocket):
+    """On-demand real-time 48-band Windows WASAPI loopback FFT stream (0% CPU when closed)."""
+    await ws.accept()
+    wasapi_spectrum.acquire()
+    last_seq = -1
+    idle_ticks = 0
+    try:
+        while True:
+            seq, payload, _active = wasapi_spectrum.get_latest()
+            if seq != last_seq or idle_ticks >= 15:
+                last_seq = seq
+                idle_ticks = 0
+                await ws.send_bytes(payload)
+            else:
+                idle_ticks += 1
+            await asyncio.sleep(0.022)
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
+        wasapi_spectrum.release()
 
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)

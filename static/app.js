@@ -31,6 +31,146 @@ window.syncRangeFill = function syncRangeFill(el) {
   });
 })();
 
+/* =========================================================================
+   AURA PERCEPTUAL VOLUME ENGINE (Logarithmic dB Taper + 200% Overdrive Boost)
+   ========================================================================= */
+window.AURA_VOL_EXP_K = 3.8; // ~39.5 dB usable taper (~3.6 dB per 10% drag)
+window.AURA_VOL_MAX_BOOST = 2.0; // Up to 200% (+12 dB broadcast-maximized overdrive)
+window.AURA_VOL_BOOST_DB = 12.0; // +12 dB at 200%
+window.AURA_SOLOIST_GAMMA = 1.85; // Calibrated punchy perceptual curve for Soloist 0..100
+
+window.auraVolUiToGain = function auraVolUiToGain(uiNorm) {
+  const x = Math.max(0, Math.min(window.AURA_VOL_MAX_BOOST, Number(uiNorm) || 0));
+  if (x <= 0.004) return 0;
+  if (x > 1.0) {
+    // Clean linear-in-dB Overdrive Boost from 0.0 dB (100%) to +12.0 dB (200%)
+    const boostDb = (x - 1.0) * window.AURA_VOL_BOOST_DB;
+    return Math.pow(10, boostDb / 20);
+  }
+  if (x >= 0.999) return 1;
+  const k = window.AURA_VOL_EXP_K;
+  return (Math.exp(k * x) - 1) / (Math.exp(k) - 1);
+};
+
+window.auraGainToVolUi = function auraGainToVolUi(gain) {
+  const g = Math.max(0, Number(gain) || 0);
+  if (g <= 0.0001) return 0;
+  if (g > 1.0) {
+    const db = 20 * Math.log10(g);
+    return Math.min(window.AURA_VOL_MAX_BOOST, 1.0 + db / window.AURA_VOL_BOOST_DB);
+  }
+  if (g >= 0.9999) return 1;
+  const k = window.AURA_VOL_EXP_K;
+  return Math.log(1 + g * (Math.exp(k) - 1)) / k;
+};
+
+window.auraSoloistUiToInt = function auraSoloistUiToInt(uiNorm) {
+  const x = Math.max(0, Math.min(1, Number(uiNorm) || 0));
+  if (x <= 0.004) return 0;
+  if (x >= 0.999) return 100;
+  return Math.max(1, Math.min(100, Math.round(Math.pow(x, window.AURA_SOLOIST_GAMMA) * 100)));
+};
+
+window.auraSoloistIntToUi = function auraSoloistIntToUi(volInt) {
+  const v = Math.max(0, Math.min(100, Number(volInt) || 0));
+  if (v <= 0) return 0;
+  if (v >= 100) return 1;
+  return Math.max(0, Math.min(1, Math.pow(v / 100, 1 / window.AURA_SOLOIST_GAMMA)));
+};
+
+window.auraVolToDbLabel = function auraVolToDbLabel(uiNorm, muted = false, mode = "dsp") {
+  const x = Math.max(0, Math.min(mode === "soloist" ? 1 : window.AURA_VOL_MAX_BOOST, Number(uiNorm) || 0));
+  if (muted || x <= 0.004) return "-∞ dB";
+  if (mode !== "soloist" && x > 1.004) {
+    const boostDb = (x - 1.0) * window.AURA_VOL_BOOST_DB;
+    return `⚡ +${boostDb.toFixed(1)} dB`;
+  }
+  const gain = mode === "soloist" ? Math.pow(x, window.AURA_SOLOIST_GAMMA) : window.auraVolUiToGain(x);
+  if (gain <= 0.0001) return "-∞ dB";
+  const db = 20 * Math.log10(gain);
+  return Math.abs(db) < 0.05 ? "0.0 dB" : `${db.toFixed(1)} dB`;
+};
+
+window.updateAuraVolControlUI = function updateAuraVolControlUI(ctrlEl, uiNorm, muted = false, mode = "dsp") {
+  if (!ctrlEl) return;
+  const rangeEl = ctrlEl.querySelector("input[type='range']");
+  const maxVal = rangeEl && rangeEl.max !== "" ? Number(rangeEl.max) : 1;
+  const x = Math.max(0, Math.min(maxVal, Number(uiNorm) || 0));
+  const isMuted = Boolean(muted) || x <= 0.004;
+  const displayVal = isMuted ? 0 : x;
+  const ratio = maxVal > 0 ? Math.min(1, Math.max(0, displayVal / maxVal)) : 0;
+  const pct = Math.round(displayVal * 100);
+
+  let level = "high";
+  if (isMuted) level = "mute";
+  else if (displayVal > 1.004) level = "boost";
+  else if (displayVal <= 0.33) level = "low";
+  else if (displayVal <= 0.69) level = "mid";
+  else if (displayVal > 0.92) level = "peak";
+
+  ctrlEl.setAttribute("data-vol-level", level);
+  ctrlEl.style.setProperty("--vol-pos", `calc(7px + (100% - 14px) * ${ratio.toFixed(4)})`);
+  ctrlEl.style.setProperty("--vol-glow-alpha", (isMuted ? 0 : 0.30 + Math.min(1, displayVal) * 0.58).toFixed(2));
+
+  const pctEl = ctrlEl.querySelector(".aura-vol-pct");
+  const bPctEl = ctrlEl.querySelector(".avb-pct");
+  const bDbEl = ctrlEl.querySelector(".avb-db");
+  if (pctEl) pctEl.textContent = isMuted ? "0%" : `${pct}%`;
+  if (bPctEl) bPctEl.textContent = isMuted ? "MUTE" : `${pct}%`;
+  if (bDbEl) bDbEl.textContent = window.auraVolToDbLabel(displayVal, isMuted, mode);
+};
+
+window.bindAuraVolEnhancements = function bindAuraVolEnhancements(ctrlEl, rangeEl, opts = {}) {
+  if (!ctrlEl || !rangeEl || ctrlEl.dataset.volEnhanced === "1") return;
+  ctrlEl.dataset.volEnhanced = "1";
+  let wheelTimer = null;
+
+  const setActive = (on) => ctrlEl.classList.toggle("is-active", Boolean(on));
+  const flashActive = () => {
+    setActive(true);
+    if (wheelTimer) clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => setActive(false), 820);
+  };
+
+  rangeEl.addEventListener("pointerdown", () => {
+    if (wheelTimer) clearTimeout(wheelTimer);
+    setActive(true);
+  });
+  const endDrag = () => setActive(false);
+  rangeEl.addEventListener("pointerup", endDrag);
+  rangeEl.addEventListener("pointercancel", endDrag);
+  rangeEl.addEventListener("blur", endDrag);
+  window.addEventListener("pointerup", endDrag);
+
+  ctrlEl.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const maxVal = rangeEl.max !== "" ? Number(rangeEl.max) : 1;
+      const step = e.shiftKey ? 0.015 : (maxVal > 1 ? 0.06 : 0.04);
+      const delta = e.deltaY < 0 ? step : -step;
+      const cur = typeof opts.getCurrent === "function" ? opts.getCurrent() : Number(rangeEl.value || 0);
+      const next = Math.max(0, Math.min(maxVal, Math.round((cur + delta) * 200) / 200));
+      if (typeof opts.onChange === "function") opts.onChange(next);
+      flashActive();
+    },
+    { passive: false }
+  );
+
+  const pctEl = ctrlEl.querySelector(".aura-vol-pct");
+  if (pctEl && typeof opts.onChange === "function") {
+    pctEl.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      const cur = typeof opts.getCurrent === "function" ? opts.getCurrent() : Number(rangeEl.value || 0);
+      // Smart safe toggle: if boosted -> snap back to 100%, if near 100% -> 50%, otherwise -> 100%
+      const target = cur > 1.06 ? 1.0 : (cur > 0.78 ? 0.5 : 1.0);
+      opts.onChange(target);
+      flashActive();
+    });
+  }
+};
+
 const AUDIO_FORMATS = [
   { id: "mp3", label: "MP3", tag: "CBR", dot: "#818cf8", desc: "MP3 universal + Artwork ID3v2.3 & Versuri", lossy: true },
   { id: "m4a", label: "M4A", tag: "AAC", dot: "#f472b6", desc: "Apple AAC — claritate înaltă la orice bitrate", lossy: true },
@@ -234,7 +374,8 @@ const state = {
   // UI Shell, Filters & View Modes
   sidebarCollapsed: false,
   playerMuted: false,
-  prevVolume: 0.9,
+  masterVolume: 0.8,
+  prevVolume: 0.8,
   lastSearchResults: [],
   searchTypeFilter: "all",
   dlFilter: "all",
@@ -357,6 +498,7 @@ function stopAllAudioExcept(activeEngine = "none") {
   // If user stopped or started playback in another engine, clear any active studio preview loader
   if (activeEngine !== "playerAudio") {
     state.previewingStudioMedia = false;
+    state.spotifyDspActive = false;
     if (typeof finishPreviewLoader === "function") finishPreviewLoader(false);
     $("btnDlFxLivePreview").classList.remove("playing");
     $("dlPreviewBtnText").textContent = "Preview cu Efecte";
@@ -390,18 +532,28 @@ function syncMiniPlayerVisibility() {
   const mainAudio = $("audioElement");
   const mainVideo = $("mpVideoElement");
   const playerPlaying = Boolean((mainAudio && !mainAudio.paused) || (mainVideo && !mainVideo.paused));
-  const playerBusy = Boolean(playerPlaying || (typeof previewLoader !== "undefined" && previewLoader.active));
+  const playerBusy = Boolean(
+    playerPlaying ||
+    state.spotifyDspActive ||
+    (typeof previewLoader !== "undefined" && previewLoader.active)
+  );
 
   if ($("navPlayingDot")) $("navPlayingDot").hidden = !playerPlaying;
   if ($("btnClosePlayer")) $("btnClosePlayer").hidden = !state.hasLoadedPlayerTrack;
 
   const spConnected = typeof window.isSpotifyLiveConnected === "function" && window.isSpotifyLiveConnected();
-  const useSpBar = state.activeView === "spotify" && spConnected && !playerBusy;
+  const spPlaying = typeof window.isSpotifyLivePlaying === "function" && window.isSpotifyLivePlaying();
+  const spHasTrack = typeof window.hasActiveSpotifyTrack === "function" && window.hasActiveSpotifyTrack();
+  const useSpBar =
+    spConnected &&
+    !playerBusy &&
+    (state.activeView === "spotify" || spPlaying || (spHasTrack && !state.hasLoadedPlayerTrack));
 
   if ($("spPlayerBar")) $("spPlayerBar").hidden = !useSpBar;
   if ($("studioPlayer")) $("studioPlayer").hidden = useSpBar;
   document.body.classList.toggle("has-mini-player", true);
 }
+window.syncMiniPlayerVisibility = syncMiniPlayerVisibility;
 
 function switchView(viewName) {
   const prevView = state.activeView;
@@ -758,6 +910,7 @@ function initParticles() {
       particleCanvas.height = window.innerHeight;
     }
   });
+  initGlobalMicroAnimations();
 }
 
 function releaseParticlesCanvas() {
@@ -772,6 +925,46 @@ function releaseParticlesCanvas() {
   }
 }
 
+function _ensureFxCanvasReady() {
+  if (state.ecoRamMode || !particleCanvas || !particleCtx) return false;
+  if (particleCanvas.width !== window.innerWidth || particleCanvas.height !== window.innerHeight) {
+    particleCanvas.width = window.innerWidth;
+    particleCanvas.height = window.innerHeight;
+  }
+  return true;
+}
+
+function _kickParticlesLoop() {
+  if (!particleRafId) {
+    particleRafId = requestAnimationFrame(runParticlesLoop);
+  }
+}
+
+function _drawMiniHeart(ctx, sz) {
+  ctx.beginPath();
+  ctx.moveTo(0, sz * 0.35);
+  ctx.bezierCurveTo(-sz * 0.95, -sz * 0.35, -sz * 0.85, -sz * 1.15, 0, -sz * 0.45);
+  ctx.bezierCurveTo(sz * 0.85, -sz * 1.15, sz * 0.95, -sz * 0.35, 0, sz * 0.35);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function _drawMiniStar(ctx, sz) {
+  ctx.beginPath();
+  const spikes = 4;
+  const inner = sz * 0.36;
+  for (let i = 0; i < spikes * 2; i++) {
+    const r = i % 2 === 0 ? sz : inner;
+    const ang = (i * Math.PI) / spikes - Math.PI / 2;
+    const px = Math.cos(ang) * r;
+    const py = Math.sin(ang) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
 function runParticlesLoop() {
   if (!particleCtx || !particleCanvas) {
     particleRafId = null;
@@ -784,20 +977,51 @@ function runParticlesLoop() {
   }
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
-    p.x += p.vx;
-    p.y += p.vy;
-    p.vy += 0.15;
-    p.vx *= 0.99;
+    p.x += p.vx || 0;
+    p.y += p.vy || 0;
+    p.vy = (p.vy || 0) + (p.gravity !== undefined ? p.gravity : 0.15);
+    p.vx = (p.vx || 0) * (p.drag !== undefined ? p.drag : 0.985);
     p.rot = (p.rot || 0) + (p.vrot || 0);
-    p.life -= 0.022;
-    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    p.life -= p.decay || 0.022;
+    if (p.shape === "ring" || p.shape === "wave") {
+      p.radius = (p.radius || 8) + (p.vRadius || 2.8);
+    }
+    if (p.life <= 0) {
+      particles.splice(i, 1);
+      continue;
+    }
     particleCtx.save();
-    particleCtx.globalAlpha = Math.max(0, p.life);
+    particleCtx.globalAlpha = Math.max(0, Math.min(1, p.life));
     particleCtx.translate(p.x, p.y);
-    particleCtx.rotate(p.rot);
+    particleCtx.rotate(p.rot || 0);
     particleCtx.fillStyle = p.color;
+    particleCtx.strokeStyle = p.color;
     if (p.shape === "rect") {
       particleCtx.fillRect(-p.size, -p.size * 0.65, p.size * 2, p.size * 1.3);
+    } else if (p.shape === "heart") {
+      const sc = 0.72 + Math.sin(Math.min(1, 1 - p.life) * Math.PI) * 0.45;
+      particleCtx.scale(sc, sc);
+      _drawMiniHeart(particleCtx, p.size);
+    } else if (p.shape === "star") {
+      _drawMiniStar(particleCtx, p.size);
+    } else if (p.shape === "streak") {
+      particleCtx.lineWidth = Math.max(1.2, p.size * 0.55);
+      particleCtx.lineCap = "round";
+      particleCtx.beginPath();
+      particleCtx.moveTo(-p.size * 2.2, 0);
+      particleCtx.lineTo(p.size * 2.2, 0);
+      particleCtx.stroke();
+    } else if (p.shape === "ring") {
+      particleCtx.lineWidth = Math.max(1.2, (p.lineWidth || 2.4) * p.life);
+      particleCtx.beginPath();
+      particleCtx.arc(0, 0, p.radius || 10, 0, Math.PI * 2);
+      particleCtx.stroke();
+    } else if (p.shape === "wave") {
+      particleCtx.lineWidth = Math.max(1.4, 2.6 * p.life);
+      particleCtx.lineCap = "round";
+      particleCtx.beginPath();
+      particleCtx.arc(0, 0, p.radius || 8, -0.75, 0.75);
+      particleCtx.stroke();
     } else {
       particleCtx.beginPath();
       particleCtx.arc(0, 0, p.size, 0, Math.PI * 2);
@@ -815,15 +1039,29 @@ function runParticlesLoop() {
 
 const CONFETTI_COLORS = ["#818cf8", "#38bdf8", "#34d399", "#f472b6", "#fbbf24", "#c084fc"];
 
-function burst(el, count = 24) {
-  if (!el || state.ecoRamMode || !particleCanvas) return;
-  if (particleCanvas.width !== window.innerWidth || particleCanvas.height !== window.innerHeight) {
-    particleCanvas.width = window.innerWidth;
-    particleCanvas.height = window.innerHeight;
+function _centerOf(el) {
+  if (!el || typeof el.getBoundingClientRect !== "function") {
+    return { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
   }
   const r = el.getBoundingClientRect();
-  const cx = r.width > 0 ? r.left + r.width / 2 : window.innerWidth * 0.5;
-  const cy = r.height > 0 ? r.top + r.height / 2 : window.innerHeight * 0.35;
+  return {
+    x: r.width > 0 ? r.left + r.width / 2 : window.innerWidth * 0.5,
+    y: r.height > 0 ? r.top + r.height / 2 : window.innerHeight * 0.5,
+  };
+}
+
+function _playAnimClass(el, cls, durMs = 520) {
+  if (!el) return;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+  clearTimeout(el._auraAnimTimer);
+  el._auraAnimTimer = setTimeout(() => el.classList.remove(cls), durMs + 60);
+}
+
+function burst(el, count = 24) {
+  if (!el || !_ensureFxCanvasReady()) return;
+  const { x: cx, y: cy } = _centerOf(el);
   for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2;
     const sp = 2.2 + Math.random() * 6.2;
@@ -834,17 +1072,333 @@ function burst(el, count = 24) {
       vy: Math.sin(a) * sp - 2.4,
       size: 2.2 + Math.random() * 3.0,
       color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-      shape: i % 2 === 0 ? "rect" : "dot",
+      shape: i % 3 === 0 ? "star" : (i % 2 === 0 ? "rect" : "dot"),
       rot: Math.random() * Math.PI,
       vrot: (Math.random() - 0.5) * 0.25,
       life: 1,
     });
   }
-  if (!particleRafId) {
-    particleRafId = requestAnimationFrame(runParticlesLoop);
-  }
+  _kickParticlesLoop();
 }
 window.burst = burst;
+
+/* =========================================================================
+   AURA KINETIC MICRO-FX SYSTEM (Hearts, Shuffle, Repeat, Play, Skip, Ripple)
+   ========================================================================= */
+window.AuraFX = {
+  popClass: _playAnimClass,
+
+  ripple(el, ev) {
+    if (!el || state.ecoRamMode) return;
+    const style = window.getComputedStyle(el);
+    if (style.position === "static") el.classList.add("aura-ripple-host");
+    const r = el.getBoundingClientRect();
+    if (r.width < 12 || r.height < 12) return;
+    const wave = document.createElement("span");
+    wave.className = "aura-ripple-wave";
+    const lx = ev && typeof ev.clientX === "number" ? ev.clientX - r.left : r.width / 2;
+    const ly = ev && typeof ev.clientY === "number" ? ev.clientY - r.top : r.height / 2;
+    wave.style.left = `${lx}px`;
+    wave.style.top = `${ly}px`;
+    el.appendChild(wave);
+    setTimeout(() => wave.remove(), 500);
+  },
+
+  like(el, isLiked = true) {
+    if (!el) return;
+    el.classList.remove("anim-heart-pop", "anim-heart-unlike");
+    _playAnimClass(el, isLiked ? "anim-heart-pop" : "anim-heart-unlike", isLiked ? 540 : 360);
+    if (!_ensureFxCanvasReady()) return;
+    const { x: cx, y: cy } = _centerOf(el);
+    if (isLiked) {
+      const palette = ["#1ed760", "#38f27f", "#fb7185", "#f472b6", "#ffffff"];
+      particles.push({ x: cx, y: cy, vx: 0, vy: 0, gravity: 0, shape: "ring", radius: 8, vRadius: 2.6, lineWidth: 2.8, color: "#1ed760", life: 0.9, decay: 0.045 });
+      for (let i = 0; i < 16; i++) {
+        const ang = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.45;
+        const spd = 1.6 + Math.random() * 4.2;
+        particles.push({
+          x: cx + (Math.random() - 0.5) * 6,
+          y: cy + (Math.random() - 0.5) * 4,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 1.2,
+          gravity: -0.025, // Hearts float gently upward!
+          drag: 0.97,
+          size: i % 2 === 0 ? 5.2 + Math.random() * 3.4 : 3.2 + Math.random() * 2.4,
+          color: palette[i % palette.length],
+          shape: i % 3 === 0 ? "star" : (i % 3 === 1 ? "heart" : "dot"),
+          rot: (Math.random() - 0.5) * 0.5,
+          vrot: (Math.random() - 0.5) * 0.08,
+          life: 1,
+          decay: 0.022 + Math.random() * 0.012,
+        });
+      }
+    } else {
+      for (let i = 0; i < 7; i++) {
+        const ang = Math.PI / 2 + (Math.random() - 0.5) * 1.6;
+        particles.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(ang) * (1.1 + Math.random() * 1.8),
+          vy: Math.sin(ang) * (1.2 + Math.random() * 1.6),
+          gravity: 0.08,
+          size: 2.2 + Math.random() * 1.6,
+          color: "#94a3b8",
+          shape: "dot",
+          life: 0.72,
+          decay: 0.036,
+        });
+      }
+    }
+    _kickParticlesLoop();
+  },
+
+  shuffle(el, isOn = true) {
+    if (!el) return;
+    _playAnimClass(el, "anim-shuffle-pop", 460);
+    if (!_ensureFxCanvasReady()) return;
+    const { x: cx, y: cy } = _centerOf(el);
+    const cols = isOn ? ["#38bdf8", "#818cf8", "#38f27f", "#e879f9"] : ["#94a3b8", "#64748b"];
+    if (isOn) {
+      particles.push({ x: cx, y: cy, vx: 0, vy: 0, gravity: 0, shape: "ring", radius: 6, vRadius: 2.3, lineWidth: 2.4, color: "#38bdf8", life: 0.85, decay: 0.048 });
+    }
+    // Criss-crossing spark arcs
+    const count = isOn ? 14 : 6;
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const diag = (i % 4 < 2 ? -0.55 : 0.55) + (Math.random() - 0.5) * 0.35;
+      const spd = 2.4 + Math.random() * 3.8;
+      particles.push({
+        x: cx,
+        y: cy,
+        vx: Math.cos(diag) * spd * side,
+        vy: Math.sin(diag) * spd,
+        gravity: 0.04,
+        drag: 0.95,
+        size: i % 2 === 0 ? 3.8 : 2.6,
+        color: cols[i % cols.length],
+        shape: i % 3 === 0 ? "star" : "streak",
+        rot: Math.atan2(Math.sin(diag), Math.cos(diag) * side),
+        vrot: 0,
+        life: 0.95,
+        decay: 0.034,
+      });
+    }
+    _kickParticlesLoop();
+  },
+
+  repeat(el, mode = "all") {
+    if (!el) return;
+    _playAnimClass(el, "anim-repeat-spin", 520);
+    const dot = el.querySelector(".rep-one-dot");
+    if (dot && !dot.hidden) _playAnimClass(dot, "anim-badge-bounce", 380);
+    if (!_ensureFxCanvasReady()) return;
+    const { x: cx, y: cy } = _centerOf(el);
+    const isOff = mode === "off";
+    const col = mode === "one" || mode === "track" ? "#fbbf24" : (isOff ? "#94a3b8" : "#a78bfa");
+    particles.push({ x: cx, y: cy, vx: 0, vy: 0, gravity: 0, shape: "ring", radius: 7, vRadius: 2.2, lineWidth: 2.3, color: col, life: 0.85, decay: 0.048 });
+    const count = isOff ? 5 : 10;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2;
+      const spd = 1.9 + Math.random() * 2.4;
+      particles.push({
+        x: cx + Math.cos(ang) * 8,
+        y: cy + Math.sin(ang) * 8,
+        vx: Math.cos(ang + 0.5) * spd,
+        vy: Math.sin(ang + 0.5) * spd,
+        gravity: 0.02,
+        drag: 0.95,
+        size: i % 2 === 0 ? 3.5 : 2.2,
+        color: i % 2 === 0 ? col : "#ffffff",
+        shape: i % 2 === 0 ? "star" : "dot",
+        life: 0.9,
+        decay: 0.034,
+      });
+    }
+    _kickParticlesLoop();
+  },
+
+  play(el, isPlaying = true) {
+    if (!el) return;
+    _playAnimClass(el, "anim-play-pulse", 400);
+    if (!_ensureFxCanvasReady()) return;
+    const { x: cx, y: cy } = _centerOf(el);
+    const isSpotify = el.id === "btnSpTogglePlay";
+    const col = isSpotify ? "#1ed760" : "#818cf8";
+    particles.push({ x: cx, y: cy, vx: 0, vy: 0, gravity: 0, shape: "ring", radius: 14, vRadius: isPlaying ? 3.0 : 2.0, lineWidth: 2.6, color: col, life: 0.88, decay: 0.044 });
+    if (isPlaying) {
+      particles.push({ x: cx, y: cy, vx: 0, vy: 0, gravity: 0, shape: "ring", radius: 10, vRadius: 1.9, lineWidth: 1.8, color: "#ffffff", life: 0.72, decay: 0.038 });
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + Math.random() * 0.25;
+        particles.push({
+          x: cx + Math.cos(ang) * 14,
+          y: cy + Math.sin(ang) * 14,
+          vx: Math.cos(ang) * (2.0 + Math.random() * 2.2),
+          vy: Math.sin(ang) * (2.0 + Math.random() * 2.2),
+          gravity: 0,
+          drag: 0.94,
+          size: 2.6,
+          color: i % 2 === 0 ? col : "#ffffff",
+          shape: "star",
+          life: 0.85,
+          decay: 0.038,
+        });
+      }
+    }
+    _kickParticlesLoop();
+  },
+
+  skip(el, dir = 1) {
+    if (!el) return;
+    _playAnimClass(el, dir >= 0 ? "anim-nudge-right" : "anim-nudge-left", 340);
+    if (!_ensureFxCanvasReady()) return;
+    const { x: cx, y: cy } = _centerOf(el);
+    for (let i = 0; i < 6; i++) {
+      particles.push({
+        x: cx,
+        y: cy + (Math.random() - 0.5) * 10,
+        vx: dir * (3.0 + Math.random() * 3.8),
+        vy: (Math.random() - 0.5) * 1.4,
+        gravity: 0,
+        drag: 0.92,
+        size: 2.4 + Math.random() * 1.4,
+        color: i % 2 === 0 ? "#ffffff" : "#38bdf8",
+        shape: "streak",
+        rot: 0,
+        life: 0.82,
+        decay: 0.052,
+      });
+    }
+    _kickParticlesLoop();
+  },
+
+  mute(el, isMuted = true) {
+    if (!el) return;
+    el.classList.remove("anim-mute-shake", "anim-play-pulse");
+    _playAnimClass(el, isMuted ? "anim-mute-shake" : "anim-play-pulse", 360);
+    if (!_ensureFxCanvasReady()) return;
+    const { x: cx, y: cy } = _centerOf(el);
+    if (isMuted) {
+      particles.push({ x: cx, y: cy, vx: 0, vy: 0, gravity: 0, shape: "ring", radius: 6, vRadius: 1.9, lineWidth: 2.2, color: "#fb7185", life: 0.78, decay: 0.055 });
+    } else {
+      particles.push({ x: cx + 4, y: cy, vx: 0.6, vy: 0, gravity: 0, shape: "wave", radius: 8, vRadius: 2.0, color: "#38f27f", life: 0.85, decay: 0.048 });
+      particles.push({ x: cx + 4, y: cy, vx: 0.3, vy: 0, gravity: 0, shape: "wave", radius: 13, vRadius: 2.4, color: "#38bdf8", life: 0.72, decay: 0.044 });
+    }
+    _kickParticlesLoop();
+  },
+
+  boost(el) {
+    if (!el) return;
+    _playAnimClass(el, "anim-magic-pop", 420);
+    if (!_ensureFxCanvasReady()) return;
+    const { x: cx, y: cy } = _centerOf(el);
+    const cols = ["#fbbf24", "#f59e0b", "#fb7185", "#e879f9", "#ffffff"];
+    particles.push({ x: cx, y: cy, vx: 0, vy: 0, gravity: 0, shape: "ring", radius: 8, vRadius: 3.1, lineWidth: 2.8, color: "#fbbf24", life: 0.92, decay: 0.044 });
+    for (let i = 0; i < 14; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 2.4 + Math.random() * 4.8;
+      particles.push({
+        x: cx,
+        y: cy,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 0.8,
+        gravity: 0.04,
+        drag: 0.95,
+        size: 3.2 + Math.random() * 2.6,
+        color: cols[i % cols.length],
+        shape: i % 2 === 0 ? "star" : "streak",
+        rot: ang,
+        life: 0.95,
+        decay: 0.032,
+      });
+    }
+    _kickParticlesLoop();
+  },
+
+  magic(el, accentHex = "#e879f9") {
+    if (!el) return;
+    _playAnimClass(el, "anim-magic-pop", 420);
+    if (!_ensureFxCanvasReady()) return;
+    const { x: cx, y: cy } = _centerOf(el);
+    const cols = [accentHex, "#38bdf8", "#c084fc", "#ffffff"];
+    for (let i = 0; i < 10; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.6 + Math.random() * 3.4;
+      particles.push({
+        x: cx + (Math.random() - 0.5) * 14,
+        y: cy + (Math.random() - 0.5) * 8,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 1.1,
+        gravity: -0.02,
+        drag: 0.96,
+        size: 3.2 + Math.random() * 2.4,
+        color: cols[i % cols.length],
+        shape: i % 2 === 0 ? "star" : "dot",
+        life: 0.92,
+        decay: 0.032,
+      });
+    }
+    _kickParticlesLoop();
+  },
+
+  nav(el) {
+    if (!el) return;
+    const ico = el.querySelector("svg, .nav-ico") || el;
+    _playAnimClass(ico, "anim-nav-pop", 380);
+  },
+
+  rowFlash(el) {
+    if (!el) return;
+    _playAnimClass(el, "anim-row-flash", 560);
+  },
+};
+
+function initGlobalMicroAnimations() {
+  if (document.body.dataset.auraFxBound === "1") return;
+  document.body.dataset.auraFxBound = "1";
+
+  const RIPPLE_SEL = [
+    ".primary-cta",
+    ".mini-btn",
+    ".mp-jump-chip",
+    ".fx-preset-chip",
+    ".ai-mix-badge",
+    ".spw-launch-stories-btn",
+    ".spw-poster-cta",
+    ".sp-device-pill",
+    ".dock-fx-pill",
+    ".sp-tab-btn",
+    ".nav-item",
+    ".ap-prof-opt",
+    ".mp-f-pill",
+    ".exp-plat-btn",
+    ".m-btn",
+  ].join(",");
+
+  document.addEventListener("pointerdown", (e) => {
+    const target = e.target && e.target.closest ? e.target.closest(RIPPLE_SEL) : null;
+    if (target && !target.disabled) {
+      window.AuraFX.ripple(target, e);
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    const el = e.target && e.target.closest ? e.target : null;
+    if (!el) return;
+    const navBtn = el.closest(".nav-item");
+    if (navBtn) window.AuraFX.nav(navBtn);
+
+    const magicBtn = el.closest(".fx-preset-chip, .ai-mix-badge, .dock-fx-pill, .ap-prof-opt, #btnSpNowDsp, #btnMpSendToFx, #btnMpSendToStems");
+    if (magicBtn) {
+      const col = magicBtn.id === "btnMpSendToStems" ? "#34d399" : "#e879f9";
+      window.AuraFX.magic(magicBtn, col);
+    }
+
+    const trackRow = el.closest(".sp-track-row, .mp-track-row, .exp-row");
+    if (trackRow && !el.closest("button")) {
+      window.AuraFX.rowFlash(trackRow);
+    }
+  });
+}
 
 window.refreshLiveRamReadout = async function refreshLiveRamReadout() {
   try {
@@ -1150,18 +1704,48 @@ async function createAuraDspEngine(audioEl) {
   postRev.connect(volGain);
 
   const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -2.0;
-  limiter.knee.value = 4.0;
-  limiter.ratio.value = 18.0;
+  limiter.threshold.value = -0.8;
+  limiter.knee.value = 5.0;
+  limiter.ratio.value = 16.0;
   limiter.attack.value = 0.002;
-  limiter.release.value = 0.09;
+  limiter.release.value = 0.08;
 
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 128;
 
+  const crossfadeGain = ctx.createGain();
+  crossfadeGain.gain.value = 1.0;
+
+  const masterGain = ctx.createGain();
+  masterGain.gain.value = 1.0;
+
+  // Broadcast-grade post-boost Maximizer + Soft-Clipper ceiling so 101%-200% (+12 dB)
+  // sounds dramatically louder, full, and punchy with ZERO harsh digital clipping!
+  const postBoostLimiter = ctx.createDynamicsCompressor();
+  postBoostLimiter.threshold.value = -1.0;
+  postBoostLimiter.knee.value = 6.0;
+  postBoostLimiter.ratio.value = 16.0;
+  postBoostLimiter.attack.value = 0.001;
+  postBoostLimiter.release.value = 0.055;
+
+  const softClipper = ctx.createWaveShaper();
+  softClipper.oversample = "2x";
+  const curveLen = 1024;
+  const clipCurve = new Float32Array(curveLen);
+  for (let i = 0; i < curveLen; i++) {
+    const x = (i * 2) / (curveLen - 1) - 1;
+    // Linear up to ~0.78, gentle transparent tanh saturation near +/-0.98
+    clipCurve[i] = Math.abs(x) < 0.72 ? x : Math.sign(x) * (0.72 + 0.26 * Math.tanh((Math.abs(x) - 0.72) / 0.26));
+  }
+  softClipper.curve = clipCurve;
+
   volGain.connect(limiter);
   limiter.connect(analyser);
-  analyser.connect(ctx.destination);
+  analyser.connect(crossfadeGain);
+  crossfadeGain.connect(masterGain);
+  masterGain.connect(postBoostLimiter);
+  postBoostLimiter.connect(softClipper);
+  softClipper.connect(ctx.destination);
 
   let currentFxRef = cloneFx(FX_PRESETS.none);
   let currentBypass = false;
@@ -1218,20 +1802,109 @@ async function createAuraDspEngine(audioEl) {
     ctx,
     analyser,
     applyFx,
+    setMasterGain(g, immediate = false) {
+      const val = Math.max(0, Math.min(4.2, Number(g) || 0));
+      const now = ctx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      if (immediate) masterGain.gain.setValueAtTime(val, now);
+      else masterGain.gain.setTargetAtTime(val, now, 0.014);
+    },
+    setCrossfadeGain(g, immediate = false) {
+      const val = Math.max(0, Math.min(1, Number(g) || 0));
+      const now = ctx.currentTime;
+      crossfadeGain.gain.cancelScheduledValues(now);
+      if (immediate) crossfadeGain.gain.setValueAtTime(val, now);
+      else crossfadeGain.gain.setTargetAtTime(val, now, 0.012);
+    },
     resume: () => (ctx.state === "suspended" ? ctx.resume() : Promise.resolve()),
   };
 }
 
 let playerDsp = null;
 let fxStudioDsp = null;
+let videoBoostNode = null;
+
+function ensureVideoBoostChain(videoEl) {
+  if (!videoEl || videoBoostNode) return videoBoostNode;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    const ctx = new AudioCtx();
+    const src = ctx.createMediaElementSource(videoEl);
+    const gain = ctx.createGain();
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -1.0;
+    lim.knee.value = 6.0;
+    lim.ratio.value = 16.0;
+    lim.attack.value = 0.001;
+    lim.release.value = 0.06;
+    src.connect(gain);
+    gain.connect(lim);
+    lim.connect(ctx.destination);
+    videoEl.volume = 1.0;
+    videoBoostNode = { ctx, gain };
+    return videoBoostNode;
+  } catch (_) {
+    return null;
+  }
+}
+
+function getEffectivePlayerGain() {
+  return state.playerMuted ? 0 : window.auraVolUiToGain(state.masterVolume);
+}
+window.getAuraPlayerAnalyser = () => (playerDsp ? playerDsp.analyser : null);
+
+function applyPlayerAudioGain(immediate = false) {
+  const g = getEffectivePlayerGain();
+  const clampedHtml = Math.max(0, Math.min(1, g));
+  const audio = $("audioElement");
+  const video = $("mpVideoElement");
+  const deckB = $("audioElementDeckB");
+  if (playerDsp) {
+    // Keep HTML audio element at unity so DSP/Limiter receives full dynamic range,
+    // and apply perceptual master volume + 200% Overdrive Boost POST-LIMITER!
+    if (audio) {
+      audio.volume = 1.0;
+      audio.muted = state.playerMuted;
+    }
+    playerDsp.setMasterGain(g, immediate);
+  } else if (audio) {
+    audio.volume = clampedHtml;
+    audio.muted = state.playerMuted;
+  }
+  if (video) {
+    video.muted = state.playerMuted;
+    if (g > 1.01 && !video.paused) ensureVideoBoostChain(video);
+    if (videoBoostNode) {
+      video.volume = 1.0;
+      if (videoBoostNode.ctx.state === "suspended" && !video.paused) {
+        videoBoostNode.ctx.resume().catch(() => {});
+      }
+      const now = videoBoostNode.ctx.currentTime;
+      videoBoostNode.gain.gain.cancelScheduledValues(now);
+      if (immediate) videoBoostNode.gain.gain.setValueAtTime(g, now);
+      else videoBoostNode.gain.gain.setTargetAtTime(g, now, 0.014);
+    } else {
+      video.volume = clampedHtml;
+    }
+  }
+  if (deckB) {
+    deckB.muted = state.playerMuted;
+    if (!state.mpCrossfading) deckB.volume = clampedHtml;
+  }
+}
 
 async function ensurePlayerDsp() {
   if (!playerDsp) {
-    playerDsp = await createAuraDspEngine($("audioElement"));
+    const audioEl = $("audioElement");
+    if (audioEl) audioEl.volume = 1.0;
+    playerDsp = await createAuraDspEngine(audioEl);
+    playerDsp.setMasterGain(getEffectivePlayerGain(), true);
     startDualSpectrumVisualizerLoop();
   }
   await playerDsp.resume();
   playerDsp.applyFx(state.playerFx, state.playerFxBypass);
+  applyPlayerAudioGain(false);
   return playerDsp;
 }
 
@@ -2132,6 +2805,7 @@ async function previewOnlineItemWithLiveFx(mediaObj, triggerBtn = null, opts = {
 
   state.previewingStudioMedia = true;
   state.previewingDlFxOnly = useDlFx;
+  state.spotifyDspActive = mediaObj.platform === "spotify";
   state.currentPlayingFilePath = "";
   state.activePlayerIndex = -1;
   state.playerFx = useDlFx ? cloneFx(state.dlFx) : cloneFx(activeProf.fx);
@@ -2139,10 +2813,11 @@ async function previewOnlineItemWithLiveFx(mediaObj, triggerBtn = null, opts = {
   syncMpFxControlsUI();
   renderPlayerPlaylist();
 
-  const srcTag = mediaObj.platform === "spotify" ? "Spotify" : "Preview";
+  const srcTag = mediaObj.platform === "spotify" ? "Spotify • Aura DSP" : "Preview";
+  const fxName = useDlFx ? (describeFxShort(state.dlFx) || "FX LIVE") : (activeProf.pill || activeProf.title || "HI-RES DSP");
   state.livePlayingMeta = {
     active: true,
-    source: srcTag,
+    source: mediaObj.platform === "spotify" ? "Spotify" : "Preview",
     title: mediaObj.title || "Melodie",
     artist: mediaObj.artist || "",
   };
@@ -2150,6 +2825,7 @@ async function previewOnlineItemWithLiveFx(mediaObj, triggerBtn = null, opts = {
 
   const artistLabel = `${mediaObj.artist || "Aura Music"} • ${srcTag}`;
   startPreviewLoader(myToken, mediaObj.title || "Preview", triggerBtn);
+  syncMiniPlayerVisibility();
 
   await ensurePlayerDsp();
   if (myToken !== state.audioSessionToken) return;
@@ -2210,10 +2886,12 @@ async function previewOnlineItemWithLiveFx(mediaObj, triggerBtn = null, opts = {
       audio.src = resolveCoverSrc(mediaObj.preview_url);
       audio.play().catch(() => {});
     } else {
+      state.spotifyDspActive = false;
       finishPreviewLoader(false);
-      $("btnDlFxLivePreview").classList.remove("playing");
-      $("dlPreviewBtnText").textContent = "Preview cu Efecte";
-      showToast("Nu s-a putut încărca stream-ul de preview.");
+      syncMiniPlayerVisibility();
+      if ($("btnDlFxLivePreview")) $("btnDlFxLivePreview").classList.remove("playing");
+      if ($("dlPreviewBtnText")) $("dlPreviewBtnText").textContent = "Preview cu Efecte";
+      showToast("Nu s-a putut încărca stream-ul audio prin Aura Live DSP.");
     }
   };
 
@@ -2221,12 +2899,12 @@ async function previewOnlineItemWithLiveFx(mediaObj, triggerBtn = null, opts = {
     token: myToken,
     streamUrl: streamSrc,
     title: mediaObj.title || "Preview Live",
-    artist: "Se încarcă preview-ul...",
+    artist: "Se încarcă stream-ul Aura DSP...",
     cover: mediaObj.cover_square || mediaObj.thumbnail || "",
     lyricsSynced: mediaObj.lyrics_synced || "",
     lyricsPlain: mediaObj.lyrics_plain || "",
     isVideo: false,
-    formatBadge: `PREVIEW • ${fxName.toUpperCase()}`,
+    formatBadge: `${mediaObj.platform === "spotify" ? "SPOTIFY DSP" : "PREVIEW"} • ${fxName.toUpperCase()}`,
   });
 }
 
@@ -3391,8 +4069,13 @@ async function playInDockedAndMainPlayer({
     await ensurePlayerDsp();
     if (token !== undefined && token !== state.audioSessionToken) return;
     audio.src = streamUrl;
+    try { audio.load(); } catch (_) {}
     syncMiniPlayerVisibility();
-    audio.play().catch(() => {});
+    audio.play().catch((err) => {
+      if (token === state.audioSessionToken) {
+        console.warn("Aura DSP audio.play() rejected:", err);
+      }
+    });
   }
 }
 
@@ -4571,6 +5254,19 @@ document.addEventListener("DOMContentLoaded", () => {
       if ($("quickSearchModal") && !$("quickSearchModal").hidden) $("quickSearchModal").hidden = true;
       if ($("settingsModal") && !$("settingsModal").hidden) $("settingsModal").hidden = true;
       if ($("lyricsModal") && !$("lyricsModal").hidden) $("lyricsModal").hidden = true;
+    } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "m") {
+      const tag = (document.activeElement && document.activeElement.tagName || "").toUpperCase();
+      const isEditing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(document.activeElement && document.activeElement.isContentEditable);
+      const wrappedOpen = Boolean($("spwOverlay") && !$("spwOverlay").hidden);
+      if (!isEditing && !wrappedOpen) {
+        if (typeof window.isSpotifyLiveActiveOrPlaying === "function" && window.isSpotifyLiveActiveOrPlaying() && typeof window.toggleSpotifyMute === "function") {
+          e.preventDefault();
+          window.toggleSpotifyMute();
+        } else if (typeof window.toggleLocalPlayerMute === "function") {
+          e.preventDefault();
+          window.toggleLocalPlayerMute();
+        }
+      }
     }
   });
 
@@ -4900,56 +5596,57 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   const getActiveMediaEl = () => (state.isPlayingVideo ? video : audio);
-  const toggleMainPlayback = async () => {
+  const toggleMainPlayback = async (triggerBtn = null) => {
     const el = getActiveMediaEl();
     if (!el.src) {
-      if (state.playerTracks.length) playTrackFromPlaylist(0, true);
+      if (state.playerTracks.length) {
+        if (window.AuraFX && triggerBtn) window.AuraFX.play(triggerBtn, true);
+        playTrackFromPlaylist(0, true);
+      }
       return;
     }
     if (el.paused) {
+      if (window.AuraFX && triggerBtn) window.AuraFX.play(triggerBtn, true);
       stopAllAudioExcept(state.isPlayingVideo ? "playerVideo" : "playerAudio");
       if (!state.isPlayingVideo) await ensurePlayerDsp();
+      else if (state.masterVolume > 1.004) ensureVideoBoostChain(video);
       el.play().catch(() => {});
     } else {
+      if (window.AuraFX && triggerBtn) window.AuraFX.play(triggerBtn, false);
       el.pause();
     }
   };
 
-  $("btnPlayerToggle").onclick = toggleMainPlayback;
-  $("btnMpPlayToggle").onclick = toggleMainPlayback;
-  $("btnMpPrev").onclick = () => playNextOrPrev(-1);
-  $("btnMpNext").onclick = () => playNextOrPrev(1);
-  $("btnDockPrev").onclick = () => playNextOrPrev(-1);
-  $("btnDockNext").onclick = () => playNextOrPrev(1);
+  $("btnPlayerToggle").onclick = () => toggleMainPlayback($("btnPlayerToggle"));
+  $("btnMpPlayToggle").onclick = () => toggleMainPlayback($("btnMpPlayToggle"));
+  $("btnMpPrev").onclick = () => { if (window.AuraFX) window.AuraFX.skip($("btnMpPrev"), -1); playNextOrPrev(-1); };
+  $("btnMpNext").onclick = () => { if (window.AuraFX) window.AuraFX.skip($("btnMpNext"), 1); playNextOrPrev(1); };
+  $("btnDockPrev").onclick = () => { if (window.AuraFX) window.AuraFX.skip($("btnDockPrev"), -1); playNextOrPrev(-1); };
+  $("btnDockNext").onclick = () => { if (window.AuraFX) window.AuraFX.skip($("btnDockNext"), 1); playNextOrPrev(1); };
 
-  const toggleShuffleState = () => {
+  const toggleShuffleState = (triggerBtn = null) => {
     state.playerShuffle = !state.playerShuffle;
     $("btnMpShuffle")?.classList.toggle("active", state.playerShuffle);
     $("btnDockShuffle")?.classList.toggle("active", state.playerShuffle);
+    if (window.AuraFX) window.AuraFX.shuffle(triggerBtn || $("btnMpShuffle") || $("btnDockShuffle"), state.playerShuffle);
     if (window.AuraAchievements) window.AuraAchievements.track("playback_mode", { mode: "shuffle" });
   };
-  const cycleRepeatState = () => {
+  const cycleRepeatState = (triggerBtn = null) => {
     const order = ["off", "all", "one"];
     state.playerRepeat = order[(order.indexOf(state.playerRepeat) + 1) % order.length];
     const isOn = state.playerRepeat !== "off";
     $("btnMpRepeat")?.classList.toggle("active", isOn);
     $("btnDockRepeat")?.classList.toggle("active", isOn);
     if ($("mpRepeatOneBadge")) $("mpRepeatOneBadge").hidden = state.playerRepeat !== "one";
+    if (window.AuraFX) window.AuraFX.repeat(triggerBtn || $("btnMpRepeat") || $("btnDockRepeat"), state.playerRepeat);
     if (isOn && window.AuraAchievements) window.AuraAchievements.track("playback_mode", { mode: "repeat" });
   };
-  $("btnMpShuffle").onclick = toggleShuffleState;
-  if ($("btnDockShuffle")) $("btnDockShuffle").onclick = toggleShuffleState;
-  $("btnMpRepeat").onclick = cycleRepeatState;
-  if ($("btnDockRepeat")) $("btnDockRepeat").onclick = cycleRepeatState;
+  $("btnMpShuffle").onclick = () => toggleShuffleState($("btnMpShuffle"));
+  if ($("btnDockShuffle")) $("btnDockShuffle").onclick = () => toggleShuffleState($("btnDockShuffle"));
+  $("btnMpRepeat").onclick = () => cycleRepeatState($("btnMpRepeat"));
+  if ($("btnDockRepeat")) $("btnDockRepeat").onclick = () => cycleRepeatState($("btnDockRepeat"));
 
-  if ($("btnDockMute")) {
-    $("btnDockMute").onclick = () => {
-      state.playerMuted = !state.playerMuted;
-      audio.muted = state.playerMuted;
-      video.muted = state.playerMuted;
-      $("btnDockMute").classList.toggle("active", state.playerMuted);
-    };
-  }
+  // Mute buttons (#btnDockMute & #btnMpMute) are wired below in the unified Perceptual Volume Engine
   if ($("btnMpSendToFx")) {
     $("btnMpSendToFx").onclick = () => {
       const targetPath = state.currentPlayingFilePath || (state.playerTracks[0] && state.playerTracks[0].path);
@@ -4973,6 +5670,7 @@ document.addEventListener("DOMContentLoaded", () => {
         [state.playerTracks[i], state.playerTracks[j]] = [state.playerTracks[j], state.playerTracks[i]];
       }
       applyPlayerTrackFilter();
+      if (window.AuraFX) window.AuraFX.shuffle($("btnMpSmartShuffle"), true);
       showToast("Ordinea pieselor a fost amestecată!");
     };
   }
@@ -5002,9 +5700,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const stopDeckBCrossfade = () => {
     mpCrossfading = false;
+    state.mpCrossfading = false;
     if (mpCrossfadeRaf) { cancelAnimationFrame(mpCrossfadeRaf); mpCrossfadeRaf = null; }
     if (deckB) { deckB.pause(); deckB.src = ""; }
-    audio.volume = Number($("mpVolumeSlider").value || 0.9);
+    if (playerDsp && typeof playerDsp.setCrossfadeGain === "function") {
+      playerDsp.setCrossfadeGain(1.0, false);
+    }
+    applyPlayerAudioGain(false);
   };
   window.stopMpDeckBCrossfade = stopDeckBCrossfade;
 
@@ -5021,9 +5723,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!nextTr || nextTr.is_video) return;
 
     mpCrossfading = true;
-    const baseVol = Number($("mpVolumeSlider").value || 0.9);
+    state.mpCrossfading = true;
     const durMs = Math.max(2000, (state.mpCrossfadeSec || 6) * 1000);
     deckB.src = resolveMediaStreamSrc(nextTr.path);
+    deckB.muted = state.playerMuted;
     deckB.volume = 0.0;
     try { await deckB.play(); } catch (_) { stopDeckBCrossfade(); return; }
 
@@ -5031,9 +5734,17 @@ document.addEventListener("DOMContentLoaded", () => {
     const stepFade = (now) => {
       if (!mpCrossfading) return;
       const p = Math.min(1, (now - startTs) / durMs);
-      // Equal-power DJ crossfade curve
-      audio.volume = Math.max(0, Math.cos(p * Math.PI * 0.5) * baseVol);
-      deckB.volume = Math.min(baseVol, Math.sin(p * Math.PI * 0.5) * baseVol);
+      const liveMasterGain = getEffectivePlayerGain();
+      const fadeOut = Math.max(0, Math.cos(p * Math.PI * 0.5));
+      const fadeIn = Math.min(1, Math.sin(p * Math.PI * 0.5));
+      // Equal-power DJ crossfade curve that tracks live master volume in real time
+      if (playerDsp && typeof playerDsp.setCrossfadeGain === "function") {
+        playerDsp.setCrossfadeGain(fadeOut, true);
+      } else {
+        audio.volume = Math.min(1, fadeOut * liveMasterGain);
+      }
+      deckB.muted = state.playerMuted;
+      deckB.volume = Math.min(1, fadeIn * liveMasterGain);
       if (p < 1 && !audio.paused) {
         mpCrossfadeRaf = requestAnimationFrame(stepFade);
       } else {
@@ -5041,7 +5752,11 @@ document.addEventListener("DOMContentLoaded", () => {
         deckB.pause();
         deckB.src = "";
         mpCrossfading = false;
-        audio.volume = baseVol;
+        state.mpCrossfading = false;
+        if (playerDsp && typeof playerDsp.setCrossfadeGain === "function") {
+          playerDsp.setCrossfadeGain(1.0, true);
+        }
+        applyPlayerAudioGain(false);
         playTrackFromPlaylist(nextIdx, true).then(() => {
           if (resumePos > 0.2) audio.currentTime = resumePos;
         });
@@ -5161,15 +5876,84 @@ document.addEventListener("DOMContentLoaded", () => {
     if (el.duration) el.currentTime = (e.target.value / 100) * el.duration;
   };
 
-  const syncVolumes = (val) => {
-    const v = Number(val);
-    audio.volume = v;
-    video.volume = v;
-    $("playerVolume").value = v;
-    $("mpVolumeSlider").value = v;
+  const updateAllLocalVolUIs = (uiVal, isMuted) => {
+    const displayVal = isMuted ? 0 : uiVal;
+    if ($("playerVolume")) $("playerVolume").value = displayVal;
+    if ($("mpVolumeSlider")) $("mpVolumeSlider").value = displayVal;
+    if ($("btnDockMute")) $("btnDockMute").classList.toggle("active", isMuted);
+    if ($("btnMpMute")) $("btnMpMute").classList.toggle("active", isMuted);
+    window.updateAuraVolControlUI($("dockVolControl"), displayVal, isMuted, "dsp");
+    window.updateAuraVolControlUI($("mpVolControl"), displayVal, isMuted, "dsp");
   };
-  $("playerVolume").oninput = (e) => syncVolumes(e.target.value);
-  $("mpVolumeSlider").oninput = (e) => syncVolumes(e.target.value);
+
+  let wasBoostedZone = false;
+  const syncVolumes = (val, opts = {}) => {
+    const maxVol = window.AURA_VOL_MAX_BOOST || 2.0;
+    const u = Math.max(0, Math.min(maxVol, Number(val) || 0));
+    const nowBoosted = u > 1.004;
+    if (u <= 0.004) {
+      state.playerMuted = true;
+      state.masterVolume = 0;
+    } else {
+      state.playerMuted = false;
+      state.masterVolume = u;
+      state.prevVolume = u;
+      if (!opts.skipSave) {
+        try { localStorage.setItem("aura_player_vol", String(u)); } catch (_) {}
+      }
+    }
+    updateAllLocalVolUIs(state.masterVolume, state.playerMuted);
+    applyPlayerAudioGain(Boolean(opts.immediate));
+
+    if (nowBoosted && !wasBoostedZone && !opts.skipFx && window.AuraFX) {
+      const host = opts.sourceCtrl || ($("mpVolControl") && !$("viewPlayer").hidden ? $("mpVolControl") : $("dockVolControl"));
+      window.AuraFX.boost(host);
+    }
+    wasBoostedZone = nowBoosted;
+  };
+  window.setAuraLocalVolume = (val, opts = {}) => syncVolumes(val, opts);
+
+  const togglePlayerMute = (triggerBtn = null) => {
+    if (state.playerMuted || state.masterVolume <= 0.004) {
+      const restore = state.prevVolume > 0.04 ? state.prevVolume : 0.65;
+      syncVolumes(restore, { skipFx: true });
+      if (window.AuraFX) window.AuraFX.mute(triggerBtn || $("btnDockMute") || $("btnMpMute"), false);
+    } else {
+      if (state.masterVolume > 0.04) state.prevVolume = state.masterVolume;
+      state.playerMuted = true;
+      wasBoostedZone = false;
+      updateAllLocalVolUIs(0, true);
+      applyPlayerAudioGain(false);
+      if (window.AuraFX) window.AuraFX.mute(triggerBtn || $("btnDockMute") || $("btnMpMute"), true);
+    }
+  };
+  window.toggleLocalPlayerMute = togglePlayerMute;
+
+  if ($("btnDockMute")) $("btnDockMute").onclick = () => togglePlayerMute($("btnDockMute"));
+  if ($("btnMpMute")) $("btnMpMute").onclick = () => togglePlayerMute($("btnMpMute"));
+  if ($("playerVolume")) $("playerVolume").oninput = (e) => syncVolumes(e.target.value, { sourceCtrl: $("dockVolControl") });
+  if ($("mpVolumeSlider")) $("mpVolumeSlider").oninput = (e) => syncVolumes(e.target.value, { sourceCtrl: $("mpVolControl") });
+
+  const volEnhOpts = (ctrlId) => ({
+    getCurrent: () => (state.playerMuted ? 0 : state.masterVolume),
+    onChange: (next) => syncVolumes(next, { sourceCtrl: $(ctrlId) }),
+  });
+  window.bindAuraVolEnhancements($("dockVolControl"), $("playerVolume"), volEnhOpts("dockVolControl"));
+  window.bindAuraVolEnhancements($("mpVolControl"), $("mpVolumeSlider"), volEnhOpts("mpVolControl"));
+
+  // Restore saved local player volume (supports 0..200% Overdrive!) & sync immediately
+  (() => {
+    let initVol = 0.8;
+    try {
+      const saved = localStorage.getItem("aura_player_vol");
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= (window.AURA_VOL_MAX_BOOST || 2.0)) initVol = parsed;
+      }
+    } catch (_) {}
+    state.prevVolume = initVol > 0.04 ? initVol : 0.8;
+    syncVolumes(initVol, { immediate: true, skipSave: true, skipFx: true });
+  })();
 
   $("btnClosePlayer").onclick = () => {
     stopAllAudioExcept("none");
@@ -5834,6 +6618,14 @@ function renderExploreChartContent() {
   }
 }
 
+function extractSpotifyTrackUri(tr) {
+  if (!tr) return "";
+  if (tr.uri && String(tr.uri).startsWith("spotify:track:")) return String(tr.uri);
+  if (tr.id && /^[A-Za-z0-9]{22}$/.test(String(tr.id))) return `spotify:track:${tr.id}`;
+  const m = String(tr.source_url || "").match(/open\.spotify\.com\/track\/([A-Za-z0-9]{22})/i);
+  return m ? `spotify:track:${m[1]}` : "";
+}
+
 async function playExploreTrackAtIndex(idx, triggerBtn = null) {
   const ch = state.exploreCurrentChart;
   if (!ch || !ch.tracks || idx < 0 || idx >= ch.tracks.length) return;
@@ -5845,6 +6637,32 @@ async function playExploreTrackAtIndex(idx, triggerBtn = null) {
   state.explorePlayingTrackKey = makeExploreTrackKey(tr);
   if (state.activeView === "explore") renderExploreChartContent();
   if (window.AuraAchievements) window.AuraAchievements.track("explore_play");
+
+  // If this is a Spotify Top Chart and user's Spotify account is connected -> play NATIVELY in Spotify (Soloist Lossless / Web SDK)!
+  const isSpotifyChart = (tr.platform || ch.platform) === "spotify";
+  const spConnected = typeof window.isSpotifyLiveConnected === "function" && window.isSpotifyLiveConnected();
+  const firstUri = isSpotifyChart ? extractSpotifyTrackUri(tr) : "";
+  if (isSpotifyChart && spConnected && firstUri && window.AuraSpotifyBridge && typeof window.AuraSpotifyBridge.playTracks === "function") {
+    const queueUris = ch.tracks
+      .slice(idx, idx + 50)
+      .map(extractSpotifyTrackUri)
+      .filter(Boolean);
+    if (window.AuraFX && triggerBtn) window.AuraFX.play(triggerBtn, true);
+    state.exploreQueueActive = false; // Spotify handles the full Top Chart queue natively!
+    await window.AuraSpotifyBridge.playTracks(queueUris.length ? queueUris : [firstUri], {
+      id: firstUri.split(":").pop(),
+      uri: firstUri,
+      title: tr.title,
+      artist: tr.artist,
+      album: tr.album || ch.title || "",
+      cover: tr.thumbnail || "",
+      duration: tr.duration || 0,
+      source_url: tr.source_url || `https://open.spotify.com/track/${firstUri.split(":").pop()}`,
+    });
+    syncMiniPlayerVisibility();
+    showToast(`▶ Redare directă în Spotify: ${tr.title}`);
+    return;
+  }
 
   await previewOnlineItemWithLiveFx(
     {

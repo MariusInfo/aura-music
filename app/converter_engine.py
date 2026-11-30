@@ -267,13 +267,14 @@ def resolve_direct_audio_stream_sync(
     title: str = "",
     duration: int = 0,
     isrc: str = "",
+    force_refresh: bool = False,
 ) -> tuple[str, dict[str, str]]:
     """
     Resolves a direct playable audio URL + required HTTP headers for instant Live FX Preview
     on ANY platform (YouTube, SoundCloud, TikTok, Spotify, Deezer, Apple Music, Bandcamp, etc.).
     """
     cache_key = f"{platform}|{source_url}|{artist}|{title}"
-    cached = _PREVIEW_STREAM_CACHE.get(cache_key)
+    cached = None if force_refresh else _PREVIEW_STREAM_CACHE.get(cache_key)
     if cached and (time.time() - cached[0] < 900):
         return cached[1], cached[2]
 

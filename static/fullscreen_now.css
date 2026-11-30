@@ -1,0 +1,794 @@
+/* =========================================================================
+   AURA MUSIC — FULL-SCREEN CINEMA NOW PLAYING ("FULLSCREEN NOW BAR")
+   Extracted Album Color Backdrop + 5 Live Visual FX Modes + Auto-Hide HUD
+   ========================================================================= */
+
+.fsn-overlay {
+  --fsn-c1-r: 122;
+  --fsn-c1-g: 46;
+  --fsn-c1-b: 24;
+  --fsn-c2-r: 196;
+  --fsn-c2-g: 98;
+  --fsn-c2-b: 124;
+  --fsn-c3-r: 92;
+  --fsn-c3-g: 118;
+  --fsn-c3-b: 198;
+  --fsn-beat: 0;
+
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  background: rgb(var(--fsn-c1-r), var(--fsn-c1-g), var(--fsn-c1-b));
+  color: #ffffff;
+  opacity: 0;
+  transform: scale(1.035);
+  transition:
+    opacity 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 900ms ease;
+  user-select: none;
+}
+.fsn-overlay[hidden] {
+  display: none !important;
+}
+.fsn-overlay.is-open {
+  opacity: 1;
+  transform: scale(1);
+}
+.fsn-overlay.is-idle {
+  cursor: none;
+}
+
+/* Soft Blurred Cover Backdrop Layer (blends smoothly with Generative Canvas) */
+.fsn-backdrop-img {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(86px) saturate(1.45) brightness(0.56);
+  opacity: 0.58;
+  transform: scale(1.06);
+  transition: opacity 750ms ease, filter 750ms ease;
+  pointer-events: none;
+  z-index: 0;
+}
+.fsn-overlay[data-fx="minimal"] .fsn-backdrop-img {
+  opacity: 0.28;
+  filter: blur(110px) saturate(1.25) brightness(0.48);
+}
+.fsn-overlay[data-fx="neon"] .fsn-backdrop-img {
+  opacity: 0.32;
+  filter: blur(95px) saturate(1.6) brightness(0.36);
+}
+
+/* Color Wash & Soft Vignette */
+.fsn-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 44%, transparent 22%, rgba(4, 6, 12, 0.42) 100%),
+    linear-gradient(180deg, rgba(4, 6, 12, 0.36) 0%, transparent 22%, transparent 66%, rgba(4, 6, 12, 0.72) 100%);
+  transition: opacity 360ms ease;
+}
+.fsn-overlay.is-idle .fsn-vignette {
+  background:
+    radial-gradient(circle at 50% 46%, transparent 28%, rgba(4, 6, 12, 0.36) 100%),
+    linear-gradient(180deg, transparent 0%, transparent 72%, rgba(4, 6, 12, 0.46) 100%);
+}
+
+/* Full-Viewport Live 60fps Generative Canvas */
+.fsn-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* Subtle Film Grain Texture for Cinema Depth */
+.fsn-grain {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0.045;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.7) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+/* =========================================================================
+   TOP FLOATING HUD BAR (Auto-Hides When Idle)
+   ========================================================================= */
+.fsn-topbar {
+  position: relative;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 22px 30px 10px;
+  transition: opacity 380ms ease, transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fsn-overlay.is-idle .fsn-topbar {
+  opacity: 0;
+  transform: translateY(-14px);
+  pointer-events: none;
+}
+
+.fsn-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(8, 11, 20, 0.44);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.92);
+  text-transform: uppercase;
+}
+.fsn-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #38f27f;
+  box-shadow: 0 0 12px #38f27f;
+  animation: fsnLivePulse 1.6s ease-in-out infinite;
+}
+.fsn-overlay.is-paused .fsn-live-dot {
+  background: #94a3b8;
+  box-shadow: none;
+  animation: none;
+}
+@keyframes fsnLivePulse {
+  0%, 100% { transform: scale(0.88); opacity: 0.75; }
+  50%      { transform: scale(1.22); opacity: 1; }
+}
+
+.fsn-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Visual FX Mode Switcher Segmented Pill */
+.fsn-fx-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(8, 11, 20, 0.46);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+}
+.fsn-fx-chip {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.72);
+  transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  white-space: nowrap;
+}
+.fsn-fx-chip:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.10);
+}
+.fsn-fx-chip.active {
+  background: rgba(255, 255, 255, 0.94);
+  color: #090d16;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+}
+
+.fsn-top-btn {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: rgba(8, 11, 20, 0.46);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fsn-top-btn.icon-only {
+  width: 34px;
+  padding: 0;
+}
+.fsn-top-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+.fsn-top-btn:active {
+  transform: scale(0.92);
+}
+.fsn-top-btn.active {
+  background: rgba(255, 255, 255, 0.94);
+  color: #090d16;
+  border-color: #ffffff;
+}
+
+/* =========================================================================
+   CENTER STAGE: ALBUM COVER ARTWORK (+ OPTIONAL 3D VINYL & KARAOKE LYRICS)
+   ========================================================================= */
+.fsn-stage {
+  position: relative;
+  z-index: 8;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 56px;
+  padding: 10px 64px 20px;
+  transition: gap 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fsn-overlay.show-lyrics .fsn-stage {
+  justify-content: center;
+}
+
+.fsn-art-column {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fsn-art-halo {
+  position: absolute;
+  width: 118%;
+  height: 118%;
+  border-radius: 36px;
+  background: radial-gradient(
+    circle,
+    rgba(var(--fsn-c2-r), var(--fsn-c2-g), var(--fsn-c2-b), 0.52) 0%,
+    rgba(var(--fsn-c3-r), var(--fsn-c3-g), var(--fsn-c3-b), 0.24) 48%,
+    transparent 74%
+  );
+  filter: blur(44px);
+  transform: scale(calc(1 + var(--fsn-beat) * 0.05));
+  opacity: calc(0.50 + var(--fsn-beat) * 0.16);
+  pointer-events: none;
+  transition: opacity 320ms ease, transform 320ms ease;
+}
+.fsn-overlay[data-fx="minimal"] .fsn-art-halo {
+  opacity: 0.26;
+  filter: blur(56px);
+}
+
+/* 3D Obsidian Vinyl Record (Slides Out in Vinyl FX Mode!) */
+.fsn-vinyl-wrap {
+  position: absolute;
+  width: min(370px, 44vh, 42vw);
+  height: min(370px, 44vh, 42vw);
+  border-radius: 50%;
+  background:
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      rgba(255, 255, 255, 0.045) 0px,
+      rgba(255, 255, 255, 0.045) 1px,
+      transparent 2px,
+      transparent 5px
+    ),
+    radial-gradient(circle at 30% 30%, #2a2f3d 0%, #0d1018 52%, #05060a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), inset 0 0 36px rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateX(0) scale(0.88);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 620ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 420ms ease;
+  z-index: 1;
+}
+.fsn-vinyl-spin {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(255, 255, 255, 0.09) 34deg,
+    transparent 76deg,
+    transparent 180deg,
+    rgba(255, 255, 255, 0.07) 216deg,
+    transparent 260deg
+  );
+  animation: fsnVinylRotate 7.5s linear infinite;
+}
+.fsn-overlay.is-paused .fsn-vinyl-spin {
+  animation-play-state: paused;
+}
+@keyframes fsnVinylRotate {
+  to { transform: rotate(360deg); }
+}
+.fsn-vinyl-label {
+  position: relative;
+  width: 35%;
+  height: 35%;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.6);
+}
+.fsn-vinyl-label img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.fsn-vinyl-hole {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #07090f;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+}
+
+.fsn-overlay[data-fx="vinyl"] .fsn-vinyl-wrap {
+  opacity: 1;
+  transform: translateX(46%) scale(0.97);
+}
+.fsn-overlay[data-fx="vinyl"] .fsn-art-column {
+  transform: translateX(-16%);
+}
+.fsn-overlay.show-lyrics[data-fx="vinyl"] .fsn-art-column {
+  transform: translateX(-8%);
+}
+
+/* Waves mode: lift artwork cleanly so the horizontal real-audio equalizer bar sits gracefully underneath */
+.fsn-overlay[data-fx="waves"] .fsn-art-column {
+  transform: translateY(-32px);
+}
+.fsn-overlay.show-lyrics[data-fx="waves"] .fsn-art-column {
+  transform: translateY(-26px);
+}
+.fsn-overlay[data-fx="waves"] .fsn-cover-card {
+  width: min(360px, 42vh, 44vw);
+  height: min(360px, 42vh, 44vw);
+}
+.fsn-overlay.show-lyrics[data-fx="waves"] .fsn-cover-card {
+  width: min(320px, 38vh, 32vw);
+  height: min(320px, 38vh, 32vw);
+}
+
+/* Main Centered Album Cover Card (Matches Spotify Cinema Proportions!) */
+.fsn-cover-card {
+  position: relative;
+  z-index: 2;
+  width: min(410px, 50vh, 46vw);
+  height: min(410px, 50vh, 46vw);
+  border-radius: 18px;
+  overflow: hidden;
+  background: rgba(15, 20, 32, 0.85);
+  box-shadow:
+    0 34px 90px -12px rgba(0, 0, 0, 0.68),
+    0 12px 32px -6px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.12);
+  transform:
+    perspective(1000px)
+    rotateX(var(--fsn-tilt-x, 0deg))
+    rotateY(var(--fsn-tilt-y, 0deg));
+  transition:
+    width 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms ease,
+    transform 180ms ease-out;
+}
+.fsn-overlay[data-shape="round"] .fsn-cover-card {
+  border-radius: 50%;
+  box-shadow:
+    0 34px 90px -12px rgba(0, 0, 0, 0.72),
+    0 0 42px -6px rgba(var(--fsn-c2-r), var(--fsn-c2-g), var(--fsn-c2-b), 0.55),
+    0 0 0 2px rgba(255, 255, 255, 0.22);
+}
+.fsn-overlay[data-shape="round"] .fsn-art-halo {
+  border-radius: 50%;
+}
+.fsn-overlay[data-shape="round"] .fsn-cover-card img {
+  animation: fsnDiscSpin 22s linear infinite;
+}
+.fsn-overlay[data-shape="round"].is-paused .fsn-cover-card img {
+  animation-play-state: paused;
+}
+.fsn-overlay[data-shape="round"] .fsn-cover-sheen {
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.24), inset 0 0 28px rgba(0, 0, 0, 0.28);
+}
+@keyframes fsnDiscSpin {
+  to { transform: rotate(360deg); }
+}
+.fsn-play-btn svg[hidden],
+.fsn-top-btn svg[hidden] {
+  display: none !important;
+}
+.fsn-overlay.is-paused .fsn-cover-card {
+  transform: scale(0.955);
+  box-shadow:
+    0 22px 54px -10px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.fsn-overlay.show-lyrics .fsn-cover-card {
+  width: min(350px, 44vh, 34vw);
+  height: min(350px, 44vh, 34vw);
+}
+
+.fsn-cover-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: opacity 320ms ease, transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fsn-cover-card.is-switching img {
+  opacity: 0.25;
+  transform: scale(0.94);
+}
+.fsn-cover-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, transparent 42%, transparent 72%, rgba(0, 0, 0, 0.22) 100%);
+}
+
+/* Split-View Live Karaoke Lyrics Panel */
+.fsn-lyrics-panel {
+  width: min(520px, 44vw);
+  height: min(460px, 56vh);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 46px 12px 120px;
+  gap: 18px;
+  mask-image: linear-gradient(180deg, transparent 0%, #000 16%, #000 80%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 16%, #000 80%, transparent 100%);
+  animation: popIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.fsn-lyrics-panel[hidden] {
+  display: none !important;
+}
+.fsn-lyrics-panel::-webkit-scrollbar {
+  width: 4px;
+}
+.fsn-lyrics-panel::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 99px;
+}
+
+.fsn-lyric-line {
+  font-size: clamp(20px, 2.2vw, 29px);
+  font-weight: 800;
+  line-height: 1.32;
+  letter-spacing: -0.02em;
+  color: rgba(255, 255, 255, 0.34);
+  transform-origin: left center;
+  transition: color 240ms ease, transform 280ms cubic-bezier(0.22, 1, 0.36, 1), text-shadow 260ms ease, opacity 240ms ease;
+  cursor: pointer;
+}
+.fsn-lyric-line:hover {
+  color: rgba(255, 255, 255, 0.72);
+}
+.fsn-lyric-line.active {
+  color: #ffffff;
+  transform: scale(1.045);
+  text-shadow: 0 4px 28px rgba(255, 255, 255, 0.42);
+}
+.fsn-lyric-empty {
+  font-size: 16px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.62);
+  margin: auto 0;
+}
+
+/* =========================================================================
+   BOTTOM AREA: ALWAYS-VISIBLE SPOTIFY-STYLE TITLE + AUTO-HIDING CONTROLS
+   ========================================================================= */
+.fsn-bottom {
+  position: relative;
+  z-index: 12;
+  padding: 0 36px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Bottom-Left Track Title + Artist + Lossless/Format Meta (Always Visible!) */
+.fsn-meta-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fsn-overlay.is-idle .fsn-meta-row {
+  transform: translateY(68px);
+}
+
+.fsn-meta-text {
+  min-width: 0;
+  flex: 1;
+}
+.fsn-title {
+  font-size: clamp(20px, 2.1vw, 30px);
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fsn-subtitle {
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: clamp(13px, 1.15vw, 15.5px);
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.78);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.38);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fsn-quality-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+/* Auto-Hiding Glass Control Deck */
+.fsn-controls-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: opacity 380ms ease, transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fsn-overlay.is-idle .fsn-controls-deck {
+  opacity: 0;
+  transform: translateY(18px);
+  pointer-events: none;
+}
+
+.fsn-seek-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.fsn-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.76);
+  min-width: 40px;
+}
+.fsn-time.right {
+  text-align: right;
+}
+
+input[type="range"].fsn-range {
+  --fill-pos: 0%;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(255, 255, 255, 0.96) var(--fill-pos),
+    rgba(255, 255, 255, 0.22) var(--fill-pos),
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  outline: none;
+  cursor: pointer;
+  transition: height 140ms ease;
+}
+input[type="range"].fsn-range:hover {
+  height: 7px;
+}
+input[type="range"].fsn-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.85), 0 2px 6px rgba(0, 0, 0, 0.5);
+  transition: transform 140ms ease;
+}
+input[type="range"].fsn-range:hover::-webkit-slider-thumb {
+  transform: scale(1.22);
+}
+
+.fsn-controls-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+}
+
+.fsn-left-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fsn-center-ctrls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.fsn-right-ctrls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.fsn-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.82);
+  transition: all 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fsn-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  transform: scale(1.1);
+}
+.fsn-btn:active {
+  transform: scale(0.9);
+}
+.fsn-btn.active {
+  color: #38f27f;
+}
+.fsn-btn.liked {
+  color: #1ed760;
+  filter: drop-shadow(0 0 10px rgba(30, 215, 96, 0.72));
+}
+
+.fsn-play-btn {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #080b14;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 24px rgba(255, 255, 255, 0.25);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+}
+.fsn-play-btn:hover {
+  transform: scale(1.08);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 0 32px rgba(255, 255, 255, 0.42);
+}
+.fsn-play-btn:active {
+  transform: scale(0.93);
+}
+
+.fsn-vol-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px 0 8px;
+  border-radius: 999px;
+  background: rgba(8, 11, 20, 0.42);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.fsn-vol-pill input[type="range"].fsn-range {
+  width: 96px;
+}
+.fsn-vol-pct {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.88);
+  min-width: 34px;
+  text-align: right;
+}
+.fsn-vol-pill.is-boost {
+  border-color: rgba(245, 158, 11, 0.65);
+  box-shadow: 0 0 18px rgba(244, 63, 94, 0.4);
+}
+.fsn-vol-pill.is-boost .fsn-vol-pct {
+  color: #fde68a;
+}
+
+.fsn-hints {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.5);
+  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Ensure AuraFX particles (#fxCanvas) & toasts render crisp ON TOP of Fullscreen Now Playing! */
+#fxCanvas {
+  z-index: 175 !important;
+}
+.toast-stack {
+  z-index: 180 !important;
+}
+
+/* Entry Trigger Button Polish inside Music Player Header */
+.mp-stage-right-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 920px) {
+  .fsn-stage {
+    flex-direction: column;
+    gap: 24px;
+    padding: 12px 24px;
+  }
+  .fsn-lyrics-panel {
+    width: 100%;
+    height: 36vh;
+    padding: 20px 8px 60px;
+  }
+  .fsn-fx-switcher {
+    display: none;
+  }
+  .fsn-hints {
+    display: none;
+  }
+  .fsn-bottom {
+    padding: 0 20px 20px;
+  }
+}
