@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aura Mini-Player</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #0b0f17; color: #f1f5f9;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .mp-mini {
+      width: 100%; height: 100%;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 10px 12px 8px;
+      background: linear-gradient(135deg, rgba(29, 185, 84, 0.14), rgba(11, 15, 23, 0.96) 55%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px;
+      -webkit-app-region: drag;
+    }
+    .mp-top {
+      display: flex; align-items: center; gap: 10px; min-width: 0;
+    }
+    .mp-cov {
+      width: 54px; height: 54px; border-radius: 9px; object-fit: cover;
+      background: #111622; flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .mp-info { flex: 1; min-width: 0; }
+    .mp-title {
+      font-size: 13px; font-weight: 700; color: #fff;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .mp-artist {
+      font-size: 11px; color: #94a3b8; margin-top: 2px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .mp-controls {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px;
+      -webkit-app-region: no-drag;
+    }
+    .mp-grp { display: flex; align-items: center; gap: 5px; }
+    button {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: #e2e8f0; border-radius: 50%;
+      width: 28px; height: 28px;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; -webkit-app-region: no-drag;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    button:hover { background: rgba(29, 185, 84, 0.22); color: #fff; }
+    button.play-btn {
+      width: 32px; height: 32px;
+      background: #1db954; border-color: #1db954; color: #07090e;
+    }
+    button.play-btn:hover { filter: brightness(1.1); }
+    button.liked { color: #1db954; border-color: rgba(29, 185, 84, 0.45); }
+    .mp-seek-wrap {
+      width: 100%; display: flex; align-items: center; gap: 6px; margin-top: 4px;
+      -webkit-app-region: no-drag;
+    }
+    .mp-seek {
+      flex: 1; height: 4px; accent-color: #1db954; cursor: pointer;
+    }
+    .mp-time { font-size: 9.5px; color: #94a3b8; font-variant-numeric: tabular-nums; min-width: 28px; }
+    .mp-time.r { text-align: right; }
+  </style>
+</head>
+<body>
+  <div class="mp-mini pywebview-drag-region">
+    <div class="mp-top">
+      <img id="mCov" class="mp-cov" src="" alt="" />
+      <div class="mp-info">
+        <div id="mTitle" class="mp-title">Aura Music</div>
+        <div id="mArtist" class="mp-artist">Mini-Player</div>
+      </div>
+      <div class="mp-grp">
+        <button id="mReturn" title="Înapoi la fereastra principală">⤢</button>
+        <button id="mClose" title="Închide Mini-Player">✕</button>
+      </div>
+    </div>
+
+    <div class="mp-controls">
+      <button id="mLike" title="Apreciază">♡</button>
+      <div class="mp-grp">
+        <button id="mPrev" title="Anterioara">⏮</button>
+        <button id="mPlay" class="play-btn" title="Play / Pause">▶</button>
+        <button id="mNext" title="Următoarea">⏭</button>
+      </div>
+      <span style="width:28px"></span>
+    </div>
+
+    <div class="mp-seek-wrap">
+      <span id="mCur" class="mp-time">0:00</span>
+      <input id="mSeek" class="mp-seek" type="range" min="0" max="100" step="0.2" value="0" />
+      <span id="mDur" class="mp-time r">0:00</span>
+    </div>
+  </div>
+  <script>
+    const el = (id) => document.getElementById(id);
+    let seeking = false;
+    let lastDurMs = 0;
+
+    function fmt(sec) {
+      const s = Math.max(0, Math.floor(sec || 0));
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    }
+
+    function sendCmd(action, value = null) {
+      fetch("/api/spotify/miniplayer/cmd", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, value }),
+      }).catch(() => {});
+    }
+
+    async function poll() {
+      try {
+        const r = await fetch("/api/spotify/miniplayer/state", { cache: "no-store" });
+        if (!r.ok) return;
+        const s = await r.json();
+        el("mTitle").textContent = s.title || "Aura Music";
+        el("mArtist").textContent = s.artist || "";
+        if (s.cover && el("mCov").dataset.src !== s.cover) {
+          el("mCov").dataset.src = s.cover;
+          el("mCov").src = s.cover.startsWith("/") || s.cover.startsWith("data:") ? s.cover : `/api/proxy-image?url=${encodeURIComponent(s.cover)}`;
+        }
+        el("mPlay").textContent = s.playing ? "⏸" : "▶";
+        el("mLike").style.visibility = s.can_like ? "visible" : "hidden";
+        el("mLike").classList.toggle("liked", Boolean(s.liked));
+        el("mLike").textContent = s.liked ? "♥" : "♡";
+        lastDurMs = Number(s.duration_ms || 0);
+        const posMs = Number(s.position_ms || 0);
+        el("mCur").textContent = fmt(posMs / 1000);
+        el("mDur").textContent = fmt(lastDurMs / 1000);
+        if (!seeking && lastDurMs > 0) {
+          el("mSeek").value = ((posMs / lastDurMs) * 100).toFixed(2);
+        }
+      } catch (_) {}
+    }
+
+    el("mPlay").onclick = () => sendCmd("toggle");
+    el("mPrev").onclick = () => sendCmd("prev");
+    el("mNext").onclick = () => sendCmd("next");
+    el("mLike").onclick = () => sendCmd("like");
+    el("mReturn").onclick = () => fetch("/api/spotify/miniplayer/close?restore=true", { method: "POST" }).catch(() => {});
+    el("mClose").onclick = () => fetch("/api/spotify/miniplayer/close?restore=false", { method: "POST" }).catch(() => {});
+
+    el("mSeek").addEventListener("pointerdown", () => { seeking = true; });
+    el("mSeek").addEventListener("pointerup", () => { seeking = false; });
+    el("mSeek").oninput = () => {
+      if (lastDurMs > 0) sendCmd("seek", Math.round((Number(el("mSeek").value) / 100) * lastDurMs));
+    };
+
+    poll();
+    setInterval(poll, 450);
+  </script>
+</body>
+</html>

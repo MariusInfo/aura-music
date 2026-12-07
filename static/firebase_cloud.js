@@ -44,6 +44,56 @@ function isValidFirebaseConfig(cfg) {
   return Boolean(cfg && typeof cfg === "object" && String(cfg.apiKey || "").trim() && String(cfg.projectId || "").trim() && String(cfg.appId || "").trim());
 }
 
+function isValidDatabaseUrl(url) {
+  const u = String(url || "").trim();
+  if (!u) return false;
+  if (u.includes("<") || u.includes(">") || u.includes("PROIECT") || u.includes("YOUR_PROJECT")) return false;
+  return /^https:\/\/[a-z0-9.-]+\.(firebaseio\.com|firebasedatabase\.app)\/?$/i.test(u);
+}
+
+const socialListeners = new Set();
+let _resolveInitialCloudSync = null;
+let _initialCloudSyncDone = false;
+const initialCloudSyncPromise = new Promise((resolve) => {
+  _resolveInitialCloudSync = resolve;
+});
+
+function markInitialCloudSyncDone(detail = {}) {
+  if (_initialCloudSyncDone) return;
+  _initialCloudSyncDone = true;
+  if (typeof _resolveInitialCloudSync === "function") {
+    _resolveInitialCloudSync(detail);
+  }
+}
+
+function notifySocialContext() {
+  const ctx = getFirebaseContextSnapshot();
+  for (const fn of socialListeners) {
+    try { fn(ctx); } catch (_) {}
+  }
+  try {
+    window.dispatchEvent(new CustomEvent("aura:firebase-context", { detail: ctx }));
+  } catch (_) {}
+}
+
+function getFirebaseContextSnapshot() {
+  const fb = cloudState.fb || null;
+  const cfg = cloudState.activeConfig || null;
+  return {
+    sdkLoaded: Boolean(cloudState.sdkLoaded),
+    app: fb ? fb.app : null,
+    auth: fb ? fb.auth : null,
+    db: fb ? fb.db : null,
+    rtdb: fb ? fb.rtdb : null,
+    rtdbReady: Boolean(fb && fb.rtdb),
+    rtdbMissingReason: fb ? fb.rtdbMissingReason || "" : (cfg && !isValidDatabaseUrl(cfg.databaseURL) ? "missing_database_url" : ""),
+    mods: fb ? fb.mods : null,
+    dbMods: fb ? fb.dbMods : null,
+    user: cloudState.fbUser || null,
+    config: cfg,
+  };
+}
+
 function parseFirebaseConfigSnippet(rawText) {
   const txt = String(rawText || "").trim();
   if (!txt) throw new Error("Lipește configurația firebaseConfig din Firebase Console.");
@@ -55,7 +105,7 @@ function parseFirebaseConfigSnippet(rawText) {
   } catch (_) {}
 
   // 2) Extract JS object literal fields (works directly with pasted `const firebaseConfig = { apiKey: "...", ... };`)
-  const keys = ["apiKey", "authDomain", "projectId", "storageBucket", "messagingSenderId", "appId", "measurementId"];
+  const keys = ["apiKey", "authDomain", "projectId", "storageBucket", "messagingSenderId", "appId", "measurementId", "databaseURL"];
   const extracted = {};
   for (const k of keys) {
     const re = new RegExp(`["']?${k}["']?\\s*:\\s*["']([^"']+)["']`);
@@ -333,18 +383,43 @@ async function initFirebaseSdk(cfg) {
     cloudState.sdkRetryTimer = null;
   }
   try {
-    const [appMod, authMod, fsMod] = await Promise.all([
+    const [appMod, authMod, fsMod, dbMod] = await Promise.all([
       import(`${FB_CDN_BASE}/firebase-app.js`),
       import(`${FB_CDN_BASE}/firebase-auth.js`),
       import(`${FB_CDN_BASE}/firebase-firestore.js`),
+      import(`${FB_CDN_BASE}/firebase-database.js`).catch(() => null),
     ]);
+
+    // Build clean SDK config (omit invalid/placeholder databaseURL so Firebase never spams errors)
+    const hasValidRtdbUrl = isValidDatabaseUrl(cfg.databaseURL);
+    const sdkCfg = { ...cfg };
+    if (!hasValidRtdbUrl) {
+      delete sdkCfg.databaseURL;
+    } else {
+      sdkCfg.databaseURL = String(cfg.databaseURL).trim();
+    }
 
     // Cleanly re-use or create named app if config changed
     const appName = `aura_${cfg.projectId}`;
     const existingApps = appMod.getApps();
-    const app = existingApps.find((a) => a.name === appName) || appMod.initializeApp(cfg, appName);
+    const app = existingApps.find((a) => a.name === appName) || appMod.initializeApp(sdkCfg, appName);
     const auth = authMod.getAuth(app);
     const db = fsMod.getFirestore(app);
+
+    let rtdb = null;
+    let rtdbMissingReason = "";
+    if (!hasValidRtdbUrl) {
+      rtdbMissingReason = "missing_database_url";
+    } else if (!dbMod || typeof dbMod.getDatabase !== "function") {
+      rtdbMissingReason = "sdk_unavailable";
+    } else {
+      try {
+        rtdb = dbMod.getDatabase(app, sdkCfg.databaseURL);
+      } catch (_) {
+        rtdb = null;
+        rtdbMissingReason = "rtdb_init_failed";
+      }
+    }
 
     // Explicitly enforce persistent local storage (IndexedDB -> localStorage fallback)
     if (typeof authMod.setPersistence === "function") {
@@ -374,7 +449,10 @@ async function initFirebaseSdk(cfg) {
       app,
       auth,
       db,
+      rtdb,
+      rtdbMissingReason,
       mods: { ...appMod, ...authMod, ...fsMod },
+      dbMods: dbMod || null,
     };
     cloudState.sdkLoaded = true;
     cloudState.sdkRetryAttempts = 0;
@@ -382,6 +460,7 @@ async function initFirebaseSdk(cfg) {
     cloudState.syncMessage = "Firebase pregătit • Conectează-te pentru Cloud Sync";
     renderTopPill();
     renderVaultStats();
+    notifySocialContext();
 
     if (typeof cloudState.authUnsub === "function") {
       try {
@@ -391,7 +470,19 @@ async function initFirebaseSdk(cfg) {
     }
 
     cloudState.authUnsub = authMod.onAuthStateChanged(auth, async (user) => {
-      await handleFirebaseAuthState(user);
+      try {
+        if (!_initialCloudSyncDone && user && typeof window.AuraBootProgress === "function") {
+          window.AuraBootProgress(88, "Se sincronizează contul Google & Aura Cloud...");
+        }
+        await handleFirebaseAuthState(user);
+      } finally {
+        if (!_initialCloudSyncDone) {
+          if (user && typeof window.AuraBootProgress === "function") {
+            window.AuraBootProgress(95, "Cont Google sincronizat ✓");
+          }
+          markInitialCloudSyncDone({ ok: true, signedIn: Boolean(user) });
+        }
+      }
     });
 
     return true;
@@ -496,6 +587,7 @@ async function handleFirebaseAuthState(user) {
 
   renderTopPill();
   renderVaultStats();
+  notifySocialContext();
 }
 
 // ============================================================================
@@ -508,14 +600,14 @@ async function pushBundleToFirestore(bundle) {
   const uid = cloudState.fbUser.uid;
   const ts = serverTimestamp();
 
-  // 1) Profile summary doc (preserve immutable createdAt if doc already existed!)
+  // 1) Profile summary doc (preserve immutable createdAt & social fields like friendCode/avatar via merge: true!)
   const profilePayload = {
     ...bundle.profile,
     uid,
     createdAt: cloudState.existingProfileCreatedAt || ts,
     updatedAt: ts,
   };
-  await setDoc(doc(db, "users", uid), profilePayload, { merge: false });
+  await setDoc(doc(db, "users", uid), profilePayload, { merge: true });
 
   // 2) Achievements state doc
   await setDoc(
@@ -933,6 +1025,7 @@ async function handleClearFirebaseConfig() {
     resolveEffectiveFirebaseConfig();
     renderTopPill();
     renderVaultStats();
+    notifySocialContext();
     toast("Configurația Firebase salvată a fost ștearsă.");
   } catch (_) {}
 }
@@ -1038,7 +1131,12 @@ async function boot() {
   renderTopPill();
   renderVaultStats();
   if (cfg) {
-    await initFirebaseSdk(cfg);
+    const ok = await initFirebaseSdk(cfg);
+    if (!ok) {
+      markInitialCloudSyncDone({ ok: false, reason: "sdk_error" });
+    }
+  } else {
+    markInitialCloudSyncDone({ ok: false, reason: "no_config" });
   }
   if (!cloudState.pollTimer) {
     cloudState.pollTimer = setInterval(quietAutoPushIfDirty, 20000);
@@ -1059,6 +1157,15 @@ window.AuraCloud = {
   close: closeCloudModal,
   syncNow: () => performFullCloudSync({ silent: false }),
   getStatus: () => ({ ...cloudState }),
+  getFirebaseContext: getFirebaseContextSnapshot,
+  waitForInitialSync: () => initialCloudSyncPromise,
+  isInitialSyncDone: () => _initialCloudSyncDone,
+  onContextChange(fn) {
+    if (typeof fn !== "function") return () => {};
+    socialListeners.add(fn);
+    try { fn(getFirebaseContextSnapshot()); } catch (_) {}
+    return () => socialListeners.delete(fn);
+  },
 };
 
 if (document.readyState === "loading") {

@@ -4,7 +4,6 @@ import asyncio
 import os
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -19,6 +18,87 @@ from .version import (
     is_newer_version,
     normalize_version,
 )
+
+
+def _get_windows_downloads_dir() -> Path:
+    """Resolve the user's actual Windows Downloads folder (supports custom D:\\Downloads relocation)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class _GUID(ctypes.Structure):
+                _fields_ = [
+                    ("Data1", wintypes.DWORD),
+                    ("Data2", wintypes.WORD),
+                    ("Data3", wintypes.WORD),
+                    ("Data4", ctypes.c_ubyte * 8),
+                ]
+
+            # FOLDERID_Downloads = {374DE290-123F-4565-9164-39C4925E467B}
+            fid = _GUID(
+                0x374DE290,
+                0x123F,
+                0x4565,
+                (ctypes.c_ubyte * 8)(0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B),
+            )
+            p_path = ctypes.c_wchar_p()
+            shell32 = ctypes.windll.shell32
+            ole32 = ctypes.windll.ole32
+            hr = shell32.SHGetKnownFolderPath(ctypes.byref(fid), 0, None, ctypes.byref(p_path))
+            if hr == 0 and p_path.value:
+                res = Path(p_path.value)
+                ole32.CoTaskMemFree(p_path)
+                res.mkdir(parents=True, exist_ok=True)
+                return res
+        except Exception:
+            pass
+    dl = Path.home() / "Downloads"
+    dl.mkdir(parents=True, exist_ok=True)
+    return dl
+
+
+def _release_app_mutex_if_held() -> None:
+    """Release AuraMusicSingleInstanceMutex before launching Inno Setup so Setup never blocks on 'app is running'."""
+    try:
+        mod = sys.modules.get("app.desktop_app") or sys.modules.get("__main__")
+        rel = getattr(mod, "release_single_instance_mutex", None)
+        if callable(rel):
+            rel()
+    except Exception:
+        pass
+
+
+def _launch_installer_interactive(exe_file: Path) -> bool:
+    """Launch Windows installer .exe interactively (normal Next -> Next -> Install wizard, UAC-aware)."""
+    _release_app_mutex_if_held()
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            # ShellExecuteW('open', ..., SW_SHOWNORMAL=1) respects UAC manifest & opens visible wizard!
+            rc = ctypes.windll.shell32.ShellExecuteW(
+                None,
+                "open",
+                str(exe_file),
+                None,
+                str(exe_file.parent),
+                1,
+            )
+            if int(rc) > 32:
+                return True
+        except Exception:
+            pass
+        try:
+            os.startfile(str(exe_file))
+            return True
+        except Exception:
+            pass
+    try:
+        subprocess.Popen([str(exe_file)], cwd=str(exe_file.parent), close_fds=True)
+        return True
+    except Exception:
+        return False
 
 
 class AppUpdater:
@@ -39,7 +119,7 @@ class AppUpdater:
             "release_notes": "",
             "is_frozen": IS_FROZEN,
             "is_portable": IS_PORTABLE,
-            "can_auto_install": bool(IS_FROZEN and not IS_PORTABLE),
+            "can_auto_install": True,
             "downloaded_path": "",
             "error": "",
             "checked_at": 0.0,
@@ -124,7 +204,7 @@ class AppUpdater:
                     "download_url": dl_url,
                     "release_url": str(data.get("html_url") or RELEASES_PAGE_URL),
                     "release_notes": str(data.get("body") or "").strip()[:1200],
-                    "can_auto_install": bool(IS_FROZEN and not IS_PORTABLE and setup_asset),
+                    "can_auto_install": bool(setup_asset),
                     "error": "",
                     "checked_at": time.time(),
                 }
@@ -147,6 +227,26 @@ class AppUpdater:
         if self.state["status"] in ("downloading", "installing"):
             return self.get_status()
 
+        # Fast-path: if the installer for this version is already downloaded in Downloads, launch it directly!
+        existing_path_str = str(self.state.get("downloaded_path") or "").strip()
+        if existing_path_str and self.state.get("status") == "downloaded_portable":
+            existing_file = Path(existing_path_str)
+            if existing_file.is_file() and existing_file.name.lower().endswith(".exe") and existing_file.stat().st_size >= 10_000_000:
+                if _launch_installer_interactive(existing_file):
+                    latest_ver = self.state.get("latest_version") or ""
+                    self.state.update(
+                        {
+                            "status": "installing" if (IS_FROZEN and not IS_PORTABLE) else "downloaded_portable",
+                            "progress": 100.0,
+                            "stage": f"Installer-ul v{latest_ver} a pornit din Downloads! Urmează pașii Next → Install.",
+                            "error": "",
+                        }
+                    )
+                    self._emit()
+                    if IS_FROZEN and not IS_PORTABLE:
+                        asyncio.create_task(self._close_installed_app_soon())
+                    return self.get_status()
+
         if not self.state.get("download_url") or not self.state.get("has_update"):
             await self.check_for_updates()
             if not self.state.get("has_update"):
@@ -162,8 +262,37 @@ class AppUpdater:
             self._emit()
             return self.get_status()
 
+        self.state.update(
+            {
+                "status": "downloading",
+                "stage": f"Se pregătește descărcarea în Downloads (v{self.state['latest_version']})...",
+                "progress": 1.0,
+                "error": "",
+            }
+        )
+        self._emit()
         asyncio.create_task(self._download_and_apply())
         return self.get_status()
+
+    async def _close_installed_app_soon(self) -> None:
+        """Close installed desktop app cleanly after launching installer so files aren't locked during setup."""
+        await asyncio.sleep(0.85)
+        import threading
+
+        def _close_windows() -> None:
+            try:
+                import webview
+                for w in list(getattr(webview, "windows", []) or []):
+                    try:
+                        w.destroy()
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        threading.Thread(target=_close_windows, daemon=True).start()
+        await asyncio.sleep(0.35)
+        os._exit(0)
 
     async def _download_and_apply(self) -> None:
         async with self._lock:
@@ -182,16 +311,14 @@ class AppUpdater:
             self._emit()
 
             try:
-                if IS_PORTABLE or not IS_FROZEN:
-                    dest_dir = Path.home() / "Downloads"
-                    dest_dir.mkdir(parents=True, exist_ok=True)
-                    stem = Path(asset_name).stem
-                    suf = Path(asset_name).suffix or ".exe"
+                # Always save update installer directly in the user's PC Downloads folder
+                dest_dir = _get_windows_downloads_dir()
+                stem = Path(asset_name).stem
+                suf = Path(asset_name).suffix or ".exe"
+                if latest_ver and latest_ver.lower() not in stem.lower():
                     dest_file = dest_dir / f"{stem}-v{latest_ver}{suf}"
                 else:
-                    dest_dir = Path(tempfile.gettempdir()) / "AuraMusicUpdate"
-                    dest_dir.mkdir(parents=True, exist_ok=True)
-                    dest_file = dest_dir / asset_name
+                    dest_file = dest_dir / f"{stem}{suf}"
 
                 part_file = dest_file.with_suffix(dest_file.suffix + ".part")
                 headers = {"User-Agent": f"AuraMusic/{APP_VERSION}"}
@@ -212,7 +339,7 @@ class AppUpdater:
                                     mb_done = round(done / (1024 * 1024), 1)
                                     mb_tot = round(total / (1024 * 1024), 1) if total > 0 else self.state["asset_size_mb"]
                                     self.state["progress"] = min(99.0, pct)
-                                    self.state["stage"] = f"Se descarcă v{latest_ver}: {mb_done} / {mb_tot} MB ({int(pct)}%)"
+                                    self.state["stage"] = f"Se descarcă în Downloads (v{latest_ver}): {mb_done} / {mb_tot} MB ({int(pct)}%)"
                                     self._emit()
                                     last_emit = now
 
@@ -223,10 +350,16 @@ class AppUpdater:
                     part_file.unlink(missing_ok=True)
                     raise RuntimeError("Fișierul descărcat este invalid sau corupt.")
 
-                part_file.replace(dest_file)
+                try:
+                    part_file.replace(dest_file)
+                except PermissionError:
+                    # If an older copy with the exact same name is still open in Downloads, save alongside it
+                    alt_file = dest_file.with_name(f"{dest_file.stem}-{int(time.time())}{dest_file.suffix}")
+                    part_file.replace(alt_file)
+                    dest_file = alt_file
 
-                # Portable or dev mode: reveal downloaded package in Explorer
-                if not IS_FROZEN or IS_PORTABLE or not dest_file.name.lower().endswith(".exe"):
+                # Non-.exe portable archive: reveal in Downloads via Explorer
+                if not dest_file.name.lower().endswith(".exe"):
                     self.state.update(
                         {
                             "status": "downloaded_portable",
@@ -240,118 +373,28 @@ class AppUpdater:
                         subprocess.Popen(["explorer.exe", f"/select,{str(dest_file)}"])
                     return
 
-                # Installed Windows .exe mode: hand off cleanly to an elevation-aware PowerShell updater in %TEMP%
-                exe_path = Path(sys.executable).resolve()
-                install_dir = exe_path.parent
-                pid = os.getpid()
-                ps1_path = dest_dir / "apply_update.ps1"
-                log_path = dest_dir / "update.log"
-
-                # Detect whether the installation folder requires Administrator (e.g. C:\Program Files\Aura Music)
-                needs_admin = False
-                try:
-                    probe = install_dir / f".aura_write_probe_{pid}"
-                    probe.write_text("ok", encoding="utf-8")
-                    probe.unlink(missing_ok=True)
-                except Exception:
-                    needs_admin = True
-
-                def _ps_esc(s: str) -> str:
-                    return s.replace("'", "''")
-
-                scope_flag = "/ALLUSERS" if needs_admin else "/CURRENTUSER"
-                start_line = (
-                    "$proc = Start-Process -FilePath $setupExe -ArgumentList $setupArgs -Verb RunAs -WorkingDirectory $env:TEMP -PassThru\n"
-                    if needs_admin
-                    else "$proc = Start-Process -FilePath $setupExe -ArgumentList $setupArgs -WorkingDirectory $env:TEMP -PassThru\n"
-                )
-
-                ps1_content = (
-                    "$ErrorActionPreference = 'Continue'\n"
-                    f"$log = '{_ps_esc(str(log_path))}'\n"
-                    "function Log($m) { Add-Content -Path $log -Value \"$(Get-Date -Format 'HH:mm:ss') $m\" -ErrorAction SilentlyContinue }\n"
-                    f"Log 'Updater started (needs_admin={needs_admin})'\n"
-                    f"$targetPid = {pid}\n"
-                    f"$setupExe = '{_ps_esc(str(dest_file))}'\n"
-                    f"$installDir = '{_ps_esc(str(install_dir))}'\n"
-                    f"$appExe = '{_ps_esc(str(exe_path))}'\n"
-                    "Wait-Process -Id $targetPid -Timeout 15 -ErrorAction SilentlyContinue\n"
-                    "Start-Sleep -Milliseconds 1800\n"
-                    "Get-Process -Name 'Aura Music', 'Aura Studio' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
-                    "Start-Sleep -Milliseconds 800\n"
-                    f"$setupArgs = @('{scope_flag}', '/SILENT', '/NORESTART', '/SP-', '/CLOSEAPPLICATIONS', \"/DIR=`\"$installDir`\"\")\n"
-                    "Log \"Launching installer: $setupExe $($setupArgs -join ' ')\"\n"
-                    "try {\n"
-                    f"  {start_line}"
-                    "  if ($proc) {\n"
-                    "    $proc.WaitForExit()\n"
-                    "    Log \"Installer exited with code $($proc.ExitCode)\"\n"
-                    "  }\n"
-                    "} catch {\n"
-                    "  Log \"Installer launch failed: $($_.Exception.Message)\"\n"
-                    "}\n"
-                    "Start-Sleep -Milliseconds 2200\n"
-                    "$running = Get-Process -Name 'Aura Music' -ErrorAction SilentlyContinue\n"
-                    "if (-not $running -and (Test-Path $appExe)) {\n"
-                    "  Log 'Relaunching Aura Music.exe'\n"
-                    "  Start-Process -FilePath $appExe -WorkingDirectory $installDir\n"
-                    "}\n"
-                    "Remove-Item -Path $setupExe -Force -ErrorAction SilentlyContinue\n"
-                )
-                ps1_path.write_text(ps1_content, encoding="utf-8")
+                # Interactive .exe installer (NO /SILENT!): launch normally so user clicks Next -> Next -> Install
+                launched = _launch_installer_interactive(dest_file)
+                if not launched:
+                    if os.name == "nt":
+                        subprocess.Popen(["explorer.exe", f"/select,{str(dest_file)}"])
+                    raise RuntimeError(
+                        f"Installer-ul a fost salvat în {dest_file}, dar nu a putut fi pornit automat. Deschide-l manual din Downloads."
+                    )
 
                 self.state.update(
                     {
-                        "status": "installing",
+                        "status": "installing" if (IS_FROZEN and not IS_PORTABLE) else "downloaded_portable",
                         "progress": 100.0,
                         "downloaded_path": str(dest_file),
-                        "stage": (
-                            f"Se deschide installer-ul v{latest_ver} (acceptă cererea Administrator)..."
-                            if needs_admin
-                            else f"Se instalează v{latest_ver}... aplicația va reporni automat."
-                        ),
+                        "stage": f"Installer-ul v{latest_ver} a pornit din Downloads! Urmează pașii Next → Install.",
                     }
                 )
                 self._emit()
-                await asyncio.sleep(0.85)
 
-                flags = (
-                    getattr(subprocess, "DETACHED_PROCESS", 0)
-                    | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                )
-                subprocess.Popen(
-                    [
-                        "powershell.exe",
-                        "-NoProfile",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-WindowStyle",
-                        "Hidden",
-                        "-File",
-                        str(ps1_path),
-                    ],
-                    cwd=str(dest_dir),
-                    creationflags=flags,
-                    close_fds=True,
-                )
-                await asyncio.sleep(0.35)
-                # Non-blocking graceful window close so pywebview never deadlocks before exit
-                import threading
-
-                def _close_windows() -> None:
-                    try:
-                        import webview
-                        for w in list(getattr(webview, "windows", []) or []):
-                            try:
-                                w.destroy()
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-
-                threading.Thread(target=_close_windows, daemon=True).start()
-                await asyncio.sleep(0.45)
-                os._exit(0)
+                # Close installed desktop app cleanly after launching installer so files aren't locked during setup
+                if IS_FROZEN and not IS_PORTABLE:
+                    await self._close_installed_app_soon()
             except Exception as exc:
                 self.state.update(
                     {

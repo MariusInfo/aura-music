@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .achievements_engine import achievements_engine
+from .boot_splash import boot_splash
 from .database import DEFAULT_GUEST_UID, aura_db
 from .audio_fx import (
     FFPROBE_EXE,
@@ -67,6 +68,7 @@ from .stem_engine import (
     unload_stem_models,
 )
 from .spotify_oauth import spotify_session
+from .spotify_parity_api import router as spotify_parity_router
 from .spotify_stats_engine import spotify_stats_engine
 from .taskbar_media import taskbar_media
 from .updater import updater
@@ -84,6 +86,8 @@ VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
 MEDIA_EXTS = AUDIO_EXTS | VIDEO_EXTS
 
 _COVER_MEM_CACHE: dict[str, bytes] = {}
+_PROXY_IMG_CACHE: dict[str, tuple[bytes, str]] = {}
+_PROXY_IMG_CACHE_MAX = 180
 _IMAGE_PROXY_CLIENT: Optional[httpx.AsyncClient] = None
 
 
@@ -94,7 +98,7 @@ def _get_image_proxy_client() -> httpx.AsyncClient:
             headers=HEADERS,
             follow_redirects=True,
             timeout=10.0,
-            limits=httpx.Limits(max_connections=12, max_keepalive_connections=6),
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
         )
     return _IMAGE_PROXY_CLIENT
 
@@ -182,6 +186,8 @@ async def lifespan(app: FastAPI):
         if tmp_dir.exists():
             shutil.rmtree(tmp_dir, ignore_errors=True)
         tmp_dir.mkdir(parents=True, exist_ok=True)
+    # Kick off immediate background Spotify Live cache warm-up so Spotify tab is 100% ready before user clicks!
+    asyncio.create_task(spotify_session.preload_boot_cache(boot_splash.set_progress))
     yield
     global _IMAGE_PROXY_CLIENT
     if _IMAGE_PROXY_CLIENT is not None and not _IMAGE_PROXY_CLIENT.is_closed:
@@ -192,6 +198,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Aura Music", lifespan=lifespan)
+app.include_router(spotify_parity_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -214,7 +221,16 @@ async def allow_private_network_cors(request: Request, call_next):
         )
     response = await call_next(request)
     response.headers["Access-Control-Allow-Private-Network"] = "true"
-    if request.url.path in ("/", "/index.html", "/styles.css", "/fullscreen_now.css", "/app.js", "/spotify_live.js", "/spotify_wrapped.js", "/fullscreen_now.js", "/web_engine.js"):
+    if (
+        request.url.path in (
+            "/", "/index.html", "/miniplayer.html", "/styles.css", "/fullscreen_now.css", "/spotify_parity.css",
+            "/app.js", "/spotify_live.js", "/spotify_wrapped.js", "/fullscreen_now.js", "/web_engine.js",
+            "/spotify_context_menu.js", "/spotify_lyrics_view.js", "/spotify_miniplayer.js",
+            "/audio_pro_engine.js", "/spotify_jam.js", "/firebase_config.js",
+            "/firebase_cloud.js", "/firebase_social_service.js",
+        )
+        or request.url.path.startswith("/wrapped/")
+    ):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
@@ -400,6 +416,23 @@ async def api_app_install_update() -> dict[str, Any]:
     return await updater.start_install()
 
 
+class BootProgressRequest(BaseModel):
+    pct: float = 0.0
+    status: str = ""
+
+
+@app.post("/api/app/boot-progress")
+async def api_app_boot_progress(req: BootProgressRequest) -> dict[str, Any]:
+    boot_splash.set_progress(req.pct, req.status or None)
+    return {"ok": True}
+
+
+@app.post("/api/app/boot-ready")
+async def api_app_boot_ready() -> dict[str, Any]:
+    boot_splash.complete_and_reveal()
+    return {"ok": True}
+
+
 @app.post("/api/app/playback-state")
 async def api_app_playback_state(req: PlaybackStateRequest) -> dict[str, Any]:
     taskbar_media.set_playing(req.playing)
@@ -466,6 +499,7 @@ class TrimRamRequest(BaseModel):
 @app.post("/api/system/trim-ram")
 async def api_system_trim_ram(req: Optional[TrimRamRequest] = Body(default=None)) -> dict[str, Any]:
     _COVER_MEM_CACHE.clear()
+    _PROXY_IMG_CACHE.clear()
     unload_stem_models()
     gc.collect()
     if req is not None and req.low_memory is not None:
@@ -580,9 +614,15 @@ async def api_spotify_home() -> dict[str, Any]:
 
 
 @app.get("/api/spotify/playlists")
-async def api_spotify_playlists() -> dict[str, Any]:
+async def api_spotify_playlists(fresh: bool = Query(False)) -> dict[str, Any]:
     try:
-        return {"playlists": await spotify_session.get_playlists()}
+        pls = await spotify_session.get_cached_or_fetch(
+            "playlists",
+            lambda: spotify_session.get_playlists(limit=50),
+            ttl=120.0,
+            fresh=fresh,
+        )
+        return {"playlists": pls}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -856,6 +896,43 @@ async def api_spotify_stats_wrapped(
     st = spotify_session.get_public_status()
     wrapped["user"] = st.get("user")
     return wrapped
+
+
+@app.get("/api/spotify/wrapped/dataset")
+async def api_spotify_wrapped_dataset(
+    time_range: str = Query("short_term"),
+    force_sync: bool = Query(False),
+) -> dict[str, Any]:
+    """Return the complete 50-track / 50-artist / 50-recently-played dataset for Dynamic Procedural Wrapped."""
+    try:
+        return await spotify_stats_engine.get_dynamic_wrapped_dataset(
+            spotify_session,
+            time_range=time_range,
+            force=force_sync,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+class SaveWrappedPlaylistRequest(BaseModel):
+    name: str = "Aura Music Wrapped"
+    description: str = "Generat cu Aura Music Dynamic Wrapped Engine"
+    uris: list[str] = []
+    public: bool = False
+
+
+@app.post("/api/spotify/wrapped/save-playlist")
+async def api_spotify_wrapped_save_playlist(req: SaveWrappedPlaylistRequest) -> dict[str, Any]:
+    """Create a Spotify playlist from the user's Wrapped top tracks."""
+    try:
+        return await spotify_session.create_wrapped_playlist(
+            name=req.name,
+            description=req.description,
+            track_uris=req.uris,
+            public=req.public,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 _WRAPPED_PREVIEW_CACHE: dict[str, tuple[float, str, str]] = {}
@@ -1608,14 +1685,34 @@ async def api_proxy_image(url: str = Query(...)):
             return await api_local_cover(unquote(q))
     if not url.startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="URL invalid")
+    # Automatically upgrade any legacy cached 60px/64px Spotify thumbnails to crisp 300px/640px
+    fetch_url = url
+    if "mosaic.scdn.co/60/" in fetch_url:
+        fetch_url = fetch_url.replace("mosaic.scdn.co/60/", "mosaic.scdn.co/300/")
+    elif "i.scdn.co/image/ab67616d00004851" in fetch_url:
+        fetch_url = fetch_url.replace("ab67616d00004851", "ab67616d0000b273")
+    cached = _PROXY_IMG_CACHE.get(fetch_url)
+    if cached is not None:
+        return Response(
+            content=cached[0],
+            media_type=cached[1],
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
     try:
         client = _get_image_proxy_client()
-        resp = await client.get(url)
+        resp = await client.get(fetch_url)
+        if resp.status_code != 200 and fetch_url != url:
+            resp = await client.get(url)
         if resp.status_code != 200:
             raise HTTPException(status_code=404, detail="Imagine indisponibilă")
         ctype = resp.headers.get("content-type", "image/jpeg")
+        data = resp.content
+        if len(data) <= 450_000:
+            if len(_PROXY_IMG_CACHE) >= _PROXY_IMG_CACHE_MAX:
+                _PROXY_IMG_CACHE.pop(next(iter(_PROXY_IMG_CACHE)), None)
+            _PROXY_IMG_CACHE[fetch_url] = (data, ctype)
         return Response(
-            content=resp.content,
+            content=data,
             media_type=ctype,
             headers={"Cache-Control": "public, max-age=86400"},
         )
@@ -2221,6 +2318,7 @@ class FirebaseConfigRequest(BaseModel):
     messagingSenderId: str = ""
     appId: str = ""
     measurementId: str = ""
+    databaseURL: str = ""
     clear: bool = False
 
 
@@ -2415,6 +2513,8 @@ async def api_db_save_firebase_config(req: FirebaseConfigRequest) -> dict[str, A
     }
     if req.measurementId.strip():
         cfg["measurementId"] = req.measurementId.strip()
+    if req.databaseURL.strip():
+        cfg["databaseURL"] = req.databaseURL.strip()
     if not cfg["apiKey"] or not cfg["projectId"] or not cfg["appId"]:
         raise HTTPException(
             status_code=400,
@@ -2713,6 +2813,7 @@ async def websocket_endpoint(ws: WebSocket):
                 "stem_update",
                 "app_update",
                 "media_command",
+                "miniplayer_cmd",
                 "window_state",
                 "achievements_update",
             ):
@@ -2746,6 +2847,14 @@ async def websocket_spectrum_endpoint(ws: WebSocket):
         pass
     finally:
         wasapi_spectrum.release()
+
+
+@app.websocket("/ws/jam")
+async def websocket_jam_endpoint(ws: WebSocket):
+    """Built-in local Jam (Listening Party) & Friend Activity WebSocket hub."""
+    from .jam_ws import local_jam_hub
+
+    await local_jam_hub.handle_ws(ws)
 
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)

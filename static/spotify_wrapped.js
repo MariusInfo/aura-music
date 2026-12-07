@@ -466,10 +466,13 @@
           <div class="spw-wr-ctas">
             <button type="button" class="spw-launch-stories-btn" id="btnSpwStartStories">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-              <span>Pornește Wrapped Stories (8 Slide-uri)</span>
+              <span>Pornește Dynamic Wrapped (22–26 Slide-uri)</span>
+            </button>
+            <button type="button" class="spw-poster-cta" id="btnSpwRemixQuick">
+              <span>🎲 Alt Vibe (Remix)</span>
             </button>
             <button type="button" class="spw-poster-cta" id="btnSpwPosterQuick">
-              <span>📷 Descarcă Poster Wrapped (PNG)</span>
+              <span>📷 Poster PNG</span>
             </button>
           </div>
         </div>
@@ -567,6 +570,12 @@
       el("btnSpwStartStories").onclick = () => {
         if (window.AuraFX) window.AuraFX.magic(el("btnSpwStartStories"), "#1ed760");
         openWrappedStories();
+      };
+    }
+    if (el("btnSpwRemixQuick")) {
+      el("btnSpwRemixQuick").onclick = () => {
+        if (window.AuraFX) window.AuraFX.magic(el("btnSpwRemixQuick"), "#ec4899");
+        openWrappedStories({ skipLaunch: false });
       };
     }
     if (el("btnSpwPosterQuick")) {
@@ -1108,7 +1117,13 @@
     requestAnimationFrame(tick);
   }
 
-  async function openWrappedStories() {
+  async function openWrappedStories(opts = {}) {
+    if (window.AuraDynamicWrapped && typeof window.AuraDynamicWrapped.open === "function") {
+      return window.AuraDynamicWrapped.open({
+        legacyWrapped: st.wrappedData,
+        ...(opts || {}),
+      });
+    }
     if (!st.wrappedData) return;
     const modal = el("spWrappedStoryModal");
     if (!modal) return;

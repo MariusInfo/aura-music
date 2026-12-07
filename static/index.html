@@ -7,11 +7,51 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Fraunces:opsz,wght@9..144,700;9..144,900&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&family=Orbitron:wght@700;900&family=Playfair+Display:wght@700;900&family=Space+Grotesk:wght@500;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css?v=3.8.5" />
+  <link rel="stylesheet" href="./spotify_parity.css?v=4.1.0" />
   <link rel="stylesheet" href="./fullscreen_now.css?v=3.9.0" />
+  <link rel="stylesheet" href="./wrapped/wrapped.css?v=5.0.0" />
 </head>
 <body class="is-frameless-desktop">
+  <!-- Instant EAC/Fortnite-style Boot Splash Overlay (covers browser / F5 reload while Spotify Live preloads) -->
+  <div id="auraWebBootSplash" class="aura-boot-splash" role="status" aria-live="polite" style="position:fixed;inset:0;z-index:99999;display:grid;place-items:center;background:#07090f;">
+    <div class="aura-boot-card">
+      <div class="aura-boot-top">
+        <span class="aura-boot-pill emerald"><i class="aura-boot-dot"></i>AURA ENGINE</span>
+        <span class="aura-boot-pill muted">LOSSLESS 24-BIT • LIVE</span>
+      </div>
+      <div class="aura-boot-hero">
+        <div class="aura-boot-orb" aria-hidden="true">
+          <span class="aura-boot-eq b1"></span>
+          <span class="aura-boot-eq b2"></span>
+          <span class="aura-boot-eq b3"></span>
+          <span class="aura-boot-eq b4"></span>
+        </div>
+        <div class="aura-boot-brand">
+          <div class="aura-boot-title">AURA MUSIC</div>
+          <div class="aura-boot-sub">Spotify Live • Lossless 24-bit • Studio DSP</div>
+          <div class="aura-boot-chips">
+            <span class="ab-chip green">SPOTIFY PRELOAD</span>
+            <span class="ab-chip cyan">ECO RAM READY</span>
+          </div>
+        </div>
+      </div>
+      <div class="aura-boot-footer">
+        <div class="aura-boot-meta">
+          <span id="auraBootStatus">Se pre-încarcă Spotify Live &amp; modulele Aura...</span>
+          <strong id="auraBootPct" class="tnum">72%</strong>
+        </div>
+        <div class="aura-boot-track">
+          <div id="auraBootBarFill" class="aura-boot-fill" style="width:72%"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    setTimeout(function(){var s=document.getElementById("auraWebBootSplash");if(s&&!s.hidden){s.hidden=true;}},8500);
+  </script>
+
   <canvas id="auroraCanvas"></canvas>
   <canvas id="fxCanvas"></canvas>
 
@@ -1426,9 +1466,25 @@
 
               <div class="sp-pl-divider">
                 <span>PLAYLIST-URILE TALE</span>
-                <button type="button" class="tb-icon-btn" id="btnSpRefreshLib" title="Sincronizează playlist-urile">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-                </button>
+                <div class="sp-pl-div-actions">
+                  <button type="button" class="tb-icon-btn" id="btnSpLibCreate" title="Creează playlist nou sau folder local">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  </button>
+                  <button type="button" class="tb-icon-btn" id="btnSpRefreshLib" title="Sincronizează biblioteca">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="sp-lib-tabs" id="spSidebarTabs">
+                <button type="button" class="sp-lib-tab active" data-libtab="playlists">Playlist-uri</button>
+                <button type="button" class="sp-lib-tab" data-libtab="artists">Artiști</button>
+                <button type="button" class="sp-lib-tab" data-libtab="albums">Albume</button>
+              </div>
+
+              <div class="sp-lib-search-wrap">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="spSidebarSearch" placeholder="Caută în bibliotecă..." autocomplete="off" />
               </div>
 
               <div class="sp-playlists-scroll custom-scroll" id="spPlaylistsList"></div>
@@ -1436,8 +1492,86 @@
 
             <!-- Main Spotify Stage -->
             <div class="sp-main-pane custom-scroll" id="spMainScroll">
+              <!-- Sticky Spotify Live Navigation Bar (< > History, Breadcrumb, What's New Bell) -->
+              <div class="sp-nav-topbar" id="spNavTopbar">
+                <div class="sp-nav-left">
+                  <button type="button" class="sp-hist-btn" id="btnSpNavBack" title="Înapoi (Alt + ←)" disabled>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  </button>
+                  <button type="button" class="sp-hist-btn" id="btnSpNavForward" title="Înainte (Alt + →)" disabled>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                  </button>
+                  <span class="sp-nav-crumb" id="spNavCrumb">Acasă</span>
+                </div>
+                <div class="sp-nav-right" id="spNavTopbarRight">
+                  <button type="button" class="sp-jam-top-btn" id="btnSpJam" title="Jam (Listening Party) — Ascultă sincronizat cu prietenii">
+                    <span class="sp-jam-dot" id="spJamStatusDot"></span>
+                    <span id="spJamTopLabel">Jam</span>
+                  </button>
+                  <button type="button" class="sp-bell-btn" id="btnSpOpenFriends" title="Friend Activity — Ce ascultă prietenii">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                  </button>
+                  <button type="button" class="sp-bell-btn" id="btnSpWhatsNew" title="Ce e nou — Lansări de la artiștii urmăriți">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                    <span class="sp-bell-dot" id="spWhatsNewDot" hidden></span>
+                  </button>
+                </div>
+              </div>
+
               <div class="sp-free-warn" id="spFreeAccountWarn" hidden>
                 Contul conectat este Spotify Free — redarea directă prin Web Playback SDK cere Spotify Premium, însă poți explora biblioteca și trimite orice melodie sau playlist în Convertor.
+              </div>
+
+              <!-- Authentic Spotify Home Hub (Chips + Quick Grid + Horizontal Carousels) -->
+              <div class="sp-home-rich" id="spHomeRich" hidden>
+                <div class="sp-home-header-row">
+                  <h2 class="sp-home-greeting" id="spHomeGreeting">Bun venit înapoi</h2>
+                  <div class="sp-chip-row" id="spHomeFilterChips">
+                    <button type="button" class="sp-chip active" data-home-filter="all">Toate</button>
+                    <button type="button" class="sp-chip" data-home-filter="music">Muzică</button>
+                    <button type="button" class="sp-chip" data-home-filter="podcasts">Podcast-uri</button>
+                  </div>
+                </div>
+                <div class="sp-quick-grid" id="spHomeQuickGrid"></div>
+                <div id="spHomeCarousels"></div>
+              </div>
+
+              <!-- What's New Feed View -->
+              <div class="sp-whatsnew-pane" id="spWhatsNewPane" hidden>
+                <div class="sp-wn-header">
+                  <div>
+                    <h2>Ce e nou</h2>
+                    <p id="spWhatsNewSub">Cele mai recente albume, single-uri și episoade de la artiștii pe care îi urmărești</p>
+                  </div>
+                  <div class="sp-chip-row" id="spWhatsNewChips">
+                    <button type="button" class="sp-chip active" data-wn-filter="all">Toate</button>
+                    <button type="button" class="sp-chip" data-wn-filter="music">Muzică</button>
+                    <button type="button" class="sp-chip" data-wn-filter="podcasts">Podcast-uri</button>
+                    <button type="button" class="obsidian-pill-btn" id="btnSpWhatsNewRefresh" title="Actualizează lansările">↻ Actualizează</button>
+                  </div>
+                </div>
+                <div class="sp-wn-list" id="spWhatsNewList"></div>
+              </div>
+
+              <!-- Dedicated Full-Stage LRCLIB Synced Lyrics View -->
+              <div class="sp-lyrics-stage" id="spLyricsStagePane" hidden>
+                <div class="sp-lyrics-stage-head">
+                  <div class="sp-lyrics-stage-track">
+                    <img id="spLyricsStageCover" src="" alt="" />
+                    <div style="min-width:0">
+                      <div id="spLyricsStageTitle" style="font-size:15px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Versuri Sincronizate</div>
+                      <div id="spLyricsStageArtist" style="font-size:12px;color:var(--txt-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span id="spLyricsStageSource" class="mono-muted" style="color:#6ee7b7">LRCLIB</span>
+                    <button type="button" class="obsidian-pill-btn" id="btnSpLyricsStageClose">✕ Închide versuri</button>
+                  </div>
+                </div>
+                <div class="sp-lyrics-stage-scroll custom-scroll" id="spLyricsStageScroll">
+                  <div class="empty-box">Pornește o melodie pentru versuri sincronizate.</div>
+                </div>
+                <button type="button" class="sp-lrc-resume-pill" id="btnSpLyricsResumeScroll" hidden>↻ Revenire la versul activ</button>
               </div>
 
               <form class="sp-search-bar" id="spSearchForm" hidden>
@@ -1462,6 +1596,16 @@
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                       <span>Redă Tot</span>
                     </button>
+                    <button type="button" class="obsidian-pill-btn" id="btnSpHeroShuffle" hidden title="Redare aleatorie (Shuffle)">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+                      <span>Shuffle</span>
+                    </button>
+                    <button type="button" class="obsidian-pill-btn sp-hero-follow-btn" id="btnSpHeroFollow" hidden>Follow</button>
+                    <button type="button" class="obsidian-pill-btn sp-hero-save-btn" id="btnSpHeroSaveAlbum" hidden>Salvează în bibliotecă</button>
+                    <button type="button" class="obsidian-pill-btn" id="btnSpHeroRadio" hidden title="Pornește Radio pe baza acestui artist">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+                      <span>Start Radio</span>
+                    </button>
                     <button type="button" class="obsidian-pill-btn strong" id="btnSpDjMix" title="Mod DJ Mix: BPM, Camelot Key &amp; Tranziții Auto">
                       <svg class="ico-emerald" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
                       <span>Mix</span>
@@ -1471,6 +1615,15 @@
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
                       <span>Descarcă în Convertor</span>
                     </button>
+                    <button type="button" class="obsidian-pill-btn" id="btnSpEditPlaylist" hidden title="Editează titlu, descriere, copertă sau șterge playlist">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                      <span>Editează</span>
+                    </button>
+                    <span class="sp-sel-pill" id="spSelectionPill" hidden>
+                      <span id="spSelectionCount">0 selectate</span>
+                      <button type="button" id="btnSpSelectionMenu" title="Acțiuni pe selecție">Acțiuni ▾</button>
+                      <button type="button" id="btnSpSelectionClear" title="Deselectează (Esc)">✕</button>
+                    </span>
                     <button type="button" class="obsidian-pill-btn hide-md" id="btnSpEcoMode" hidden>Eco RAM</button>
 
                     <div class="sp-inline-filter">
@@ -1485,7 +1638,9 @@
                 <div class="seg-mini-tabs" id="spCardsFilterTabs">
                   <button type="button" class="smt-btn active" data-spcf="all">Toate</button>
                   <button type="button" class="smt-btn" data-spcf="artists" id="spTabCardArtists">Artiști</button>
-                  <button type="button" class="smt-btn" data-spcf="albums">Albume &amp; Single-uri</button>
+                  <button type="button" class="smt-btn" data-spcf="albums" id="spTabCardAlbums">Albume &amp; Single-uri</button>
+                  <button type="button" class="smt-btn" data-spcf="singles" id="spTabCardSingles" hidden>Single-uri &amp; EP</button>
+                  <button type="button" class="smt-btn" data-spcf="appears_on" id="spTabCardAppears" hidden>Apariții</button>
                   <button type="button" class="smt-btn" data-spcf="playlists">Playlist-uri</button>
                 </div>
                 <button type="button" class="obsidian-sec-btn emerald-outline" id="btnSpMorePlaylists">
@@ -1495,13 +1650,19 @@
 
               <div class="sp-search-cards" id="spSearchCards" hidden></div>
 
+              <div class="sp-section-subhead-bar" id="spTableSectionHead" hidden>
+                <h3 id="spTableSectionTitle">Populare</h3>
+                <button type="button" class="obsidian-pill-btn" id="btnSpToggleTopTracks" hidden>Vezi toate piesele</button>
+              </div>
+
               <!-- High-Contrast Tracklist Table -->
               <div class="obsidian-table-card" id="spTrackTableCard">
-                <div class="sp-table-header">
-                  <div class="center">#</div>
-                  <div>Titlu</div>
-                  <div class="hide-sm">Album</div>
-                  <div class="right">Acțiuni • Durată</div>
+                <div class="sp-table-header" id="spTableHeader">
+                  <div class="center" data-sort-col="index">#</div>
+                  <div data-sort-col="title">Titlu</div>
+                  <div class="hide-sm" data-sort-col="album">Album</div>
+                  <div class="hide-md sp-col-added" id="spColHeaderAdded" data-sort-col="added_at" hidden>Data adăugării</div>
+                  <div class="right" data-sort-col="duration">Acțiuni • Durată</div>
                 </div>
                 <div class="sp-tracks-scroll" id="spTracksContainer">
                   <div class="empty-box">Se încarcă biblioteca ta Spotify...</div>
@@ -1510,6 +1671,15 @@
 
               <div class="sp-load-more-row" id="spLoadMoreRow" hidden>
                 <button type="button" class="obsidian-sec-btn" id="btnSpLoadMoreLiked">Încarcă mai multe melodii apreciate</button>
+              </div>
+
+              <!-- Album Copyrights / Label Footer -->
+              <div class="sp-album-footer-meta" id="spAlbumFooterWrap" hidden></div>
+
+              <!-- Artist "Fans Also Like" Section -->
+              <div class="sp-artist-related-section" id="spArtistRelatedWrap" hidden>
+                <h2>Fani ai acestui artist ascultă și</h2>
+                <div class="sp-carousel-row" id="spArtistRelatedRow"></div>
               </div>
 
               <!-- =========================================================== -->
@@ -1553,23 +1723,95 @@
               </div>
             </div>
 
-            <!-- Collapsible Right Drawer: Live Karaoke Lyrics & Spotify Queue -->
+            <!-- Collapsible Right Drawer: Now Playing View, Live Karaoke Lyrics & Spotify Queue -->
             <aside class="sp-side-drawer" id="spSideDrawer" hidden>
               <div class="sp-drawer-head">
                 <div class="mp-mode-tabs">
+                  <button type="button" class="mp-tab" id="btnSpDrawerNow">Acum</button>
                   <button type="button" class="mp-tab active" id="btnSpDrawerLyrics">Versuri</button>
                   <button type="button" class="mp-tab" id="btnSpDrawerQueue">Coadă</button>
+                  <button type="button" class="mp-tab" id="btnSpDrawerFriends">Prieteni</button>
                 </div>
                 <button type="button" class="tb-icon-btn" id="btnSpCloseDrawer" title="Închide panoul">✕</button>
               </div>
 
+              <!-- 3.1 Now Playing View Pane -->
+              <div class="sp-drawer-body custom-scroll" id="spDrawerNowPane" hidden>
+                <div class="sp-np-view">
+                  <div class="sp-np-cover-wrap" id="spNpCoverWrap">
+                    <img id="spNpCover" src="" alt="" />
+                  </div>
+                  <div class="sp-np-track-head">
+                    <div class="sp-np-track-meta">
+                      <div class="sp-np-title" id="spNpTitle">Nimic în redare</div>
+                      <div class="sp-np-artist" id="spNpArtist">Spotify Live</div>
+                    </div>
+                    <div class="sp-np-actions">
+                      <button type="button" class="tb-icon-btn sp-now-like-btn" id="btnSpNpLike" title="Apreciază">♡</button>
+                      <button type="button" class="tb-icon-btn" id="btnSpNpCopyLink" title="Copiază link Spotify">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- About Artist Card -->
+                  <div class="sp-np-card" id="spNpAboutArtistCard" hidden>
+                    <div class="sp-np-artist-banner" id="spNpArtistBanner">
+                      <span class="sp-np-artist-tag">Despre artist</span>
+                      <img id="spNpArtistImg" src="" alt="" />
+                    </div>
+                    <div class="sp-np-card-body">
+                      <div class="sp-np-artist-row">
+                        <span class="sp-np-artist-name" id="spNpArtistName">Artist</span>
+                        <button type="button" class="obsidian-pill-btn sp-hero-follow-btn" id="btnSpNpFollow" style="height:26px;padding:0 12px;font-size:11px">Follow</button>
+                      </div>
+                      <div class="sp-np-artist-stats" id="spNpArtistStats"></div>
+                    </div>
+                  </div>
+
+                  <!-- Track Credits Card -->
+                  <div class="sp-np-card">
+                    <div class="sp-np-card-head">
+                      <span>Credite piesă</span>
+                    </div>
+                    <div class="sp-np-card-body" id="spNpCreditsBody">
+                      <div style="font-size:11.5px;color:var(--txt-muted)">Pornește o piesă pentru credite.</div>
+                    </div>
+                  </div>
+
+                  <!-- Next in Queue Preview Card -->
+                  <div class="sp-np-card">
+                    <div class="sp-np-card-head">
+                      <span>Urmează în coadă</span>
+                      <button type="button" class="mini-btn ghost" id="btnSpNpOpenQueue" style="font-size:10.5px;padding:2px 8px">Deschide coada</button>
+                    </div>
+                    <div class="sp-np-card-body" id="spNpNextQueueBody">
+                      <div style="font-size:11.5px;color:var(--txt-muted)">Coada este goală.</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="sp-drawer-body custom-scroll" id="spDrawerLyricsPane">
+                <div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+                  <button type="button" class="mini-btn ghost" id="btnSpExpandLyricsStage" title="Deschide versurile pe tot ecranul">↗ Versuri mari (LRCLIB)</button>
+                </div>
                 <div class="mp-karaoke-box" id="spLyricsContainer">
                   <div class="mp-lyrics-empty">Pornește o melodie pe Spotify pentru versuri sincronizate live.</div>
                 </div>
               </div>
 
               <div class="sp-drawer-body custom-scroll" id="spDrawerQueuePane" hidden>
+                <div class="sp-autoplay-bar">
+                  <div>
+                    <strong>Autoplay Radio</strong>
+                    <small>Adaugă automat piese similare când se termină coada</small>
+                  </div>
+                  <label class="sw-item" style="margin:0;padding:0;background:none;border:none">
+                    <input type="checkbox" id="spQueueAutoplayToggle" checked />
+                    <span class="sw-slider"></span>
+                  </label>
+                </div>
                 <div class="sp-queue-toolbar" style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px 10px;border-bottom:1px solid var(--border-hairline);margin-bottom:8px;">
                   <span id="spQueueCountLbl" class="mono-muted">URMEAZĂ ÎN COADĂ</span>
                   <button type="button" class="mini-btn ghost" id="btnSpQueueRefresh" title="Reîmprospătează coada Spotify">↻ Refresh</button>
@@ -1577,6 +1819,15 @@
                 <div class="sp-queue-list" id="spQueueList">
                   <div class="empty-box">Coada de redare este goală.</div>
                 </div>
+              </div>
+
+              <!-- 5.2 Friend Activity Pane -->
+              <div class="sp-drawer-body custom-scroll" id="spDrawerFriendsPane" hidden>
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:0 2px 10px;border-bottom:1px solid var(--border-hairline);margin-bottom:10px">
+                  <span class="mono-muted">FRIEND ACTIVITY LIVE</span>
+                  <button type="button" class="mini-btn ghost" id="btnSpFriendsJamOpen" style="font-size:10.5px;padding:2px 8px">Jam ↗</button>
+                </div>
+                <div class="sp-friends-list" id="spFriendsList"></div>
               </div>
             </aside>
           </div>
@@ -2250,6 +2501,9 @@
     <!-- Right: FX Toggle + Spectrum + Volume + Quality Pill Popover + Expand -->
     <div class="dp-right">
       <button type="button" class="dock-fx-pill" id="btnDockFxQuick" title="Activează / Configurează Efecte Live DSP">FX</button>
+      <button type="button" class="tb-icon-btn" id="btnDockAudioEngine" title="Audio Engine Pro: Crossfade, Gapless, Normalizare &amp; EQ 10 Benzi">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+      </button>
 
       <canvas id="spectrumCanvas" width="76" height="22" class="hide-lg"></canvas>
 
@@ -2276,6 +2530,10 @@
 
       <button type="button" class="tb-icon-btn" id="btnExpandPlayer" title="Deschide Music Player">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+      </button>
+
+      <button type="button" class="tb-icon-btn" id="btnDockMiniPlayer" title="Mini-Player (Always on Top / PiP)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" fill-opacity="0.25"/></svg>
       </button>
 
       <button type="button" class="tb-icon-btn" id="btnDockFullscreenNow" title="Full-Screen Now Playing cu Efecte (Shift+F)">
@@ -2336,11 +2594,17 @@
     </div>
 
     <div class="dp-right">
-      <button type="button" class="tb-icon-btn" id="btnSpOpenLyrics" title="Versuri Live Karaoke">
+      <button type="button" class="tb-icon-btn" id="btnSpOpenNowPlaying" title="Panou Now Playing (Copertă, Artist, Credite, Urmează)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/><polygon points="8 9 12 12 8 15 8 9" fill="currentColor"/></svg>
+      </button>
+      <button type="button" class="tb-icon-btn" id="btnSpOpenLyrics" title="Versuri Sincronizate (LRCLIB)">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>
       </button>
       <button type="button" class="tb-icon-btn" id="btnSpOpenQueue" title="Coada de redare Spotify">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+      </button>
+      <button type="button" class="tb-icon-btn" id="btnSpAudioEngine" title="Audio Engine Pro: Crossfade (0-12s), Gapless, Normalizare &amp; EQ 10 Benzi">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
       </button>
       <div class="sp-devices-wrap">
         <button type="button" class="sp-device-pill" id="spDeviceStatus" title="Motor Audio &amp; Dispozitive Spotify Connect">Aura Connect</button>
@@ -2392,7 +2656,10 @@
             </button>
           </div>
 
-          <div class="sp-dm-subhead">Dispozitive Spotify Connect Active</div>
+          <div class="sp-dm-subhead-row">
+            <div class="sp-dm-subhead" style="padding:0">Dispozitive Spotify Connect Active</div>
+            <button type="button" class="mini-btn ghost" id="btnSpDevicesRefresh" title="Reîmprospătează dispozitivele" style="font-size:10.5px;padding:2px 8px">↻ Refresh</button>
+          </div>
           <div id="spDevicesList"></div>
         </div>
       </div>
@@ -2419,6 +2686,9 @@
           <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
         </button>
       </div>
+      <button type="button" class="tb-icon-btn" id="btnSpMiniPlayer" title="Mini-Player (Always on Top / PiP)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" fill-opacity="0.25"/></svg>
+      </button>
       <button type="button" class="tb-icon-btn" id="btnSpFullscreenNow" title="Full-Screen Now Playing cu Efecte (Shift+F)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
       </button>
@@ -2537,13 +2807,33 @@
             <input type="checkbox" id="setSaveLrc" />
             <span class="sw-slider"></span>
           </label>
+          <label class="sw-item">
+            <span><strong>Spotify Autoplay:</strong> generează și adaugă automat piese similare la finalul cozii</span>
+            <input type="checkbox" id="setSpAutoplay" checked />
+            <span class="sw-slider"></span>
+          </label>
+        </div>
+
+        <div class="sel-box">
+          <label>Jam &amp; Friend Activity (Firebase Cloud)</label>
+          <div class="sp-fb-settings-row">
+            <div class="sp-fb-status-pill" id="setSocialFirebaseBadge">
+              <span class="sp-jam-dot" id="setSocialFirebaseDot"></span>
+              <span id="setSocialFirebaseText">Offline</span>
+            </div>
+            <label class="sw-item" style="margin:0;padding:6px 10px;flex:1">
+              <span><strong>Sesiune Privată:</strong> ascunde temporar ce asculți față de prieteni</span>
+              <input type="checkbox" id="setPrivateSession" />
+              <span class="sw-slider"></span>
+            </label>
+          </div>
         </div>
 
         <div class="sel-box update-settings-box">
           <label>Versiune &amp; Actualizare Automată</label>
           <div class="upd-set-row">
             <div class="upd-set-meta">
-              <strong id="settingsAppVersion">Aura Music v2.4.0</strong>
+              <strong id="settingsAppVersion">Aura Music v2.5.0</strong>
               <span id="settingsUpdateStatus">Verificare automată activă via GitHub Releases</span>
             </div>
             <div class="upd-set-actions">
@@ -3173,12 +3463,19 @@
 
   <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
   <script src="./web_engine.js?v=3.8.0"></script>
-  <script src="./firebase_config.js?v=3.8.3"></script>
+  <script src="./firebase_config.js?v=4.1.2"></script>
   <script src="./achievements.js?v=3.8.0"></script>
-  <script src="./app.js?v=3.8.9"></script>
-  <script src="./spotify_live.js?v=3.8.9"></script>
-  <script src="./spotify_wrapped.js?v=3.8.5"></script>
+  <script src="./app.js?v=4.1.4"></script>
+  <script src="./spotify_live.js?v=4.1.3"></script>
+  <script src="./spotify_context_menu.js?v=4.1.0"></script>
+  <script src="./spotify_lyrics_view.js?v=4.0.0"></script>
+  <script src="./spotify_miniplayer.js?v=4.0.0"></script>
+  <script src="./audio_pro_engine.js?v=4.0.0"></script>
+  <script src="./spotify_jam.js?v=4.1.0"></script>
+  <script type="module" src="./wrapped/index.js?v=5.0.0"></script>
+  <script src="./spotify_wrapped.js?v=5.0.0"></script>
   <script src="./fullscreen_now.js?v=3.9.0"></script>
-  <script type="module" src="./firebase_cloud.js?v=3.9.1"></script>
+  <script type="module" src="./firebase_cloud.js?v=4.1.1"></script>
+  <script type="module" src="./firebase_social_service.js?v=4.1.3"></script>
 </body>
 </html>

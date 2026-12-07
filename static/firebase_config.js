@@ -12,4 +12,6 @@ window.AURA_DEFAULT_FIREBASE_CONFIG = {
   storageBucket: "aura-music-cloud-5fdff.firebasestorage.app",
   messagingSenderId: "594344666822",
   appId: "1:594344666822:web:1abd4282a0c82045cfd9c7",
+  // Realtime Database URL pentru Jam & Friend Activity (Spark Plan Gratuit — Europe West 1):
+  databaseURL: "https://aura-music-cloud-5fdff-default-rtdb.europe-west1.firebasedatabase.app",
 };

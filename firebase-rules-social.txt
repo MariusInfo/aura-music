@@ -1,0 +1,396 @@
+================================================================================
+AURA MUSIC — REGULI DE SECURITATE FIREBASE (SPARK PLAN FREE)
+Jam Sessions (RTDB) + Friend Activity (RTDB) + Prieteni & Cloud Sync (Firestore)
+================================================================================
+
+INSTRUCȚIUNI RAPIDE DE PUBLICARE:
+1) În Firebase Console → Build → Realtime Database → creează baza (ex: europe-west1),
+   copiază URL-ul ei exact și pune-l în `static/firebase_config.js` la câmpul `databaseURL`.
+2) Copiază SECȚIUNEA 1 de mai jos în Firebase Console → Realtime Database → Rules → Publish.
+3) Copiază SECȚIUNEA 2 de mai jos în Firebase Console → Firestore Database → Rules → Publish.
+   (Păstrează 100% compatibile și securizate toate datele tale existente: achievements,
+   conversions, weekly reports și monthly wrapped!)
+
+
+================================================================================
+SECȚIUNEA 1 — FIREBASE REALTIME DATABASE RULES (JSON)
+Copiază în: Firebase Console → Realtime Database → Rules
+================================================================================
+
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "presence": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid == $uid",
+        "online": {
+          ".validate": "newData.isBoolean()"
+        },
+        "displayName": {
+          ".validate": "newData.isString() && newData.val().length <= 80"
+        },
+        "avatar": {
+          ".validate": "newData.isString() && newData.val().length <= 512 && !newData.val().beginsWith('data:')"
+        },
+        "lastSeen": {
+          ".validate": "newData.isNumber()"
+        },
+        "activeJamCode": {
+          ".validate": "newData.val() == null || (newData.isString() && newData.val().length <= 16)"
+        },
+        "nowPlaying": {
+          ".validate": "newData.val() == null || (newData.hasChildren(['title', 'isPlaying']) && (!newData.child('cover').exists() || (newData.child('cover').isString() && newData.child('cover').val().length <= 512 && !newData.child('cover').val().beginsWith('data:'))))"
+        }
+      }
+    },
+
+    "jams": {
+      "$roomCode": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() || !newData.exists() || data.child('hostId').val() == auth.uid || data.child('members').child(auth.uid).exists())",
+        ".validate": "!newData.exists() || ($roomCode.matches(/^AURA-[A-Z0-9]{4,8}$/) && newData.hasChildren(['hostId']))",
+
+        "hostId": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128"
+        },
+        "allowGuestControl": {
+          ".validate": "newData.isBoolean()"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "members": {
+          "$memberUid": {
+            ".write": "auth != null && (auth.uid == $memberUid || data.parent().parent().child('hostId').val() == auth.uid)",
+            ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'name']) && newData.child('uid').val() == $memberUid && (!newData.child('avatar').exists() || (newData.child('avatar').isString() && newData.child('avatar').val().length <= 512 && !newData.child('avatar').val().beginsWith('data:'))))"
+          }
+        },
+        "state": {
+          ".write": "auth != null && (data.parent().child('hostId').val() == auth.uid || (data.parent().child('allowGuestControl').val() == true && data.parent().child('members').child(auth.uid).exists()))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['title', 'isPlaying', 'updatedBy']) && newData.child('updatedBy').val() == auth.uid && (!newData.child('cover').exists() || (newData.child('cover').isString() && newData.child('cover').val().length <= 512 && !newData.child('cover').val().beginsWith('data:'))))"
+        },
+        "queue": {
+          "$itemId": {
+            ".write": "auth != null && (data.parent().parent().child('hostId').val() == auth.uid || data.parent().parent().child('members').child(auth.uid).exists())",
+            ".validate": "!newData.exists() || (newData.hasChildren(['title', 'uri', 'addedByUid']) && (!newData.child('cover').exists() || (newData.child('cover').isString() && newData.child('cover').val().length <= 512 && !newData.child('cover').val().beginsWith('data:'))))"
+          }
+        }
+      }
+    }
+  }
+}
+
+
+================================================================================
+SECȚIUNEA 2 — CLOUD FIRESTORE RULES (COMPATIBILE 100% CU AURA MUSIC CLOUD SYNC)
+Copiază în: Firebase Console → Firestore Database → Rules
+================================================================================
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Helper Functions ----------
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return 'uid' in request.resource.data &&
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return 'uid' in request.resource.data &&
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalUrl(url) {
+      return url is string &&
+             url.size() <= 512 &&
+             (url == '' || url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function validIntRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function validNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // ---------- Domain Validators ----------
+    function isValidUserProfile(data, userId) {
+      let allowed = [
+        'uid',
+        'displayName',
+        'photoURL',
+        'avatar',
+        'friendCode',
+        'provider',
+        'level',
+        'totalXp',
+        'unlockedCount',
+        'equippedTheme',
+        'equippedBadge',
+        'totalConversions',
+        'totalMbConverted',
+        'spotifyMinutesTotal',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validString(data.displayName, 1, 80) &&
+             (!('photoURL' in data) || isValidOptionalUrl(data.photoURL)) &&
+             (!('avatar' in data) || isValidOptionalUrl(data.avatar)) &&
+             (!('friendCode' in data) || (data.friendCode is string && data.friendCode.matches('^AURA-[A-Z0-9]{4,8}$'))) &&
+             (!('provider' in data) || data.provider in ['guest', 'email', 'google']) &&
+             (!('level' in data) || validIntRange(data.level, 1, 500)) &&
+             (!('totalXp' in data) || validIntRange(data.totalXp, 0, 10000000)) &&
+             (!('unlockedCount' in data) || validIntRange(data.unlockedCount, 0, 500)) &&
+             (!('equippedTheme' in data) || validString(data.equippedTheme, 1, 40)) &&
+             (!('equippedBadge' in data) || validString(data.equippedBadge, 1, 40)) &&
+             (!('totalConversions' in data) || validIntRange(data.totalConversions, 0, 1000000)) &&
+             (!('totalMbConverted' in data) || validNumberRange(data.totalMbConverted, 0, 10000000)) &&
+             (!('spotifyMinutesTotal' in data) || validIntRange(data.spotifyMinutesTotal, 0, 10000000)) &&
+             (!('createdAt' in data) || data.createdAt is timestamp) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidAchievementsDoc(data, userId) {
+      let allowed = ['uid', 'version', 'payloadJson', 'updatedAt'];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validIntRange(data.version, 1, 10) &&
+             validString(data.payloadJson, 2, 250000) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidConversionsDoc(data, userId) {
+      let allowed = ['uid', 'totalCount', 'totalMb', 'itemsJson', 'presetsJson', 'updatedAt'];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validIntRange(data.totalCount, 0, 1000000) &&
+             validNumberRange(data.totalMb, 0, 10000000) &&
+             validString(data.itemsJson, 2, 450000) &&
+             validString(data.presetsJson, 2, 100000) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidWeeklyDoc(data, userId, weekKey) {
+      let allowed = ['uid', 'weekKey', 'rangeLabel', 'minutes', 'plays', 'reportJson', 'updatedAt'];
+      return weekKey.matches('^\\d{4}-W\\d{2}$') &&
+             hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validString(data.weekKey, 7, 10) &&
+             data.weekKey == weekKey &&
+             validString(data.rangeLabel, 0, 64) &&
+             validIntRange(data.minutes, 0, 20000) &&
+             validIntRange(data.plays, 0, 50000) &&
+             validString(data.reportJson, 2, 200000) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidWrappedDoc(data, userId, monthKey) {
+      let allowed = ['uid', 'monthKey', 'monthLabel', 'minutes', 'plays', 'wrappedJson', 'eventsJson', 'updatedAt'];
+      return monthKey.matches('^\\d{4}-\\d{2}$') &&
+             hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validString(data.monthKey, 7, 10) &&
+             data.monthKey == monthKey &&
+             validString(data.monthLabel, 0, 64) &&
+             validIntRange(data.minutes, 0, 60000) &&
+             validIntRange(data.plays, 0, 100000) &&
+             validString(data.wrappedJson, 2, 250000) &&
+             validString(data.eventsJson, 2, 450000) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidFriendDoc(data, friendUid) {
+      let allowed = ['uid', 'displayName', 'avatar', 'friendCode', 'addedAt'];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(['uid', 'displayName', 'addedAt']) &&
+             validString(data.uid, 1, 128) &&
+             data.uid == friendUid &&
+             validString(data.displayName, 1, 80) &&
+             (!('avatar' in data) || isValidOptionalUrl(data.avatar)) &&
+             (!('friendCode' in data) || (data.friendCode is string && data.friendCode.size() <= 16)) &&
+             data.addedAt is timestamp;
+    }
+
+    function isValidFriendRequest(data, reqId) {
+      let allowed = ['fromUid', 'toUid', 'fromName', 'fromAvatar', 'fromFriendCode', 'status', 'createdAt', 'respondedAt'];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(['fromUid', 'toUid', 'fromName', 'status', 'createdAt']) &&
+             validString(data.fromUid, 1, 128) &&
+             validString(data.toUid, 1, 128) &&
+             data.fromUid != data.toUid &&
+             reqId == (data.fromUid + '_' + data.toUid) &&
+             validString(data.fromName, 1, 80) &&
+             (!('fromAvatar' in data) || isValidOptionalUrl(data.fromAvatar)) &&
+             (!('fromFriendCode' in data) || (data.fromFriendCode is string && data.fromFriendCode.size() <= 16)) &&
+             data.status in ['pending', 'accepted', 'declined'];
+    }
+
+    // ---------- Users & Private Cloud Subcollections ----------
+    match /users/{userId} {
+      // Orice user autentificat poate căuta după friendCode / citi profilul minim
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) &&
+                       uidUnchanged() &&
+                       isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+                       uidNotModified() &&
+                       (!('createdAt' in resource.data) || areImmutableFieldsUnchanged(['createdAt'])) &&
+                       (!('friendCode' in resource.data) || areImmutableFieldsUnchanged(['friendCode'])) &&
+                       isValidUserProfile(request.resource.data, userId);
+      allow delete: if false;
+
+      // Lista de prieteni: citire doar de owner; scriere/ștergere bidirecțională la acceptare sau eliminare prieten
+      match /friends/{friendUid} {
+        allow read: if isOwner(userId);
+        allow create, update: if isAuthenticated() &&
+                                 (request.auth.uid == userId || request.auth.uid == friendUid) &&
+                                 isValidFriendDoc(request.resource.data, friendUid);
+        allow delete: if isAuthenticated() &&
+                         (request.auth.uid == userId || request.auth.uid == friendUid);
+      }
+
+      // Datele private Aura Cloud Sync (STRICT owner-only, neschimbate!)
+      match /cloud/achievements {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         uidUnchanged() &&
+                         isValidAchievementsDoc(request.resource.data, userId);
+        allow update: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         isDocOwner() &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['uid']) &&
+                         isValidAchievementsDoc(request.resource.data, userId);
+        allow delete: if false;
+      }
+
+      match /cloud/conversions {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         uidUnchanged() &&
+                         isValidConversionsDoc(request.resource.data, userId);
+        allow update: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         isDocOwner() &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['uid']) &&
+                         isValidConversionsDoc(request.resource.data, userId);
+        allow delete: if false;
+      }
+
+      match /weekly/{weekKey} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         uidUnchanged() &&
+                         isValidWeeklyDoc(request.resource.data, userId, weekKey);
+        allow update: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         isDocOwner() &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['uid', 'weekKey']) &&
+                         isValidWeeklyDoc(request.resource.data, userId, weekKey);
+        allow delete: if false;
+      }
+
+      match /wrapped/{monthKey} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         uidUnchanged() &&
+                         isValidWrappedDoc(request.resource.data, userId, monthKey);
+        allow update: if isOwner(userId) &&
+                         parentUserExists(userId) &&
+                         isDocOwner() &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['uid', 'monthKey']) &&
+                         isValidWrappedDoc(request.resource.data, userId, monthKey);
+        allow delete: if false;
+      }
+    }
+
+    // ---------- Friend Requests (friendRequests/{fromUid_toUid}) ----------
+    match /friendRequests/{reqId} {
+      allow get: if isAuthenticated() &&
+                    (resource == null ||
+                     resource.data.fromUid == request.auth.uid ||
+                     resource.data.toUid == request.auth.uid);
+      allow list: if isAuthenticated() &&
+                     (resource.data.fromUid == request.auth.uid ||
+                      resource.data.toUid == request.auth.uid);
+      allow create: if isAuthenticated() &&
+                       request.resource.data.fromUid == request.auth.uid &&
+                       request.resource.data.status == 'pending' &&
+                       isValidFriendRequest(request.resource.data, reqId);
+      allow update: if isAuthenticated() &&
+                       (resource.data.toUid == request.auth.uid ||
+                        (resource.data.fromUid == request.auth.uid && request.resource.data.status == 'pending')) &&
+                       areImmutableFieldsUnchanged(['fromUid', 'toUid']) &&
+                       isValidFriendRequest(request.resource.data, reqId);
+      allow delete: if isAuthenticated() &&
+                       (resource.data.fromUid == request.auth.uid ||
+                        resource.data.toUid == request.auth.uid);
+    }
+
+    // ---------- Default Deny All Other Paths ----------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

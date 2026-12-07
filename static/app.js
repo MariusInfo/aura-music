@@ -477,6 +477,9 @@ function stopAllAudioExcept(activeEngine = "none") {
     } else if (deckB && !deckB.paused) {
       deckB.pause();
     }
+    if (window.AuraProAudio && typeof window.AuraProAudio.stopProCrossfade === "function") {
+      window.AuraProAudio.stopProCrossfade();
+    }
   }
   if (activeEngine !== "playerVideo" && mainVideo && !mainVideo.paused) {
     mainVideo.pause();
@@ -1742,7 +1745,11 @@ async function createAuraDspEngine(audioEl) {
   volGain.connect(limiter);
   limiter.connect(analyser);
   analyser.connect(crossfadeGain);
-  crossfadeGain.connect(masterGain);
+  if (audioEl && audioEl.id === "audioElement" && window.AuraProAudio && typeof window.AuraProAudio.attachToDspGraph === "function") {
+    window.AuraProAudio.attachToDspGraph(ctx, crossfadeGain, masterGain, document.getElementById("audioElementDeckB"));
+  } else {
+    crossfadeGain.connect(masterGain);
+  }
   masterGain.connect(postBoostLimiter);
   postBoostLimiter.connect(softClipper);
   softClipper.connect(ctx.destination);
@@ -3117,6 +3124,10 @@ function handleWsPayload(msg) {
     renderAppUpdateUI(msg.update);
   } else if (msg.type === "media_command" && msg.action) {
     handleGlobalMediaCommand(msg.action);
+  } else if (msg.type === "miniplayer_cmd" && msg.action) {
+    if (typeof window.handleMiniPlayerCommand === "function") {
+      window.handleMiniPlayerCommand(msg.action, msg.value);
+    }
   } else if (msg.type === "window_state") {
     applyWindowMaximizedUI(Boolean(msg.maximized), Boolean(msg.fullscreen));
   } else if (msg.type === "achievements_update") {
@@ -3366,7 +3377,13 @@ function handleGlobalMediaCommand(action) {
   }
   if (action === "prev") playNextOrPrev(-1);
   else if (action === "next") playNextOrPrev(1);
-  else if (action === "toggle" && $("btnMpPlayToggle")) $("btnMpPlayToggle").click();
+  else if (action === "play") {
+    const m = typeof getActiveMediaEl === "function" ? getActiveMediaEl() : $("audioElement");
+    if (m && m.paused && $("btnMpPlayToggle")) $("btnMpPlayToggle").click();
+  } else if (action === "pause") {
+    const m = typeof getActiveMediaEl === "function" ? getActiveMediaEl() : $("audioElement");
+    if (m && !m.paused && $("btnMpPlayToggle")) $("btnMpPlayToggle").click();
+  } else if (action === "toggle" && $("btnMpPlayToggle")) $("btnMpPlayToggle").click();
 }
 
 let appUpdateToastShown = false;
@@ -3399,7 +3416,7 @@ function renderAppUpdateUI(info) {
 
   if (showCard) {
     $("ducTitle").textContent = busy
-      ? (info.status === "installing" ? "SE INSTALEAZĂ..." : "SE DESCARCĂ...")
+      ? (info.status === "installing" ? "INSTALLER PORNIT" : "SE DESCARCĂ...")
       : `UPDATE v${info.latest_version}`;
     $("ducSub").textContent = info.stage || `v${info.current_version} → v${info.latest_version}`;
     if (barSideTrack) barSideTrack.hidden = !busy;
@@ -3408,12 +3425,12 @@ function renderAppUpdateUI(info) {
     if (btnSideTxt) {
       btnSideTxt.textContent =
         info.status === "installing"
-          ? "Se repornește..."
+          ? "Se deschide..."
           : info.status === "downloading"
           ? `${Math.round(info.progress || 0)}%`
           : info.status === "downloaded_portable"
-          ? "Deschide din nou"
-          : "Actualizează Acum";
+          ? "Pornește din nou"
+          : "Descarcă & Instalează";
     }
   }
 
@@ -3423,8 +3440,8 @@ function renderAppUpdateUI(info) {
     btnInstSet.hidden = !info.has_update && !busy;
     btnInstSet.disabled = busy;
     btnInstSet.textContent = busy
-      ? (info.status === "installing" ? "Se instalează..." : `Se descarcă (${Math.round(info.progress || 0)}%)`)
-      : `Actualizează la v${info.latest_version}`;
+      ? (info.status === "installing" ? "Installer pornit..." : `Se descarcă (${Math.round(info.progress || 0)}%)`)
+      : `Descarcă & Instalează v${info.latest_version}`;
   }
 
   if (info.has_update && info.status === "available" && !appUpdateToastShown) {
@@ -5861,6 +5878,12 @@ document.addEventListener("DOMContentLoaded", () => {
         el.duration - el.currentTime <= (state.mpCrossfadeSec || 6)
       ) {
         triggerMpDualDeckCrossfade();
+      } else if (window.AuraProAudio && el === audio && !mpCrossfading) {
+        window.AuraProAudio.onLocalAudioTick(el, state, resolveMediaStreamSrc, (nextIdx, resumePos) => {
+          playTrackFromPlaylist(nextIdx, true).then(() => {
+            if (resumePos > 0.15) audio.currentTime = resumePos;
+          });
+        });
       }
     }
   };

@@ -19,6 +19,27 @@ from app.paths import BIN_DIR, ICO_PATH, RUNTIME_DIR  # noqa: E402
 WINDOW_TITLE = "Aura Music"
 APP_ID = "AuraMusic.Pro.DesktopSuite.2"
 
+_SINGLE_INSTANCE_MUTEX_HANDLE = None
+_SINGLE_INSTANCE_K32 = None
+
+
+def release_single_instance_mutex() -> None:
+    """Release the single-instance Windows mutex (used on shutdown and right before launching the interactive updater)."""
+    global _SINGLE_INSTANCE_MUTEX_HANDLE, _SINGLE_INSTANCE_K32
+    handle = _SINGLE_INSTANCE_MUTEX_HANDLE
+    if not handle or os.name != "nt":
+        return
+    _SINGLE_INSTANCE_MUTEX_HANDLE = None
+    try:
+        k32_close = _SINGLE_INSTANCE_K32 or ctypes.windll.kernel32
+        try:
+            k32_close.ReleaseMutex(handle)
+        except Exception:
+            pass
+        k32_close.CloseHandle(handle)
+    except Exception:
+        pass
+
 
 def _is_port_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -143,10 +164,12 @@ def apply_windows_dark_chrome(window) -> None:
                 )
 
                 # Attach native Windows Taskbar Hover Media Buttons, Frameless Chrome & Low-RAM controller on STA UI thread
+                from app.boot_splash import boot_splash
                 from app.server import broadcast_media_command, broadcast_window_state
                 from app.taskbar_media import taskbar_media
                 from app.webview_memory import webview_memory
                 from app.window_chrome import window_chrome
+                boot_splash.attach_main_form(form)
                 window_chrome.attach(form, broadcast_window_state)
                 taskbar_media.attach(form, broadcast_media_command)
                 webview_memory.attach(form)
@@ -185,6 +208,7 @@ def main() -> None:
         sys.stderr = lf
 
     is_self_test = "--self-test" in sys.argv
+    global _SINGLE_INSTANCE_MUTEX_HANDLE, _SINGLE_INSTANCE_K32
     _mutex_handle = None
     _k32 = None
     if os.name == "nt":
@@ -203,11 +227,13 @@ def main() -> None:
                 k32.CloseHandle.argtypes = [wintypes.HANDLE]
                 k32.CloseHandle.restype = wintypes.BOOL
                 _k32 = k32
+                _SINGLE_INSTANCE_K32 = k32
 
                 ERROR_ALREADY_EXISTS = 183
                 WAIT_OBJECT_0 = 0x00000000
                 WAIT_ABANDONED = 0x00000080
                 _mutex_handle = k32.CreateMutexW(None, True, "AuraMusicSingleInstanceMutex")
+                _SINGLE_INSTANCE_MUTEX_HANDLE = _mutex_handle
                 last_err = ctypes.get_last_error()
                 if _mutex_handle and last_err == ERROR_ALREADY_EXISTS:
                     # Either another Aura Music window is open (bring it to front instead of spawning
@@ -235,10 +261,20 @@ def main() -> None:
         except Exception:
             pass
 
+    from app.boot_splash import boot_splash
+    from app.version import APP_VERSION
+
+    if not is_self_test:
+        # Show instant Fortnite / EAC-style native Win32 splash BEFORE backend/WebView2 boot!
+        boot_splash.start(APP_VERSION)
+        boot_splash.set_progress(18, "Se pornește motorul local & baza de date...")
+
     port = find_free_port(8765, wait_seconds=0.0 if is_self_test else 4.0)
     server_thread = threading.Thread(target=start_backend, args=(port,), daemon=True)
     server_thread.start()
     wait_for_backend(port)
+    if not is_self_test:
+        boot_splash.set_progress(42, "Server pornit • Se pre-încarcă Spotify Live...")
 
     if is_self_test:
         import onnxruntime  # noqa: F401
@@ -267,6 +303,7 @@ def main() -> None:
     # Store Edge WebView2 cache inside LOCALAPPDATA runtime (never inside install dir!) so updates never lock DLLs
     wv_storage = RUNTIME_DIR / "webview2"
     wv_storage.mkdir(parents=True, exist_ok=True)
+    boot_splash.set_progress(62, "Se inițializează interfața 3D WebView2...")
 
     win = webview.create_window(
         WINDOW_TITLE,
@@ -279,8 +316,17 @@ def main() -> None:
         easy_drag=False,
         shadow=True,
         text_select=False,
+        hidden=True,
     )
-    win.events.shown += lambda: apply_windows_dark_chrome(win)
+    boot_splash.attach_main_window(win)
+
+    def _on_main_shown() -> None:
+        apply_windows_dark_chrome(win)
+        boot_splash.set_progress(76, "Se încarcă Spotify Live & contul Google...")
+        # Safety net: guarantee window always reveals even if offline or slow network
+        boot_splash.start_safety_watchdog(timeout_sec=9.0)
+
+    win.events.shown += _on_main_shown
     webview.start(
         gui="edgechromium",
         debug=False,
@@ -288,16 +334,8 @@ def main() -> None:
         storage_path=str(wv_storage),
         icon=str(ICO_PATH) if ICO_PATH.exists() else None,
     )
-    if _mutex_handle and os.name == "nt":
-        try:
-            k32_close = _k32 or ctypes.windll.kernel32
-            try:
-                k32_close.ReleaseMutex(_mutex_handle)
-            except Exception:
-                pass
-            k32_close.CloseHandle(_mutex_handle)
-        except Exception:
-            pass
+    boot_splash.force_close()
+    release_single_instance_mutex()
     os._exit(0)
 
 

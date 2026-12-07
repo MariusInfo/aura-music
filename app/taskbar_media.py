@@ -13,8 +13,15 @@ THB_FLAGS = 0x00000008
 THBF_ENABLED = 0x00000000
 
 WM_COMMAND = 0x0111
+WM_APPCOMMAND = 0x0319
 THBN_CLICKED = 0x1800
 GWLP_WNDPROC = -4
+
+APPCOMMAND_MEDIA_NEXTTRACK = 11
+APPCOMMAND_MEDIA_PREVIOUSTRACK = 12
+APPCOMMAND_MEDIA_PLAY_PAUSE = 14
+APPCOMMAND_MEDIA_PLAY = 46
+APPCOMMAND_MEDIA_PAUSE = 47
 
 BTN_ID_PREV = 1001
 BTN_ID_TOGGLE = 1002
@@ -242,6 +249,19 @@ class TaskbarMediaController:
                     cb = self._on_action
                     threading.Thread(target=cb, args=(action,), daemon=True).start()
                 return 0
+            if msg == WM_APPCOMMAND:
+                cmd = (lparam >> 16) & 0x0FFF
+                action = {
+                    APPCOMMAND_MEDIA_PREVIOUSTRACK: "prev",
+                    APPCOMMAND_MEDIA_NEXTTRACK: "next",
+                    APPCOMMAND_MEDIA_PLAY_PAUSE: "toggle",
+                    APPCOMMAND_MEDIA_PLAY: "play",
+                    APPCOMMAND_MEDIA_PAUSE: "pause",
+                }.get(cmd)
+                if action and self._on_action:
+                    cb = self._on_action
+                    threading.Thread(target=cb, args=(action,), daemon=True).start()
+                    return 1
             if self._wm_taskbar_created and msg == self._wm_taskbar_created:
                 self._added = False
                 self._add_buttons()

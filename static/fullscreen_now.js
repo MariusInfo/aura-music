@@ -799,7 +799,18 @@
       return;
     }
 
-    // Fallback: if lyrics container wasn't populated yet (e.g. Spotify drawer not opened), fetch live!
+    // Fallback: if lyrics container wasn't populated yet (e.g. Spotify drawer not opened), trigger LRCLIB engine first!
+    if (snap.engine === "spotify" && window.AuraSpLyrics && window.AuraSpotifyBridge) {
+      const spInfo = window.AuraSpotifyBridge.getPlaybackInfo();
+      if (spInfo && spInfo.track && spInfo.track.title) {
+        const spKey = `sp_lrc|${spInfo.track.id || spInfo.track.title}`;
+        if (fsn.fetchedLyricsKey !== spKey) {
+          fsn.fetchedLyricsKey = spKey;
+          window.AuraSpLyrics.ensureLyricsForTrack(spInfo.track, false);
+          return;
+        }
+      }
+    }
     const trackKey = `${snap.artist}|${snap.title}`;
     if (trackKey === fsn.fetchedLyricsKey) return;
     if (!snap.title || snap.title === "Spotify Live" || snap.title === "Aura Music") {

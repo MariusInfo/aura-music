@@ -111,6 +111,9 @@ jobs:
             --hidden-import sqlite3 `
             --hidden-import scipy._cyutility `
             --hidden-import scipy.special._cdflib `
+            --hidden-import PIL.ImageDraw `
+            --hidden-import PIL.ImageFilter `
+            --hidden-import PIL.ImageFont `
             app/desktop_app.py
 
           Copy-Item -Recurse -Force "static" "dist\Aura Music\static"
@@ -162,14 +165,21 @@ jobs:
           $ErrorActionPreference = "Stop"
           $tag = $env:RELEASE_TAG
           $title = "Aura Music $tag — Windows 10/11 (64-bit)"
-          $notes = @"
-          ## Descarcă Aura Music $tag pentru Windows 10 / 11 (64-bit)
+          $notes = @'
+          ## Descarcă Aura Music __TAG__ pentru Windows 10 / 11 (64-bit)
 
-          - **Recomandat (1-Click Installer + Auto-Update integrat):** descarcă **`Aura-Music-Pro-Setup.exe`** de mai jos, deschide-l și urmează pașii (nu necesită Python sau drepturi de Administrator). Aplicația verifică automat versiunile noi și se actualizează cu 1 click!
+          - **Recomandat (Installer Windows + Auto-Update interactiv):** descarcă **`Aura-Music-Pro-Setup.exe`** de mai jos, deschide-l și urmează pașii (**Next → Next → Install** — nu necesită Python sau drepturi de Administrator). La viitoarele versiuni, aplicația descarcă automat noul installer direct în folderul **Downloads** și îl pornește pentru tine!
           - **Versiune Portabilă (fără instalare):** descarcă **`Aura-Music-Pro-Portable-Win64.zip`**, dezarhivează folderul oriunde pe PC și pornește **`Aura Music.exe`**.
 
+          ### Noutăți în __TAG__
+          - **Spotify Full Feature Parity**: Istoric navigare (`<` / `>` + `Alt+←/→`), Home autentic cu grid rapid și carusele HD (`640×640`), pagini complete de **Artist** (Discografie, Top piese, Playlist-uri oficiale, Artiști similari) & **Album**, feed **What's New**, management playlist-uri (CRUD + upload copertă), meniu contextual, versuri sincronizate karaoke, Mini-Player & Pro Audio Engine.
+          - **Boot Splash Instant (stil Fortnite / EAC)** cu pre-încărcare paralelă pentru **Spotify Live** și sincronizare cont **Google / Firebase Cloud** înainte de afișarea ferestrei principale.
+          - **Jam & Friend Activity pe Firebase Cloud (Spark Free)**: cod prieten (`AURA-XXXX`), cereri de prietenie, activitate live (Now Playing) și sesiuni Jam sincronizate prin Realtime Database + Firestore.
+          - **Sistem de actualizare interactiv**: descarcă direct în folderul Windows **Downloads** și pornește wizard-ul normal **Next → Install** (fără mod silentios blocat).
+          - **Scrollbars custom** pe tematica Obsidian/Emerald.
+
           > **Notă Windows SmartScreen:** Dacă apare mesajul *Windows protected your PC*, apasă **More info** (*Mai multe informații*) -> **Run anyway** (*Executare oricum*).
-          "@
+          '@.Replace('__TAG__', $tag)
 
           $exists = $true
           gh release view $tag 2>$null | Out-Null

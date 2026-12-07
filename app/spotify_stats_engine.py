@@ -162,6 +162,8 @@ def _default_stats_store() -> dict[str, Any]:
             "short_term_tracks": [],
             "medium_term_artists": [],
             "medium_term_tracks": [],
+            "long_term_artists": [],
+            "long_term_tracks": [],
         },
     }
 
@@ -451,19 +453,19 @@ class SpotifyStatsEngine:
         except Exception:
             pass
         try:
-            top_ar_short = await spotify_session.get_top_artists(time_range="short_term", limit=30)
+            top_ar_short = await spotify_session.get_top_artists(time_range="short_term", limit=50)
         except Exception:
             pass
         try:
-            top_tr_short = await spotify_session.get_top_tracks_detailed(time_range="short_term", limit=30)
+            top_tr_short = await spotify_session.get_top_tracks_detailed(time_range="short_term", limit=50)
         except Exception:
             pass
         try:
-            top_ar_med = await spotify_session.get_top_artists(time_range="medium_term", limit=20)
+            top_ar_med = await spotify_session.get_top_artists(time_range="medium_term", limit=50)
         except Exception:
             pass
         try:
-            top_tr_med = await spotify_session.get_top_tracks_detailed(time_range="medium_term", limit=20)
+            top_tr_med = await spotify_session.get_top_tracks_detailed(time_range="medium_term", limit=50)
         except Exception:
             pass
 
@@ -582,12 +584,15 @@ class SpotifyStatsEngine:
                 self._data["events"] = self._data["events"][-15000:]
 
             if top_ar_short or top_tr_short:
+                prev_tc = self._data.get("spotify_top_cache") or {}
                 self._data["spotify_top_cache"] = {
                     "updated_at": now,
-                    "short_term_artists": top_ar_short or self._data["spotify_top_cache"].get("short_term_artists", []),
-                    "short_term_tracks": top_tr_short or self._data["spotify_top_cache"].get("short_term_tracks", []),
-                    "medium_term_artists": top_ar_med or self._data["spotify_top_cache"].get("medium_term_artists", []),
-                    "medium_term_tracks": top_tr_med or self._data["spotify_top_cache"].get("medium_term_tracks", []),
+                    "short_term_artists": top_ar_short or prev_tc.get("short_term_artists", []),
+                    "short_term_tracks": top_tr_short or prev_tc.get("short_term_tracks", []),
+                    "medium_term_artists": top_ar_med or prev_tc.get("medium_term_artists", []),
+                    "medium_term_tracks": top_tr_med or prev_tc.get("medium_term_tracks", []),
+                    "long_term_artists": prev_tc.get("long_term_artists", []),
+                    "long_term_tracks": prev_tc.get("long_term_tracks", []),
                 }
 
             self._data["last_sync_at"] = now
@@ -1344,6 +1349,218 @@ class SpotifyStatsEngine:
                 except Exception:
                     pass
             return wrapped
+
+    # ========================================================================
+    # 3. DYNAMIC PROCEDURAL WRAPPED ENGINE DATASET (STABLE SPOTIFY ENDPOINTS)
+    # ========================================================================
+    async def get_dynamic_wrapped_dataset(
+        self,
+        spotify_session: Any,
+        time_range: str = "short_term",
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Fetch rich 50-track / 50-artist / 50-recent dataset using ONLY stable Spotify endpoints.
+
+        Never calls restricted /audio-features. Enriches empty Dev Mode genres from local cache + iTunes.
+        """
+        tr_clean = time_range if time_range in ("short_term", "medium_term", "long_term") else "short_term"
+        now = time.time()
+        if not hasattr(self, "_dynamic_cache"):
+            self._dynamic_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+        cached_entry = self._dynamic_cache.get(tr_clean)
+        if not force and cached_entry and (now - cached_entry[0]) < 150.0:
+            return cached_entry[1]
+
+        status = spotify_session.get_public_status() if spotify_session else {"connected": False, "user": None}
+        connected = bool(status.get("connected"))
+
+        top_tracks: list[dict[str, Any]] = []
+        top_artists: list[dict[str, Any]] = []
+        recent_items: list[dict[str, Any]] = []
+        playlists: list[dict[str, Any]] = []
+        compare_tracks: list[dict[str, Any]] = []
+        compare_range = "long_term" if tr_clean != "long_term" else "short_term"
+
+        if connected:
+            results = await asyncio.gather(
+                spotify_session.get_top_tracks_detailed(time_range=tr_clean, limit=50),
+                spotify_session.get_top_artists(time_range=tr_clean, limit=50),
+                spotify_session.get_recently_played_detailed(limit=50),
+                spotify_session.get_playlists(limit=20),
+                spotify_session.get_top_tracks_detailed(time_range=compare_range, limit=30),
+                return_exceptions=True,
+            )
+            if isinstance(results[0], list):
+                top_tracks = results[0]
+            if isinstance(results[1], list):
+                top_artists = results[1]
+            if isinstance(results[2], list):
+                recent_items = results[2]
+            if isinstance(results[3], list):
+                playlists = results[3][:20]
+            if isinstance(results[4], list):
+                compare_tracks = results[4][:30]
+
+            # Persist fetched top lists into cache + artist cache for genre enrichment
+            with self._lock:
+                tc = self._data.get("spotify_top_cache") or {}
+                if top_tracks:
+                    tc[f"{tr_clean}_tracks"] = top_tracks
+                if top_artists:
+                    tc[f"{tr_clean}_artists"] = top_artists
+                tc["updated_at"] = now
+                self._data["spotify_top_cache"] = tc
+
+                acache = self._data["artists_cache"]
+                for ar in top_artists:
+                    aid = str(ar.get("id") or "").strip()
+                    if not aid:
+                        continue
+                    ex = acache.get(aid) or {}
+                    merged_g = list(ar.get("genres") or ex.get("genres") or [])
+                    acache[aid] = {
+                        "id": aid,
+                        "name": ar.get("name") or ex.get("name") or "",
+                        "avatar": ar.get("avatar") or ex.get("avatar") or "",
+                        "genres": merged_g,
+                        "popularity": max(int(ar.get("popularity") or 0), int(ex.get("popularity") or 0)),
+                        "_genre_checked": bool(ex.get("_genre_checked")),
+                    }
+                    if self._use_db:
+                        try:
+                            aura_db.upsert_spotify_artist(aid, acache[aid])
+                        except Exception:
+                            pass
+                self._save_unlocked()
+
+            # Enrich any missing artist genres (Spotify 2026 Dev Mode omits genres)
+            try:
+                await self._enrich_missing_genres_async(limit=30)
+            except Exception:
+                pass
+
+        # Fallback to cached top lists if live call returned empty or offline
+        with self._lock:
+            tc = self._data.get("spotify_top_cache") or {}
+            if not top_tracks:
+                top_tracks = list(tc.get(f"{tr_clean}_tracks") or tc.get("short_term_tracks") or [])
+            if not top_artists:
+                top_artists = list(tc.get(f"{tr_clean}_artists") or tc.get("short_term_artists") or [])
+
+            # Hydrate enriched genres & avatars back onto top_artists
+            hydrated_artists: list[dict[str, Any]] = []
+            for idx, ar in enumerate(top_artists, start=1):
+                aid = str(ar.get("id") or "")
+                aname = str(ar.get("name") or "")
+                info = self._lookup_artist_info(aid, aname)
+                genres = list(ar.get("genres") or info.get("genres") or [])
+                hydrated_artists.append(
+                    {
+                        "rank": int(ar.get("rank") or idx),
+                        "id": aid or str(info.get("id") or ""),
+                        "name": aname,
+                        "avatar": str(ar.get("avatar") or info.get("avatar") or ""),
+                        "genres": genres,
+                        "popularity": int(ar.get("popularity") or info.get("popularity") or 0),
+                        "followers": int(ar.get("followers") or 0),
+                    }
+                )
+
+            # Hydrate local listening events filtered by time_range window for biological clock + minutes
+            days_window = 31 if tr_clean == "short_term" else (183 if tr_clean == "medium_term" else 3650)
+            cutoff_ts = now - days_window * 86400.0
+            window_events = [e for e in self._data["events"] if float(e.get("ts") or 0.0) >= cutoff_ts]
+            local_agg = self._aggregate_events(window_events)
+
+            # Also build recent_items fallback from local events if Spotify recently-played was empty
+            if not recent_items and window_events:
+                for ev in reversed(window_events[-50:]):
+                    ts_v = float(ev.get("ts") or 0.0)
+                    iso = datetime.datetime.fromtimestamp(ts_v, tz=datetime.timezone.utc).isoformat() if ts_v > 0 else ""
+                    recent_items.append(
+                        {
+                            "played_at": iso,
+                            "track": {
+                                "id": str(ev.get("track_id") or ""),
+                                "uri": str(ev.get("uri") or ""),
+                                "title": str(ev.get("title") or ""),
+                                "artist": str(ev.get("artist") or ""),
+                                "album": str(ev.get("album") or ""),
+                                "thumbnail": str(ev.get("cover") or ""),
+                                "duration_ms": int(ev.get("duration_ms") or 180000),
+                                "popularity": int(ev.get("popularity") or 0),
+                            },
+                            "artists": ev.get("artists") or [],
+                            "popularity": int(ev.get("popularity") or 0),
+                        }
+                    )
+
+            # Map local play counts onto top_tracks and top_artists for extra richness
+            local_tr_plays = {(t.get("id") or t.get("title", "").lower()): t for t in local_agg["top_tracks"]}
+            local_ar_plays = {norm_artist_name(a.get("name") or ""): a for a in local_agg["top_artists"]}
+
+            hydrated_tracks: list[dict[str, Any]] = []
+            for idx, t in enumerate(top_tracks, start=1):
+                tid = str(t.get("id") or "")
+                tname = str(t.get("title") or "")
+                lmatch = local_tr_plays.get(tid) or local_tr_plays.get(tname.lower())
+                rel_date = str(t.get("release_date") or t.get("year") or "")
+                rel_year = t.get("release_year")
+                if rel_year is None and len(rel_date) >= 4 and rel_date[:4].isdigit():
+                    rel_year = int(rel_date[:4])
+                hydrated_tracks.append(
+                    {
+                        "rank": int(t.get("rank") or idx),
+                        "id": tid,
+                        "uri": str(t.get("uri") or (f"spotify:track:{tid}" if tid else "")),
+                        "title": tname,
+                        "artist": str(t.get("artist") or "Unknown Artist"),
+                        "artists_meta": t.get("artists_meta") or [],
+                        "album": str(t.get("album") or ""),
+                        "album_id": str(t.get("album_id") or ""),
+                        "release_date": rel_date,
+                        "release_year": rel_year,
+                        "duration_ms": int(t.get("duration_ms") or (int(t.get("duration") or 180) * 1000)),
+                        "explicit": bool(t.get("explicit")),
+                        "popularity": int(t.get("popularity") or 0),
+                        "preview_url": str(t.get("preview_url") or ""),
+                        "cover": str(t.get("cover") or t.get("thumbnail") or t.get("cover_square") or ""),
+                        "local_plays": int(lmatch.get("plays") or 0) if lmatch else 0,
+                        "local_minutes": int(lmatch.get("minutes") or 0) if lmatch else 0,
+                    }
+                )
+
+            for ar in hydrated_artists:
+                lm = local_ar_plays.get(norm_artist_name(ar["name"]))
+                ar["local_plays"] = int(lm.get("plays") or 0) if lm else 0
+                ar["local_minutes"] = int(lm.get("minutes") or 0) if lm else 0
+
+        dataset = {
+            "time_range": tr_clean,
+            "compare_range": compare_range,
+            "connected": connected,
+            "user": status.get("user"),
+            "top_tracks": hydrated_tracks[:50],
+            "compare_top_tracks": compare_tracks[:30],
+            "top_artists": hydrated_artists[:50],
+            "playlists": playlists[:20],
+            "recently_played": recent_items[:50],
+            "local_summary": {
+                "total_minutes": local_agg["total_minutes"],
+                "total_plays": local_agg["total_plays"],
+                "active_days": local_agg["active_days"],
+                "peak_hour": local_agg["peak_hour"],
+                "peak_weekday": local_agg["peak_weekday"],
+                "peak_day_name": RO_DAYS_FULL[local_agg["peak_weekday"]],
+                "hour_minutes": local_agg["hour_minutes"],
+                "weekday_minutes": local_agg["weekday_minutes"],
+                "time_of_day": local_agg["time_of_day"],
+            },
+            "fetched_at": now,
+        }
+        self._dynamic_cache[tr_clean] = (now, dataset)
+        return dataset
 
 
 spotify_stats_engine = SpotifyStatsEngine()
