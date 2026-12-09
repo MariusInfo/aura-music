@@ -77,6 +77,49 @@ function fit(ctx, text, maxW) {
 }
 
 /**
+ * Word-wrap long subtitle text cleanly into up to `maxLines` lines (ellipsizing the last line if needed).
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {string} text
+ * @param {number} maxW
+ * @param {number} [maxLines]
+ * @returns {string[]}
+ */
+function wrapTextLines(ctx, text, maxW, maxLines = 3) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const words = clean.split(" ");
+  /** @type {string[]} */
+  const lines = [];
+  let cur = "";
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const test = cur ? `${cur} ${word}` : word;
+    if (ctx.measureText(test).width <= maxW) {
+      cur = test;
+      continue;
+    }
+    if (cur) {
+      lines.push(cur);
+      if (lines.length >= maxLines - 1) {
+        const rest = words.slice(i).join(" ");
+        lines.push(fit(ctx, rest, maxW));
+        return lines;
+      }
+      cur = word;
+    } else {
+      lines.push(fit(ctx, word, maxW));
+      if (lines.length >= maxLines) return lines;
+      cur = "";
+    }
+  }
+  if (cur) {
+    lines.push(lines.length >= maxLines - 1 ? fit(ctx, cur, maxW) : cur);
+  }
+  return lines.slice(0, maxLines);
+}
+
+/**
  * Shared 1080×1920 background painter matching the active VisualPreset + film grain feel.
  * @param {CanvasRenderingContext2D} ctx
  * @param {WrappedRunConfig} config
@@ -170,6 +213,10 @@ async function deliverPng(canvas, filename, notify) {
  * @param {(msg: string) => void} [notify]
  */
 export async function exportFinalePosterPng(data, config, notify) {
+  try {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+  } catch (_) {}
+
   const W = 1080;
   const H = 1920;
   const canvas = document.createElement("canvas");
@@ -310,7 +357,7 @@ export async function exportFinalePosterPng(data, config, notify) {
 
   ctx.fillStyle = rgba(c.text, 0.5);
   ctx.font = `700 22px "JetBrains Mono", monospace`;
-  ctx.fillText(`AURA MUSIC × SPOTIFY WRAPPED  •  SEED #${config.runSeed}`, 72, H - 56);
+  ctx.fillText(`NOXTRIX × SPOTIFY WRAPPED  •  SEED #${config.runSeed}`, 72, H - 56);
 
   await deliverPng(canvas, `wrapped-poster-ed${config.editionNumber}-${config.preset.id}.png`, notify);
 }
@@ -326,6 +373,9 @@ export async function exportActiveSlidePng(slide, data, config, notify) {
   if (slide.type === "warp-finale-poster") {
     return exportFinalePosterPng(data, config, notify);
   }
+  try {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+  } catch (_) {}
 
   const W = 1080;
   const H = 1920;
@@ -441,8 +491,13 @@ export async function exportActiveSlidePng(slide, data, config, notify) {
 
   ctx.fillStyle = c.muted;
   ctx.font = `600 30px Inter, sans-serif`;
-  ctx.fillText(fit(ctx, subline, 920), W / 2, cursorY);
-  cursorY += 96;
+  const subLines = wrapTextLines(ctx, subline, 920, listLines.length ? 2 : 3);
+  const subLineH = 42;
+  subLines.forEach((ln) => {
+    ctx.fillText(ln, W / 2, cursorY);
+    cursorY += subLineH;
+  });
+  cursorY += subLines.length ? 54 : 44;
 
   if (listLines.length) {
     ctx.textAlign = "left";
@@ -463,7 +518,7 @@ export async function exportActiveSlidePng(slide, data, config, notify) {
   ctx.textAlign = "center";
   ctx.fillStyle = rgba(c.text, 0.55);
   ctx.font = `700 24px "JetBrains Mono", monospace`;
-  ctx.fillText(`AURA MUSIC × SPOTIFY WRAPPED  •  ${config.preset.shortBadge}  •  ED. #${config.editionNumber}`, W / 2, H - 72);
+  ctx.fillText(`NOXTRIX × SPOTIFY WRAPPED  •  ${config.preset.shortBadge}  •  ED. #${config.editionNumber}`, W / 2, H - 72);
 
   await deliverPng(canvas, `wrapped-story-${slide.type}-ed${config.editionNumber}.png`, notify);
 }

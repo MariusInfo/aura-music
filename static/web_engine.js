@@ -177,6 +177,10 @@
     return mediaObj.preview_url || "";
   };
 
+  window.AURA_IS_WEB_ONLY = function () {
+    return !bridgedBackendBase;
+  };
+
   window.AURA_CREATE_WS = function (onMessage) {
     wsSubscribers.add(onMessage);
     probePromise.then(() => {
@@ -787,7 +791,7 @@
       return jsonResp(
         {
           detail:
-            "[DESKTOP_REQ] Descărcarea integrală de playlist-uri/albume la calitate maximă necesită aplicația Aura Music pentru Windows (.exe). Instaleaz-o și deschide-o pe PC — se conectează automat și la această pagină!",
+            "[DESKTOP_REQ] Descărcarea integrală de playlist-uri/albume la calitate maximă necesită aplicația NOXTRIX pentru Windows (.exe). Instaleaz-o și deschide-o pe PC — se conectează automat și la această pagină!",
         },
         400
       );
@@ -804,7 +808,7 @@
         return jsonResp(
           {
             detail:
-              "[DESKTOP_REQ] Pe GitHub Pages (browser static, fără server FFmpeg/yt-dlp și restricționat de CORS), platformele expun doar preview-uri de 30s. Pentru a descărca melodia integrală la calitate maximă (FLAC 24-bit, MP3 320kbps, Video 4K), descarcă și pornește Aura Music (.exe) pe Windows!",
+              "[DESKTOP_REQ] Pe GitHub Pages (browser static, fără server FFmpeg/yt-dlp și restricționat de CORS), platformele expun doar preview-uri de 30s. Pentru a descărca melodia integrală la calitate maximă (FLAC 24-bit, MP3 320kbps, Video 4K), descarcă și pornește NOXTRIX (.exe) pe Windows!",
           },
           400
         );
@@ -1008,7 +1012,7 @@
           id: cid,
           platform: plat,
           title: cid.includes("_ro_") ? "Top România" : "Top Global",
-          subtitle: "Preview 30s în browser • Deschide Aura Music (.exe) pentru piese integrale Spotify & YouTube!",
+          subtitle: "Preview 30s în browser • Deschide NOXTRIX (.exe) pentru piese integrale Spotify & YouTube!",
           badge: cid.includes("_ro_") ? "🇷🇴 TOP ROMÂNIA" : "🌍 TOP GLOBAL",
           sticker_cls: plat === "youtube" ? "st-rose" : "st-emerald",
           cover: tracks[0] ? tracks[0].thumbnail : "",
@@ -1025,6 +1029,44 @@
     if (path === "/api/dj/analyze-local" || path === "/api/dj/analyze-spotify") {
       return jsonResp({ dj: {} });
     }
+    if (path.startsWith("/api/analyzer/")) {
+      return jsonResp(
+        {
+          detail:
+            "Analiza spectrală FFmpeg + NumPy (True Lossless Analyzer) necesită aplicația desktop NOXTRIX (.exe) pornită pe Windows.",
+          requires_desktop: true,
+        },
+        503
+      );
+    }
+    if (path.startsWith("/api/native/")) {
+      return jsonResp({
+        ok: true,
+        is_web_pages: true,
+        smtc_mode: "fallback",
+        smtc: { mode: "fallback", enabled: false, active: false },
+        hotkeys_status: {},
+        hud_ready: false,
+        shown: false,
+        settings: {
+          smtc_enabled: false,
+          hotkeys_enabled: false,
+          hotkeys: {},
+          hud_enabled: false,
+          hud_mode: "when_unfocused",
+          hud_position: "top-right",
+          hud_duration_ms: 2800,
+          hud_opacity: 94,
+        },
+        status: {
+          is_web_pages: true,
+          smtc_mode: "fallback",
+          smtc: { mode: "fallback", enabled: false, active: false },
+          hotkeys_status: {},
+          hud_ready: false,
+        },
+      });
+    }
     if (path.startsWith("/api/spotify/")) {
       if (path === "/api/spotify/status") {
         return jsonResp({
@@ -1038,7 +1080,7 @@
       return jsonResp(
         {
           detail:
-            "Conectarea oficială Spotify Live necesită aplicația Aura Music (.exe) pornită pe Windows (pentru callback local 127.0.0.1:8765).",
+            "Conectarea Spotify necesită aplicația desktop NOXTRIX (.exe) pornită pe Windows (pentru callback local 127.0.0.1:8765).",
         },
         400
       );
@@ -1157,6 +1199,83 @@
         return jsonResp({ ok: true, last_sync_at: Date.now() / 1000, dirty_rev: 0 });
       }
       return jsonResp({ ok: true });
+    }
+    if (path.startsWith("/api/youtube/")) {
+      const LS_YT_SET = "aura_web_youtube_settings_v1";
+      const ytDefaults = {
+        yt_background_play: false,
+        yt_disable_ambient_mode: true,
+        yt_disable_hover_preview: true,
+        yt_auto_unload_minutes: 15,
+        yt_aura_theme: true,
+        yt_accent_player: true,
+        yt_clean_ui: true,
+        yt_hide_endscreen: true,
+        yt_hide_shorts: false,
+        yt_compact_header: true,
+        yt_cinema_compact: false,
+        yt_audio_focus_mode: "auto_pause",
+        yt_overlay_auto_lock: true,
+        yt_overlay_locked: true,
+        yt_overlay_opacity: 95,
+        yt_overlay_width: 512,
+        yt_overlay_height: 288,
+      };
+      const curYt = { ...ytDefaults, ...loadJsonLS(LS_YT_SET, {}) };
+      if (path === "/api/youtube/theme") {
+        return jsonResp({ ok: true, theme: bodyObj || {} });
+      }
+      if (path === "/api/youtube/control") {
+        return jsonResp({ ok: false, loaded: false });
+      }
+      if (path === "/api/youtube/clear-cache") {
+        return jsonResp({ ok: true, cleared: false, ram_before_mb: 0, ram_after_mb: 0, freed_mb: 0 });
+      }
+      if (path === "/api/youtube/popout" || path === "/api/youtube/overlay-config") {
+        return jsonResp({
+          ok: true,
+          desktop_available: false,
+          popout_active: false,
+          overlay_locked: Boolean(curYt.yt_overlay_locked),
+          overlay_opacity: Number(curYt.yt_overlay_opacity || 95),
+          overlay_width: Number(curYt.yt_overlay_width || 512),
+          overlay_height: Number(curYt.yt_overlay_height || 288),
+          overlay_x: null,
+          overlay_y: null,
+        });
+      }
+      if (path === "/api/youtube/settings") {
+        if (method === "POST" && bodyObj) {
+          const nextYt = { ...curYt, ...bodyObj };
+          saveJsonLS(LS_YT_SET, nextYt);
+          return jsonResp({ ok: true, settings: nextYt });
+        }
+        return jsonResp({ ok: true, settings: curYt, defaults: ytDefaults });
+      }
+      if (path === "/api/youtube/browsers") {
+        return jsonResp({ ok: true, browsers: [], has_aura_yt_cookies: false, aura_yt_cookies_count: 0 });
+      }
+      if (path === "/api/youtube/open-browser-login") {
+        window.open("https://www.youtube.com/", "_blank", "noopener");
+        return jsonResp({ ok: true, url: "https://www.youtube.com/" });
+      }
+      return jsonResp({
+        ok: true,
+        desktop_available: false,
+        loaded: false,
+        visible: false,
+        suspended: false,
+        url: "https://www.youtube.com/",
+        title: "YouTube",
+        is_playing: false,
+        signed_in: false,
+        background_play: Boolean(curYt.yt_background_play),
+        estimated_ram_mb: 0,
+        can_go_back: false,
+        can_go_forward: false,
+        is_video_fullscreen: false,
+        settings: curYt,
+      });
     }
     if (path === "/api/reveal" || path === "/api/pick-folder") {
       return jsonResp({ ok: true, chosen: "", settings: getWebSettings() });

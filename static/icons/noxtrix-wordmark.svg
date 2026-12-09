@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1128 196" width="1128" height="196">
+  <defs>
+    <!-- Authentic brushed silver-titanium chrome face (userSpaceOnUse locks exact horizon across all 7 letters) -->
+    <linearGradient id="nxChrome" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="168">
+      <stop offset="0%" stop-color="#D4DAE3"/>
+      <stop offset="16%" stop-color="#DDE3EC"/>
+      <stop offset="36%" stop-color="#EDF1F5"/>
+      <stop offset="47%" stop-color="#FAFBFD"/>
+      <stop offset="53%" stop-color="#C9CFD4"/>
+      <stop offset="68%" stop-color="#B1B8C1"/>
+      <stop offset="86%" stop-color="#A4AEB7"/>
+      <stop offset="100%" stop-color="#B9C1C9"/>
+    </linearGradient>
+
+    <!-- Warm amber-orange under-lit metallic bevel (transparent silver at top, fiery orange along lower edges) -->
+    <linearGradient id="nxUnderRim" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="172">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="20%" stop-color="#FFD89B" stop-opacity="0.15"/>
+      <stop offset="44%" stop-color="#FFBE66" stop-opacity="0.72"/>
+      <stop offset="72%" stop-color="#FF861E" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#FF5E00" stop-opacity="1"/>
+    </linearGradient>
+
+    <!-- Subtle top silver chamfer highlight & warm lower bounce inside the letter face -->
+    <linearGradient id="nxInnerShade" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="168">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.52"/>
+      <stop offset="8%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="84%" stop-color="#FF9B40" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#FF7D1A" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <!-- Soft warm ambient orange halo behind letters (stronger underneath & around edges) -->
+    <filter id="nxAmbientGlow" x="-14%" y="-45%" width="128%" height="200%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="12" result="wideGlow"/>
+      <feOffset in="wideGlow" dx="0" dy="5" result="underGlow"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3.2" result="nearGlow"/>
+      <feOffset in="nearGlow" dx="0" dy="2" result="nearUnder"/>
+      <feMerge>
+        <feMergeNode in="underGlow"/>
+        <feMergeNode in="nearUnder"/>
+      </feMerge>
+    </filter>
+
+    <!-- Subtle inner side/bottom warm light catch -->
+    <filter id="nxSoftEdge" x="-8%" y="-20%" width="116%" height="140%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+
+    <!-- Exact pixel-matched NOXTRIX custom stencil geometry -->
+    <g id="nxGlyphs">
+      <!-- N -->
+      <path d="M 36 167 L 36 32 L 66 32 L 156 128 L 156 32 L 186 32 L 186 167 L 156 167 L 66 71 L 66 167 Z"/>
+
+      <!-- O (Left half: smooth stadium-rounded corners + diagonal / stencil slash cut) -->
+      <path d="M 303 32 L 260 32 C 228 32 213 48 213 80 L 213 119 C 213 151 228 167 260 167 L 266 167 L 282 140 L 262 140 C 249 140 245 133 245 120 L 245 79 C 245 66 249 59 262 59 L 287 59 Z"/>
+      <!-- O (Right half: matching parallel diagonal / stencil slash cut + smooth stadium corners) -->
+      <path d="M 325 32 L 309 59 L 319 59 C 331 59 335 66 335 79 L 335 120 C 335 133 331 140 319 140 L 303 140 L 287 167 L 319 167 C 351 167 366 151 366 119 L 366 80 C 366 48 351 32 325 32 Z"/>
+
+      <!-- X (first) -->
+      <path d="M 378 32 L 417 32 L 458 79 L 499 32 L 537 32 L 478 99 L 539 167 L 500 167 L 458 119 L 416 167 L 377 167 L 438 99 Z"/>
+
+      <!-- T (left crossbar beveled / to interlock with X) -->
+      <path d="M 555 32 L 690 32 L 690 59 L 626 59 L 626 167 L 594 167 L 594 59 L 533 59 Z"/>
+
+      <!-- R (open upper-left industrial stencil, smooth rounded bowl, diagonal leg) -->
+      <path d="M 711 32 L 806 32 C 837 32 853 47 853 74 L 853 79 C 853 102 840 116 815 119 L 854 167 L 818 167 L 780 120 L 741 120 L 741 167 L 711 167 L 711 93 L 804 93 C 816 93 821 87 821 76 C 821 65 816 59 804 59 L 711 59 Z"/>
+
+      <!-- I -->
+      <rect x="879" y="32" width="32" height="135"/>
+
+      <!-- X (second) -->
+      <path d="M 931 32 L 970 32 L 1011 79 L 1052 32 L 1090 32 L 1031 99 L 1092 167 L 1053 167 L 1011 119 L 969 167 L 930 167 L 991 99 Z"/>
+    </g>
+  </defs>
+
+  <!-- Layer 1: Soft warm amber-orange ambient back/under glow -->
+  <use href="#nxGlyphs" fill="#FF6E00" stroke="#FF6A00" stroke-width="8" stroke-linejoin="round" opacity="0.55" filter="url(#nxAmbientGlow)"/>
+
+  <!-- Layer 2: Under-lit sculpted warm amber-gold edge bevel (offset slightly down so top edge stays pure chrome) -->
+  <g transform="translate(0, 2.2)">
+    <use href="#nxGlyphs" fill="none" stroke="url(#nxUnderRim)" stroke-width="6.5" stroke-linejoin="miter" stroke-miterlimit="3" filter="url(#nxSoftEdge)"/>
+    <use href="#nxGlyphs" fill="none" stroke="url(#nxUnderRim)" stroke-width="4.2" stroke-linejoin="miter" stroke-miterlimit="3"/>
+  </g>
+
+  <!-- Layer 3: Brushed silver-titanium chrome face -->
+  <use href="#nxGlyphs" fill="url(#nxChrome)"/>
+
+  <!-- Layer 4: Subtle inner top highlight + warm bottom reflection + hairline bright chrome top-rim -->
+  <use href="#nxGlyphs" fill="url(#nxInnerShade)"/>
+  <use href="#nxGlyphs" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.2" stroke-linejoin="miter" stroke-miterlimit="3"/>
+</svg>

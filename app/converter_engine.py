@@ -392,6 +392,8 @@ class DownloadManager:
         self._slot_cond: Optional[asyncio.Condition] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self.cancel_flags: set[str] = set()
+        self.pause_flags: set[str] = set()
+        self.queue_paused: bool = False
         self.active_procs: dict[str, subprocess.Popen] = {}
 
     def _get_slot_cond(self) -> asyncio.Condition:
@@ -399,12 +401,14 @@ class DownloadManager:
             self._slot_cond = asyncio.Condition()
         return self._slot_cond
 
-    async def _acquire_slot(self) -> None:
+    async def _acquire_slot(self, job_id: str = "") -> None:
         cond = self._get_slot_cond()
         async with cond:
             while True:
+                if job_id and (job_id in self.cancel_flags or job_id in self.pause_flags):
+                    return
                 limit = max(1, min(6, int(load_settings().get("max_concurrent") or 2)))
-                if self._active_workers < limit:
+                if not self.queue_paused and self._active_workers < limit:
                     self._active_workers += 1
                     return
                 await cond.wait()
@@ -516,6 +520,7 @@ class DownloadManager:
         if job["status"] in ("completed", "error", "cancelled"):
             return self._safe_job_payload(job)
 
+        self.pause_flags.discard(job_id)
         self.cancel_flags.add(job_id)
         proc = self.active_procs.pop(job_id, None)
         if proc and proc.poll() is None:
@@ -528,8 +533,82 @@ class DownloadManager:
         job["stage"] = "Anulat de utilizator"
         job["speed"] = ""
         job["eta"] = ""
+        await self.notify_concurrency_changed()
         await self.broadcast(job)
         return self._safe_job_payload(job)
+
+    async def pause_job(self, job_id: str) -> Optional[dict[str, Any]]:
+        job = self.jobs.get(job_id)
+        if not job:
+            return None
+        if job["status"] not in ("queued", "preparing", "downloading", "converting"):
+            return self._safe_job_payload(job)
+
+        self.pause_flags.add(job_id)
+        self.cancel_flags.add(job_id)
+        proc = self.active_procs.pop(job_id, None)
+        if proc and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+        job["status"] = "paused"
+        job["stage"] = "În pauză"
+        job["speed"] = ""
+        job["eta"] = ""
+        await self.notify_concurrency_changed()
+        await self.broadcast(job)
+        return self._safe_job_payload(job)
+
+    async def resume_job(self, job_id: str) -> Optional[dict[str, Any]]:
+        job = self.jobs.get(job_id)
+        if not job:
+            return None
+        self.pause_flags.discard(job_id)
+        self.cancel_flags.discard(job_id)
+        if job["status"] == "paused":
+            self.queue_paused = False
+            job["status"] = "queued"
+            job["stage"] = "În așteptare..."
+            await self.broadcast(job)
+            asyncio.create_task(self._run_job(job_id))
+            await self.notify_concurrency_changed()
+        return self._safe_job_payload(job)
+
+    async def pause_all_jobs(self) -> int:
+        self.queue_paused = True
+        active_ids = [
+            jid
+            for jid, j in list(self.jobs.items())
+            if j.get("status") in ("queued", "preparing", "downloading", "converting")
+        ]
+        for jid in active_ids:
+            await self.pause_job(jid)
+        return len(active_ids)
+
+    async def resume_all_jobs(self) -> int:
+        self.queue_paused = False
+        paused_ids = [
+            jid
+            for jid, j in list(self.jobs.items())
+            if j.get("status") == "paused"
+        ]
+        for jid in paused_ids:
+            await self.resume_job(jid)
+        await self.notify_concurrency_changed()
+        return len(paused_ids)
+
+    def remove_job(self, job_id: str) -> bool:
+        job = self.jobs.get(job_id)
+        if not job:
+            return False
+        if job.get("status") in ("completed", "error", "cancelled", "paused"):
+            self.jobs.pop(job_id, None)
+            self.cancel_flags.discard(job_id)
+            self.pause_flags.discard(job_id)
+            return True
+        return False
 
     async def retry_job(self, job_id: str) -> Optional[dict[str, Any]]:
         old = self.jobs.get(job_id)
@@ -645,10 +724,14 @@ class DownloadManager:
 
     async def _run_job(self, job_id: str) -> None:
         job = self.jobs.get(job_id)
-        if not job or job_id in self.cancel_flags:
+        if not job or job_id in self.cancel_flags or job_id in self.pause_flags:
             return
 
-        await self._acquire_slot()
+        await self._acquire_slot(job_id)
+        if job_id in self.pause_flags or job["status"] == "paused":
+            return
+        if job_id in self.cancel_flags or job["status"] == "cancelled":
+            return
         try:
             if job_id in self.cancel_flags or job["status"] == "cancelled":
                 return
@@ -839,13 +922,20 @@ class DownloadManager:
                 except Exception:
                     pass
             except JobCancelledError:
-                job["status"] = "cancelled"
-                job["stage"] = "Anulat de utilizator"
+                if job_id in self.pause_flags:
+                    job["status"] = "paused"
+                    job["stage"] = "În pauză"
+                else:
+                    job["status"] = "cancelled"
+                    job["stage"] = "Anulat de utilizator"
                 job["speed"] = ""
                 job["eta"] = ""
                 await self.broadcast(job)
             except Exception as exc:
-                if job_id in self.cancel_flags:
+                if job_id in self.pause_flags:
+                    job["status"] = "paused"
+                    job["stage"] = "În pauză"
+                elif job_id in self.cancel_flags:
                     job["status"] = "cancelled"
                     job["stage"] = "Anulat de utilizator"
                 else:

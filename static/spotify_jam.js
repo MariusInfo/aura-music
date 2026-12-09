@@ -252,6 +252,16 @@
       ? Math.max(0, Math.round(srvNow - Number(st.startedAtServerMs || srvNow)))
       : Math.max(0, Math.round(Number(st.positionMs || 0)));
 
+    const targetUri = st.uri || (st.trackId ? `spotify:track:${st.trackId}` : "");
+    const localTrackId = localInfo.track ? localInfo.track.id || "" : "";
+    const localTrackUri = localInfo.track ? localInfo.track.uri || "" : "";
+    const isDifferentTrack = Boolean(
+      targetUri &&
+        ((st.trackId && localTrackId && st.trackId !== localTrackId) ||
+          (!st.trackId && targetUri !== localTrackUri) ||
+          !localInfo.track)
+    );
+
     // Guard flag prevents re-broadcasting our own remote-triggered playback changes back to Firebase!
     soc.setApplyingJamSync(true);
     if (ui.syncGuardTimer) clearTimeout(ui.syncGuardTimer);
@@ -259,19 +269,9 @@
       ui.syncGuardTimer = null;
       const s2 = social();
       if (s2) s2.setApplyingJamSync(false);
-    }, 1800);
+    }, isDifferentTrack ? 3200 : 1800);
 
     try {
-      const targetUri = st.uri || (st.trackId ? `spotify:track:${st.trackId}` : "");
-      const localTrackId = localInfo.track ? localInfo.track.id || "" : "";
-      const localTrackUri = localInfo.track ? localInfo.track.uri || "" : "";
-      const isDifferentTrack = Boolean(
-        targetUri &&
-          ((st.trackId && localTrackId && st.trackId !== localTrackId) ||
-            (!st.trackId && targetUri !== localTrackUri) ||
-            !localInfo.track)
-      );
-
       // 1) Track differs -> load & play via Aura Music player
       if (isDifferentTrack) {
         br.playTracks([targetUri], {
@@ -290,16 +290,18 @@
         }
         if (!st.isPlaying) {
           setTimeout(() => {
-            if (window.AuraMiniPlayer) window.AuraMiniPlayer.dispatchAction("pause");
+            if (typeof window.handleSpotifyMediaCommand === "function") {
+              window.handleSpotifyMediaCommand("pause");
+            }
           }, 950);
         }
         return;
       }
 
-      // 2) Same track -> sync Play / Pause state
+      // 2) Same track -> sync Play / Pause state directly on Spotify engine (never local player!)
       if (Boolean(st.isPlaying) !== Boolean(localInfo.isPlaying)) {
-        if (window.AuraMiniPlayer) {
-          window.AuraMiniPlayer.dispatchAction(st.isPlaying ? "play" : "pause");
+        if (typeof window.handleSpotifyMediaCommand === "function") {
+          window.handleSpotifyMediaCommand(st.isPlaying ? "play" : "pause");
         }
       }
 
@@ -426,6 +428,16 @@
       return;
     }
 
+    const prevAddInp = el("inpAddFriendCode");
+    const savedAdd = prevAddInp
+      ? {
+          value: prevAddInp.value,
+          focused: document.activeElement === prevAddInp,
+          selStart: prevAddInp.selectionStart,
+          selEnd: prevAddInp.selectionEnd,
+        }
+      : null;
+
     box.innerHTML = "";
 
     // 1) Compact Firebase status bar + Private Session toggle
@@ -496,6 +508,9 @@
     `;
     const inpAdd = addBox.querySelector("#inpAddFriendCode");
     const btnAdd = addBox.querySelector("#btnSendFriendReq");
+    if (savedAdd && inpAdd) {
+      inpAdd.value = savedAdd.value;
+    }
     const submitAdd = async () => {
       const code = (inpAdd.value || "").trim();
       if (!code || !soc) return;
@@ -504,7 +519,11 @@
       try {
         const res = await soc.sendFriendRequestByCode(code);
         inpAdd.value = "";
-        toast(`Cerere de prietenie trimisă către ${res.targetName}!`);
+        toast(
+          res.autoAccepted
+            ? `${res.targetName} îți trimisese deja o cerere — sunteți acum prieteni!`
+            : `Cerere de prietenie trimisă către ${res.targetName}!`
+        );
       } catch (err) {
         toast(err.message || "Nu s-a putut trimite cererea.");
       } finally {
@@ -520,6 +539,14 @@
       }
     };
     box.appendChild(addBox);
+    if (savedAdd && savedAdd.focused && inpAdd) {
+      inpAdd.focus();
+      try {
+        if (typeof savedAdd.selStart === "number" && typeof savedAdd.selEnd === "number") {
+          inpAdd.setSelectionRange(savedAdd.selStart, savedAdd.selEnd);
+        }
+      } catch (_) {}
+    }
 
     // 5) Incoming Friend Requests section
     const reqs = s.incomingRequests || [];
@@ -540,10 +567,10 @@
         const av = rq.fromAvatar ? resolveImg(rq.fromAvatar) : "";
         row.innerHTML = `
           <div class="sp-friend-top">
-            ${av ? `<img class="sp-friend-ava" src="${av}" alt="" />` : `<div class="sp-friend-ava sp-ava-fallback"></div>`}
+            ${av ? `<img class="sp-friend-ava" alt="" />` : `<div class="sp-friend-ava sp-ava-fallback"></div>`}
             <div class="sp-friend-meta">
               <div class="sp-friend-name"><span class="fr-nm"></span></div>
-              <div class="sp-friend-ctx">${rq.fromFriendCode || "Cerere de prietenie"}</div>
+              <div class="sp-friend-ctx"></div>
             </div>
           </div>
           <div class="sp-req-actions">
@@ -551,7 +578,10 @@
             <button type="button" class="mini-btn ghost btn-req-dec">Refuză</button>
           </div>
         `;
+        const rqImg = row.querySelector("img.sp-friend-ava");
+        if (rqImg && av) rqImg.src = av;
         row.querySelector(".fr-nm").textContent = rq.fromName;
+        row.querySelector(".sp-friend-ctx").textContent = rq.fromFriendCode || "Cerere de prietenie";
         const fbAv = row.querySelector(".sp-ava-fallback");
         if (fbAv) fbAv.textContent = (rq.fromName || "A").slice(0, 2).toUpperCase();
         row.querySelector(".btn-req-acc").onclick = async () => {
@@ -611,7 +641,7 @@
       card.innerHTML = `
         <div class="sp-friend-top">
           <div class="sp-friend-ava-wrap">
-            ${avaSrc ? `<img class="sp-friend-ava" src="${avaSrc}" alt="" />` : `<div class="sp-friend-ava sp-ava-fallback"></div>`}
+            ${avaSrc ? `<img class="sp-friend-ava" alt="" />` : `<div class="sp-friend-ava sp-ava-fallback"></div>`}
             <span class="sp-friend-online-dot ${fr.online ? "online" : ""}"></span>
           </div>
           <div class="sp-friend-meta">
@@ -629,6 +659,8 @@
         <div class="sp-friend-actions"></div>
       `;
 
+      const frImg = card.querySelector("img.sp-friend-ava");
+      if (frImg && avaSrc) frImg.src = avaSrc;
       card.querySelector(".fr-nm").textContent = fr.displayName;
       const fbAv = card.querySelector(".sp-ava-fallback");
       if (fbAv) fbAv.textContent = (fr.displayName || "P").slice(0, 2).toUpperCase();
@@ -639,7 +671,7 @@
         trLine.textContent = `${np.title}${np.artist ? " — " + np.artist : ""}`;
         ctxLine.textContent = np.playlistName ? `♪ ${np.playlistName}` : (np.album ? `💿 ${np.album}` : "");
       } else if (fr.online) {
-        trLine.textContent = fr.activeJamCode ? `În camera Jam ${fr.activeJamCode}` : "Activ în Aura Music";
+        trLine.textContent = fr.activeJamCode ? `În camera Jam ${fr.activeJamCode}` : "Activ în NOXTRIX";
         ctxLine.textContent = "";
       } else {
         trLine.textContent = "Offline";
@@ -763,6 +795,15 @@
     }
 
     if (!s.jamRoom) {
+      const prevJoinInp = pop.querySelector("#jamJoinCodeInp");
+      const savedJoin = prevJoinInp
+        ? {
+            value: prevJoinInp.value,
+            focused: document.activeElement === prevJoinInp,
+            selStart: prevJoinInp.selectionStart,
+            selEnd: prevJoinInp.selectionEnd,
+          }
+        : null;
       pop.innerHTML = `
         <div class="ap-head">
           <div class="ap-head-title">
@@ -821,7 +862,19 @@
         }
       };
       pop.querySelector("#jamBtnJoin").onclick = doJoin;
-      pop.querySelector("#jamJoinCodeInp").onkeydown = (e) => {
+      const joinInp = pop.querySelector("#jamJoinCodeInp");
+      if (savedJoin && joinInp) {
+        joinInp.value = savedJoin.value;
+        if (savedJoin.focused) {
+          joinInp.focus();
+          try {
+            if (typeof savedJoin.selStart === "number" && typeof savedJoin.selEnd === "number") {
+              joinInp.setSelectionRange(savedJoin.selStart, savedJoin.selEnd);
+            }
+          } catch (_) {}
+        }
+      }
+      joinInp.onkeydown = (e) => {
         if (e.key === "Enter") doJoin();
       };
       return;
@@ -842,7 +895,7 @@
       <div class="ap-body custom-scroll">
         <div class="sp-jam-code-box">
           <div>
-            <div style="font-size:10px;color:#a7f3d0;font-weight:700;text-transform:uppercase;letter-spacing:0.06em">Cod invitație</div>
+            <div style="font-size:10px;color:var(--accent-2);font-weight:700;text-transform:uppercase;letter-spacing:0.06em">Cod invitație</div>
             <div class="sp-jam-code" id="jamActiveCode"></div>
           </div>
           <button type="button" class="mini-btn emerald-solid" id="jamCopyCode">Copiază</button>
@@ -861,7 +914,7 @@
         <div class="ap-sec">
           <div class="ap-row">
             <strong style="font-size:11.5px;color:#e2e8f0">Participanți (${r.members.length})</strong>
-            <span style="font-size:10px;color:#6ee7b7">● Firebase Sync (&gt;1.5s)</span>
+            <span style="font-size:10px;color:var(--accent-2)">● Firebase Sync (&gt;1.5s)</span>
           </div>
           <div class="sp-jam-participants" id="jamPartList"></div>
         </div>
@@ -898,8 +951,22 @@
       const chip = document.createElement("span");
       chip.className = "sp-jam-member-chip";
       const av = p.avatar ? resolveImg(p.avatar) : "";
-      chip.innerHTML = `${av ? `<img src="${av}" alt="" />` : ""}<span class="pm-nm"></span>${p.isHost ? `<span class="sp-jam-host-tag">HOST</span>` : ""}`;
-      chip.querySelector(".pm-nm").textContent = p.name;
+      if (av) {
+        const avImg = document.createElement("img");
+        avImg.src = av;
+        avImg.alt = "";
+        chip.appendChild(avImg);
+      }
+      const nmSpan = document.createElement("span");
+      nmSpan.className = "pm-nm";
+      nmSpan.textContent = p.name;
+      chip.appendChild(nmSpan);
+      if (p.isHost) {
+        const hostTag = document.createElement("span");
+        hostTag.className = "sp-jam-host-tag";
+        hostTag.textContent = "HOST";
+        chip.appendChild(hostTag);
+      }
       pWrap.appendChild(chip);
     }
 

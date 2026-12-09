@@ -52,7 +52,7 @@ jobs:
 
           Remove-Item "ffmpeg.zip", "ffmpeg_ext", "deno.zip" -Recurse -Force
 
-      - name: Freeze Aura Music.exe with PyInstaller
+      - name: Freeze NOXTRIX.exe with PyInstaller
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -79,11 +79,11 @@ jobs:
                   '040904B0',
                   [
                     StringStruct('CompanyName', 'MariusInfo'),
-                    StringStruct('FileDescription', 'Aura Music'),
+                    StringStruct('FileDescription', 'NOXTRIX'),
                     StringStruct('FileVersion', '$v1.$v2.$v3.0'),
-                    StringStruct('InternalName', 'Aura Music'),
-                    StringStruct('OriginalFilename', 'Aura Music.exe'),
-                    StringStruct('ProductName', 'Aura Music'),
+                    StringStruct('InternalName', 'NOXTRIX'),
+                    StringStruct('OriginalFilename', 'NOXTRIX.exe'),
+                    StringStruct('ProductName', 'NOXTRIX'),
                     StringStruct('ProductVersion', '$v1.$v2.$v3.0')
                   ]
                 )
@@ -95,8 +95,8 @@ jobs:
           Set-Content -Path "pyinstaller_version.txt" -Value $verInfo -Encoding UTF8
 
           pyinstaller --noconfirm --clean --onedir --windowed `
-            --name "Aura Music" `
-            --icon "assets/aura_music.ico" `
+            --name "NOXTRIX" `
+            --icon "assets/icons/icon.ico" `
             --version-file "pyinstaller_version.txt" `
             --collect-all webview `
             --collect-all pythonnet `
@@ -106,6 +106,7 @@ jobs:
             --collect-all onnxruntime `
             --collect-submodules uvicorn `
             --collect-submodules websockets `
+            --collect-submodules winrt `
             --hidden-import multipart `
             --hidden-import python_multipart `
             --hidden-import sqlite3 `
@@ -114,23 +115,35 @@ jobs:
             --hidden-import PIL.ImageDraw `
             --hidden-import PIL.ImageFilter `
             --hidden-import PIL.ImageFont `
+            --hidden-import winrt.system `
+            --hidden-import winrt.windows.foundation `
+            --hidden-import winrt.windows.foundation.collections `
+            --hidden-import winrt.windows.media `
+            --hidden-import winrt.windows.media.playback `
+            --hidden-import winrt.windows.storage.streams `
+            --hidden-import app.smtc_controller `
+            --hidden-import app.global_hotkeys `
+            --hidden-import app.gaming_hud `
+            --hidden-import app.lossless_analyzer `
+            --hidden-import app.youtube_webview `
+            --hidden-import app.youtube_overlay `
             app/desktop_app.py
 
-          Copy-Item -Recurse -Force "static" "dist\Aura Music\static"
-          Copy-Item -Recurse -Force "assets" "dist\Aura Music\assets"
-          New-Item -ItemType Directory -Force -Path "dist\Aura Music\.runtime\bin" | Out-Null
-          Copy-Item -Force "stage_runtime\bin\*" "dist\Aura Music\.runtime\bin\"
-          Copy-Item -Force "assets\aura_music.ico" "dist\Aura Music\.runtime\aura_music.ico"
+          Copy-Item -Recurse -Force "static" "dist\NOXTRIX\static"
+          Copy-Item -Recurse -Force "assets" "dist\NOXTRIX\assets"
+          New-Item -ItemType Directory -Force -Path "dist\NOXTRIX\.runtime\bin" | Out-Null
+          Copy-Item -Force "stage_runtime\bin\*" "dist\NOXTRIX\.runtime\bin\"
+          Copy-Item -Force "assets\icons\icon.ico" "dist\NOXTRIX\.runtime\aura_music.ico"
 
-      - name: Smoke-test compiled Aura Music.exe
+      - name: Smoke-test compiled NOXTRIX.exe
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $p = Start-Process -FilePath "dist\Aura Music\Aura Music.exe" -ArgumentList "--self-test" -Wait -PassThru
+          $p = Start-Process -FilePath "dist\NOXTRIX\NOXTRIX.exe" -ArgumentList "--self-test" -Wait -PassThru
           if ($p.ExitCode -ne 0) {
             $logFile = Join-Path $env:LOCALAPPDATA "AuraMusic\.runtime\desktop.log"
             if (Test-Path $logFile) { Get-Content $logFile }
-            throw "Aura Music.exe --self-test failed with exit code $($p.ExitCode)"
+            throw "NOXTRIX.exe --self-test failed with exit code $($p.ExitCode)"
           }
           Write-Host "Self-test passed!"
 
@@ -150,9 +163,9 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$appVer" "installer.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
 
-          Set-Content -Path "dist\Aura Music\.portable" -Value "portable" -Encoding UTF8
+          Set-Content -Path "dist\NOXTRIX\.portable" -Value "portable" -Encoding UTF8
           Push-Location "dist"
-          7z a -tzip -mx=5 "..\release_out\Aura-Music-Pro-Portable-Win64.zip" "Aura Music" | Out-Null
+          7z a -tzip -mx=5 "..\release_out\NOXTRIX-Portable-Win64.zip" "NOXTRIX" | Out-Null
           Pop-Location
 
           Get-ChildItem "release_out" | Format-Table Name, Length
@@ -164,19 +177,19 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $tag = $env:RELEASE_TAG
-          $title = "Aura Music $tag — Windows 10/11 (64-bit)"
+          $title = "NOXTRIX $tag — Windows 10/11 (64-bit)"
           $notes = @'
-          ## Descarcă Aura Music __TAG__ pentru Windows 10 / 11 (64-bit)
+          ## Descarcă NOXTRIX __TAG__ pentru Windows 10 / 11 (64-bit)
 
-          - **Recomandat (Installer Windows + Auto-Update interactiv):** descarcă **`Aura-Music-Pro-Setup.exe`** de mai jos, deschide-l și urmează pașii (**Next → Next → Install** — nu necesită Python sau drepturi de Administrator). La viitoarele versiuni, aplicația descarcă automat noul installer direct în folderul **Downloads** și îl pornește pentru tine!
-          - **Versiune Portabilă (fără instalare):** descarcă **`Aura-Music-Pro-Portable-Win64.zip`**, dezarhivează folderul oriunde pe PC și pornește **`Aura Music.exe`**.
+          - **Recomandat (Installer Windows + Auto-Update interactiv):** descarcă **`NOXTRIX-Setup.exe`** de mai jos, deschide-l și urmează pașii (**Next → Next → Install** — nu necesită Python sau drepturi de Administrator). La viitoarele versiuni, aplicația descarcă automat noul installer direct în folderul **Downloads** și îl pornește pentru tine!
+          - **Versiune Portabilă (fără instalare):** descarcă **`NOXTRIX-Portable-Win64.zip`**, dezarhivează folderul oriunde pe PC și pornește **`NOXTRIX.exe`**.
 
           ### Noutăți în __TAG__
-          - **Spotify Full Feature Parity**: Istoric navigare (`<` / `>` + `Alt+←/→`), Home autentic cu grid rapid și carusele HD (`640×640`), pagini complete de **Artist** (Discografie, Top piese, Playlist-uri oficiale, Artiști similari) & **Album**, feed **What's New**, management playlist-uri (CRUD + upload copertă), meniu contextual, versuri sincronizate karaoke, Mini-Player & Pro Audio Engine.
-          - **Boot Splash Instant (stil Fortnite / EAC)** cu pre-încărcare paralelă pentru **Spotify Live** și sincronizare cont **Google / Firebase Cloud** înainte de afișarea ferestrei principale.
-          - **Jam & Friend Activity pe Firebase Cloud (Spark Free)**: cod prieten (`AURA-XXXX`), cereri de prietenie, activitate live (Now Playing) și sesiuni Jam sincronizate prin Realtime Database + Firestore.
-          - **Sistem de actualizare interactiv**: descarcă direct în folderul Windows **Downloads** și pornește wizard-ul normal **Next → Install** (fără mod silentios blocat).
-          - **Scrollbars custom** pe tematica Obsidian/Emerald.
+          - **Rebrand NOXTRIX**: Identitate vizuală oficială Hybrid Synth / Industrial cu iconițe vectoriale noi și profil Obsidian/Amber.
+          - **YouTube Lite & Mod Ghost**: Child WebView2 nativ cu zero RAM extra la Pop-Out Overlay, mod Ghost click-through, temă dinamică și Audio Focus intern (auto-pause / ducking).
+          - **Spotify Full Feature Parity & Home Redesign**: Pagină Acasă reproiectată (**Continuă ascultarea**, **Pe Repeat**, **Radio pentru tine**, **Lansări noi**, **Episoade podcast**), redare cu coadă completă, protecție anti-429 cu fallback-uri inteligente din cache/SQLite, istoric navigare (`<` / `>` + `Alt+←/→`), versuri sincronizate karaoke, Mini-Player & Pro Audio Engine.
+          - **Stabilitate, Concurență & Securitate**: Audit complet pe Spotify Live, Soloist/Librespot, DJ Engine (DSP Goertzel), Firebase Social/Jam, Fullscreen Now Playing și Wrapped (eliminare deadlock-uri, XSS, race conditions și optimizare Eco-RAM).
+          - **Native Windows SMTC, Global Hotkeys & Gaming HUD**: Control media hardware complet + notificări click-through pentru jocuri.
 
           > **Notă Windows SmartScreen:** Dacă apare mesajul *Windows protected your PC*, apasă **More info** (*Mai multe informații*) -> **Run anyway** (*Executare oricum*).
           '@.Replace('__TAG__', $tag)
@@ -186,8 +199,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $exists = $false }
 
           if ($exists) {
-            gh release upload $tag "release_out\Aura-Music-Pro-Setup.exe" "release_out\Aura-Music-Pro-Portable-Win64.zip" --clobber
+            gh release upload $tag "release_out\NOXTRIX-Setup.exe" "release_out\NOXTRIX-Portable-Win64.zip" --clobber
             gh release edit $tag --title $title --notes $notes --latest
           } else {
-            gh release create $tag "release_out\Aura-Music-Pro-Setup.exe" "release_out\Aura-Music-Pro-Portable-Win64.zip" --title $title --notes $notes --latest
+            gh release create $tag "release_out\NOXTRIX-Setup.exe" "release_out\NOXTRIX-Portable-Win64.zip" --title $title --notes $notes --latest
           }

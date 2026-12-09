@@ -1,4 +1,4 @@
-name: Deploy Aura Music to GitHub Pages
+name: Deploy NOXTRIX to GitHub Pages
 
 on:
   push:

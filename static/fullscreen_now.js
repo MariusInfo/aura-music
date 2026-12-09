@@ -31,7 +31,8 @@
     lastTrackKey: "",
     lastLyricsHash: "",
     fetchedLyricsKey: "",
-    fetchedLyricsLines: [],
+    lastCssColorsKey: "",
+    lastCssBeatStr: "",
     freqBuf: null,
     smoothBins: new Float32Array(48),
     ws: null,
@@ -154,7 +155,7 @@
     const audio = el("audioElement");
     const video = el("mpVideoElement");
     const playing = Boolean((audio && !audio.paused) || (video && !video.paused));
-    const title = (el("playerTitle") ? el("playerTitle").textContent : "") || (el("mpNowTitle") ? el("mpNowTitle").textContent : "") || "Aura Music";
+    const title = (el("playerTitle") ? el("playerTitle").textContent : "") || (el("mpNowTitle") ? el("mpNowTitle").textContent : "") || "NOXTRIX";
     const rawArtist = (el("playerArtist") ? el("playerArtist").textContent : "") || "";
     const artist = rawArtist.replace(/\s*•\s*(Spotify|Preview|Aura DSP).*$/i, "").trim() || rawArtist;
     const cover = (el("playerCover") ? el("playerCover").getAttribute("src") : "") || (el("mpBigCover") ? el("mpBigCover").getAttribute("src") : "") || "";
@@ -173,7 +174,7 @@
 
     return {
       engine: "local",
-      sourceLabel: `AURA STUDIO • ${fmtText.toUpperCase()}`,
+      sourceLabel: `NOXTRIX • ${fmtText.toUpperCase()}`,
       title,
       artist,
       quality,
@@ -491,16 +492,24 @@
       const c2 = fsn.curC2.map(Math.round);
       const c3 = fsn.curC3.map(Math.round);
 
-      ov.style.setProperty("--fsn-c1-r", c1[0]);
-      ov.style.setProperty("--fsn-c1-g", c1[1]);
-      ov.style.setProperty("--fsn-c1-b", c1[2]);
-      ov.style.setProperty("--fsn-c2-r", c2[0]);
-      ov.style.setProperty("--fsn-c2-g", c2[1]);
-      ov.style.setProperty("--fsn-c2-b", c2[2]);
-      ov.style.setProperty("--fsn-c3-r", c3[0]);
-      ov.style.setProperty("--fsn-c3-g", c3[1]);
-      ov.style.setProperty("--fsn-c3-b", c3[2]);
-      ov.style.setProperty("--fsn-beat", Math.min(1, bass).toFixed(3));
+      const colorsKey = `${c1[0]},${c1[1]},${c1[2]}|${c2[0]},${c2[1]},${c2[2]}|${c3[0]},${c3[1]},${c3[2]}`;
+      if (colorsKey !== fsn.lastCssColorsKey) {
+        fsn.lastCssColorsKey = colorsKey;
+        ov.style.setProperty("--fsn-c1-r", c1[0]);
+        ov.style.setProperty("--fsn-c1-g", c1[1]);
+        ov.style.setProperty("--fsn-c1-b", c1[2]);
+        ov.style.setProperty("--fsn-c2-r", c2[0]);
+        ov.style.setProperty("--fsn-c2-g", c2[1]);
+        ov.style.setProperty("--fsn-c2-b", c2[2]);
+        ov.style.setProperty("--fsn-c3-r", c3[0]);
+        ov.style.setProperty("--fsn-c3-g", c3[1]);
+        ov.style.setProperty("--fsn-c3-b", c3[2]);
+      }
+      const beatStr = Math.min(1, bass).toFixed(3);
+      if (beatStr !== fsn.lastCssBeatStr) {
+        fsn.lastCssBeatStr = beatStr;
+        ov.style.setProperty("--fsn-beat", beatStr);
+      }
 
       ctx.clearRect(0, 0, w, h);
 
@@ -603,13 +612,14 @@
         const actualW = nBars * bw + (nBars - 1) * gap;
         const startX = cx - actualW * 0.5;
 
-        const topGap = 24 * scaleY;
-        const desiredMaxH = Math.min(72 * scaleY, Math.max(46 * scaleY, fsn.artH * 0.20));
+        const topGap = Math.min(24 * scaleY, Math.max(10 * scaleY, h * 0.024));
+        const desiredMaxH = Math.min(72 * scaleY, Math.max(42 * scaleY, fsn.artH * 0.20));
         const safeBottom = h - 194 * scaleY;
-        const availH = Math.max(28 * scaleY, safeBottom - (artBottom + topGap));
+        const maxAllowedBaseY = Math.max(artBottom + 26 * scaleY, Math.min(h - 148 * scaleY, safeBottom));
+        const availH = Math.max(18 * scaleY, maxAllowedBaseY - (artBottom + topGap));
         const maxH = Math.min(desiredMaxH, availH);
-        const baseY = artBottom + topGap + maxH;
-        const minH = Math.max(bw, 5.5 * scaleY);
+        const baseY = Math.min(artBottom + topGap + maxH, maxAllowedBaseY);
+        const minH = Math.min(maxH * 0.55, Math.max(bw, 5.5 * scaleY));
 
         // Luminous accent gradient lifted cleanly from the song's artwork (matches Music Player spectrum style!)
         const topR = Math.min(255, Math.round(c2[0] * 1.18 + 34));
@@ -813,16 +823,20 @@
     }
     const trackKey = `${snap.artist}|${snap.title}`;
     if (trackKey === fsn.fetchedLyricsKey) return;
-    if (!snap.title || snap.title === "Spotify Live" || snap.title === "Aura Music") {
+    if (!snap.title || snap.title === "Spotify" || snap.title === "Spotify Live" || snap.title === "NOXTRIX" || snap.title === "Aura Music") {
       panel.innerHTML = `<div class="fsn-lyric-empty">Pornește o melodie pentru versuri live sincronizate.</div>`;
       return;
     }
 
     fsn.fetchedLyricsKey = trackKey;
-    panel.innerHTML = `<div class="fsn-lyric-empty">Se caută versurile pentru „${snap.title}”...</div>`;
+    panel.innerHTML = "";
+    const loadingDiv = document.createElement("div");
+    loadingDiv.className = "fsn-lyric-empty";
+    loadingDiv.textContent = `Se caută versurile pentru „${snap.title}”...`;
+    panel.appendChild(loadingDiv);
     try {
       const qs = new URLSearchParams({ artist: snap.artist || "", title: snap.title || "" });
-      const r = await fetch(`/api/lyrics?${qs.toString()}`);
+      const r = await fetch(`/api/spotify/lyrics?${qs.toString()}`);
       if (!r.ok) throw new Error("no lyrics");
       const d = await r.json();
       if (fsn.fetchedLyricsKey !== trackKey) return;
@@ -862,7 +876,7 @@
 
     if (el("fsnSourceLabel")) el("fsnSourceLabel").textContent = snap.sourceLabel;
     if (el("fsnTitle")) el("fsnTitle").textContent = snap.title;
-    if (el("fsnArtist")) el("fsnArtist").textContent = snap.artist || "Aura Music";
+    if (el("fsnArtist")) el("fsnArtist").textContent = snap.artist || "NOXTRIX";
     if (el("fsnQualityTag")) {
       el("fsnQualityTag").textContent = snap.quality ? `• ${snap.quality}` : "";
       el("fsnQualityTag").hidden = !snap.quality;
@@ -1044,6 +1058,8 @@
     fsn.artTracked = false;
     fsn.lastCoverUrl = "";
     fsn.lastTrackKey = "";
+    fsn.lastCssColorsKey = "";
+    fsn.lastCssBeatStr = "";
     ov.hidden = false;
     ov.setAttribute("data-fx", fsn.fxMode);
     setArtShape(fsn.artShape);
@@ -1128,6 +1144,13 @@
     // 2. Top Bar Controls
     if (el("fsnCloseBtn")) el("fsnCloseBtn").onclick = () => closeFullscreenNow();
     if (el("fsnOsFsBtn")) el("fsnOsFsBtn").onclick = () => toggleOsFullscreen();
+    document.addEventListener("fullscreenchange", () => {
+      if (document.body.classList.contains("is-frameless-desktop")) return;
+      const active = Boolean(document.fullscreenElement);
+      fsn.isOsFullscreen = active;
+      if (!active) fsn.enteredOsFsOurselves = false;
+      if (el("fsnOsFsBtn")) el("fsnOsFsBtn").classList.toggle("active", active);
+    });
     if (el("fsnShapeBtn")) {
       el("fsnShapeBtn").onclick = () => {
         toggleArtShape();
@@ -1235,7 +1258,7 @@
         const target = getActiveEngine() === "spotify" ? el("spSeekRange") : el("playerSeek");
         if (target) {
           target.value = seekEl.value;
-          if (typeof target.oninput === "function") target.oninput({ target });
+          target.dispatchEvent(new Event("input", { bubbles: true }));
         }
       };
     }
@@ -1250,7 +1273,7 @@
         const target = getActiveEngine() === "spotify" ? el("spVolRange") : el("playerVolume");
         if (target) {
           target.value = volEl.value;
-          if (typeof target.oninput === "function") target.oninput({ target });
+          target.dispatchEvent(new Event("input", { bubbles: true }));
         }
         syncFullscreenUI();
       };
@@ -1263,7 +1286,7 @@
           const step = maxV > 1 ? 0.06 : 0.04;
           const next = Math.max(0, Math.min(maxV, Number(volEl.value || 0) + (e.deltaY < 0 ? step : -step)));
           volEl.value = next;
-          volEl.oninput();
+          volEl.dispatchEvent(new Event("input", { bubbles: true }));
           bumpIdleTimer();
         }, { passive: false });
       }
@@ -1286,33 +1309,41 @@
       const k = e.key.toLowerCase();
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         closeFullscreenNow();
       } else if (e.key === " ") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         if (el("fsnPlayBtn")) el("fsnPlayBtn").click();
         bumpIdleTimer();
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         if (el("fsnNextBtn")) el("fsnNextBtn").click();
         bumpIdleTimer();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         if (el("fsnPrevBtn")) el("fsnPrevBtn").click();
         bumpIdleTimer();
       } else if (k === "l") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         toggleLyricsView();
       } else if (k === "s") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         toggleArtShape();
         if (typeof showToast === "function") showToast(fsn.artShape === "round" ? "Copertă Rotundă (Disc)" : "Copertă Pătrată");
       } else if (k === "v") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         const nextIdx = (FX_MODES.indexOf(fsn.fxMode) + 1) % FX_MODES.length;
         setFxMode(FX_MODES[nextIdx]);
         if (typeof showToast === "function") showToast(`Efect fundal: ${FX_LABELS[FX_MODES[nextIdx]]}`);
       } else if (k === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        e.stopImmediatePropagation();
         toggleOsFullscreen();
       }
     });

@@ -63,15 +63,33 @@ class _VM_COUNTERS_EX2(ctypes.Structure):
     ]
 
 
-def apply_webview2_startup_flags() -> None:
-    """Configure Edge WebView2 startup flags before webview.start() for lower RAM usage."""
+def apply_webview2_startup_flags(disable_hw_media_keys: bool = False) -> None:
+    """Configure Edge WebView2 startup flags before webview.start() for lower RAM usage.
+
+    When native WinRT SMTC is active (`disable_hw_media_keys=True`), appends
+    `HardwareMediaKeyHandling` inside `--disable-features=...` so Edge WebView2 does
+    not register a duplicate media card in Windows 11 Quick Settings.
+    """
     if os.name != "nt":
         return
+    base_args = _WEBVIEW2_LOW_MEM_ARGS
+    if disable_hw_media_keys and "HardwareMediaKeyHandling" not in base_args:
+        base_args = base_args.replace(
+            "--disable-features=",
+            "--disable-features=HardwareMediaKeyHandling,",
+            1,
+        )
     existing = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
     if "--num-raster-threads=" not in existing:
-        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
-            f"{existing} {_WEBVIEW2_LOW_MEM_ARGS}".strip() if existing else _WEBVIEW2_LOW_MEM_ARGS
-        )
+        merged = f"{existing} {base_args}".strip() if existing else base_args
+    else:
+        merged = existing
+        if disable_hw_media_keys and "HardwareMediaKeyHandling" not in merged:
+            if "--disable-features=" in merged:
+                merged = merged.replace("--disable-features=", "--disable-features=HardwareMediaKeyHandling,", 1)
+            else:
+                merged = f"{merged} --disable-features=HardwareMediaKeyHandling".strip()
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = merged
 
 
 def _setup_win32_mem_funcs():
@@ -143,6 +161,7 @@ class WebViewMemoryManager:
         self._form = None
         self._webview = None
         self._browser_pid: int = 0
+        self._extra_browser_pids: dict[str, int] = {}
         self._preferred_low: bool = False
         self._minimized: bool = False
         self._lock = threading.Lock()
@@ -244,17 +263,57 @@ class WebViewMemoryManager:
         if trim:
             threading.Thread(target=self._delayed_trim, args=(0.6,), daemon=True).start()
 
+    def register_extra_browser_pid(self, key: str, pid: int) -> None:
+        """Register an additional child WebView2 BrowserProcessId (e.g., YouTube Lite)."""
+        clean_key = str(key or "").strip()
+        if not clean_key:
+            return
+        with self._lock:
+            if int(pid or 0) > 0:
+                self._extra_browser_pids[clean_key] = int(pid)
+            else:
+                self._extra_browser_pids.pop(clean_key, None)
+
+    def unregister_extra_browser_pid(self, key: str) -> None:
+        clean_key = str(key or "").strip()
+        if not clean_key:
+            return
+        with self._lock:
+            self._extra_browser_pids.pop(clean_key, None)
+
+    def get_process_tree_ram_mb(self, root_pid: int) -> int:
+        """Compute private working set (MB) for a specific process subtree (e.g., child WebView2)."""
+        if os.name != "nt" or self._k32 is None or int(root_pid or 0) <= 0:
+            return 0
+        pids = _collect_process_tree_pids(self._k32, int(root_pid))
+        total_bytes = 0
+        for pid in pids:
+            b = self._query_pid_private_ws_bytes(pid)
+            if b > 0:
+                total_bytes += b
+        if total_bytes <= 0:
+            return 0
+        return max(1, int(round(total_bytes / (1024 * 1024))))
+
     def get_app_tree_pids(self) -> list[int]:
         if os.name != "nt" or self._k32 is None:
             return [os.getpid()]
         k32 = self._k32
         pids = list(_collect_process_tree_pids(k32, os.getpid()))
         seen = set(pids)
-        if self._browser_pid > 0 and self._browser_pid not in seen:
-            for bpid in _collect_process_tree_pids(k32, self._browser_pid):
-                if bpid not in seen:
-                    seen.add(bpid)
-                    pids.append(bpid)
+        roots: list[int] = []
+        if self._browser_pid > 0:
+            roots.append(self._browser_pid)
+        with self._lock:
+            for ep in self._extra_browser_pids.values():
+                if ep > 0:
+                    roots.append(ep)
+        for root_pid in roots:
+            if root_pid not in seen:
+                for bpid in _collect_process_tree_pids(k32, root_pid):
+                    if bpid not in seen:
+                        seen.add(bpid)
+                        pids.append(bpid)
         return pids
 
     def _query_pid_private_ws_bytes(self, pid: int) -> int:
@@ -307,6 +366,49 @@ class WebViewMemoryManager:
             "python_mb": py_mb,
             "process_count": max(1, alive_count),
         }
+
+    def trim_process_tree_for_pid(self, root_pid: int) -> dict[str, int]:
+        """EmptyWorkingSet / trim working set specifically for a child WebView2 process subtree."""
+        if os.name != "nt" or self._k32 is None or int(root_pid or 0) <= 0:
+            return {"trimmed_processes": 0, "root_pid": int(root_pid or 0)}
+
+        k32 = self._k32
+        trimmed = 0
+        neg_one = ctypes.c_size_t(-1)
+        psapi_empty = None
+        try:
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+            psapi.EmptyWorkingSet.restype = wintypes.BOOL
+            psapi_empty = psapi.EmptyWorkingSet
+        except Exception:
+            psapi_empty = None
+
+        for pid in _collect_process_tree_pids(k32, int(root_pid)):
+            hproc = None
+            try:
+                hproc = k32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+                if hproc:
+                    ok = False
+                    if psapi_empty is not None:
+                        try:
+                            ok = bool(psapi_empty(hproc))
+                        except Exception:
+                            ok = False
+                    if not ok:
+                        ok = bool(k32.SetProcessWorkingSetSize(hproc, neg_one, neg_one))
+                    if ok:
+                        trimmed += 1
+            except Exception:
+                pass
+            finally:
+                if hproc:
+                    try:
+                        k32.CloseHandle(hproc)
+                    except Exception:
+                        pass
+
+        return {"trimmed_processes": trimmed, "root_pid": int(root_pid)}
 
     def trim_process_tree(self) -> dict[str, int]:
         if os.name != "nt" or self._k32 is None:

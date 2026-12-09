@@ -114,7 +114,7 @@ def _lerp_color(c0: tuple[int, int, int], c1: tuple[int, int, int], t: float) ->
 
 
 def _make_shimmer_sprite(width: int, height: int):
-    """Pre-render a soft Gaussian highlight streak for silky bar shimmer."""
+    """Pre-render a soft warm highlight streak for silky bar shimmer."""
     from PIL import Image, ImageDraw
 
     sp = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -122,228 +122,114 @@ def _make_shimmer_sprite(width: int, height: int):
     mid = (width - 1) / 2.0
     for x in range(width):
         d = abs(x - mid) / max(1.0, mid)
-        a = int(135 * math.exp(-3.6 * d * d))
+        a = int(125 * math.exp(-3.6 * d * d))
         if a > 0:
-            sd.line([(x, 0), (x, height)], fill=(236, 253, 245, a))
+            sd.line([(x, 0), (x, height)], fill=(255, 240, 214, a))
     return sp
 
 
 def _make_pulse_dot_sprite():
-    """Pre-render a 2x antialiased glowing emerald status dot."""
+    """Pre-render a subtle 2x antialiased amber status dot."""
     from PIL import Image, ImageDraw, ImageFilter
 
     sz = 36
     im = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-    ImageDraw.Draw(im, "RGBA").ellipse([7, 7, sz - 7, sz - 7], fill=(29, 185, 84, 155))
+    ImageDraw.Draw(im, "RGBA").ellipse([9, 9, sz - 9, sz - 9], fill=(255, 123, 0, 120))
     im = im.filter(ImageFilter.GaussianBlur(radius=4))
     core = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-    ImageDraw.Draw(core, "RGBA").ellipse([12, 12, sz - 12, sz - 12], fill=(110, 231, 183, 255))
+    ImageDraw.Draw(core, "RGBA").ellipse([13, 13, sz - 13, sz - 13], fill=(255, 170, 0, 235))
     im = Image.alpha_composite(im, core)
     return im.resize((18, 18), Image.Resampling.LANCZOS)
 
 
 def _make_bar_gradient(width: int, height: int):
-    """Pre-render a smooth emerald-to-mint horizontal gradient strip for the progress bar."""
+    """Pre-render a sleek warm amber-gold horizontal gradient strip for the progress bar."""
     from PIL import Image, ImageDraw
 
     grad = Image.new("RGBA", (max(1, width), max(1, height)), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grad, "RGBA")
-    c_start = (29, 185, 84)     # Spotify Emerald #1db954
-    c_mid = (52, 211, 153)      # Mint Emerald #34d399
-    c_end = (110, 231, 183)     # Bright Mint #6ee7b7
+    c_start = (255, 85, 0)      # NOXTRIX Amber #FF5500
+    c_mid = (255, 123, 0)       # NOXTRIX Orange #FF7B00
+    c_end = (255, 178, 56)      # Warm Gold #FFB238
     denom = max(1, width - 1)
     for x in range(width):
         t = x / denom
-        if t < 0.72:
-            r, g, b = _lerp_color(c_start, c_mid, t / 0.72)
+        if t < 0.70:
+            r, g, b = _lerp_color(c_start, c_mid, t / 0.70)
         else:
-            r, g, b = _lerp_color(c_mid, c_end, (t - 0.72) / 0.28)
+            r, g, b = _lerp_color(c_mid, c_end, (t - 0.70) / 0.30)
         gd.line([(x, 0), (x, height)], fill=(r, g, b, 255))
     return grad
 
 
 def _build_static_backdrop(version: str):
-    """Pre-render a 2x supersampled AAA Obsidian + Aurora Emerald/Violet studio boot card."""
+    """Pre-render a 2x supersampled minimalist obsidian NOXTRIX boot splash."""
     from PIL import Image, ImageDraw, ImageFilter
 
-    S = 2  # 2x supersampling for silky antialiased edges & typography
+    S = 2  # 2x supersampling for razor-sharp edges & logo rendering
     w, h = SPLASH_W * S, SPLASH_H * S
 
-    # 1. Deep Obsidian studio gradient background
-    img = Image.new("RGBA", (w, h), (7, 9, 15, 255))
+    # 1. Deep Obsidian dark surface
+    img = Image.new("RGBA", (w, h), (7, 9, 14, 255))
     bg_draw = ImageDraw.Draw(img, "RGBA")
     for y in range(h):
         t = y / max(1, h - 1)
-        r, g, b = _lerp_color((8, 11, 19), (12, 17, 29), t)
+        r, g, b = _lerp_color((8, 10, 16), (12, 14, 22), t)
         bg_draw.line([(0, y), (w, y)], fill=(r, g, b, 255))
 
-    # 2. Cinematic soft Aurora glows (Violet/Indigo behind icon + Spotify Emerald right/bottom)
+    # 2. Ultra-subtle centered warm amber depth behind wordmark
     glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     gd = ImageDraw.Draw(glow, "RGBA")
-    gd.ellipse([-120, -140, 560, 480], fill=(124, 58, 237, 68))      # Aura Violet halo
-    gd.ellipse([540, -160, 1260, 420], fill=(29, 185, 84, 56))      # Spotify Emerald top-right aura
-    gd.ellipse([660, 260, 1280, 740], fill=(16, 185, 129, 44))      # Emerald bottom glow
-    gd.ellipse([180, 260, 680, 660], fill=(56, 189, 248, 30))       # Subtle Cyan depth
+    gd.ellipse([w // 2 - 420, h // 2 - 220, w // 2 + 420, h // 2 + 120], fill=(255, 110, 0, 32))
+    gd.ellipse([w // 2 - 260, h // 2 - 140, w // 2 + 260, h // 2 + 80], fill=(255, 140, 30, 20))
     glow = glow.filter(ImageFilter.GaussianBlur(radius=96))
     img = Image.alpha_composite(img, glow)
 
-    # 3. Subtle studio radial vignette + fine soft diagonal light sheen (properly alpha-composited!)
-    fx = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fx, "RGBA")
-    # Soft top glass sheen bar
-    fd.ellipse([140, -120, w - 140, 96], fill=(255, 255, 255, 16))
-    # Decorative subtle diagonal studio accent ribbon on far right
-    fd.polygon([(w - 300, 0), (w, 0), (w, 300), (w - 130, 300)], fill=(29, 185, 84, 14))
-    fx = fx.filter(ImageFilter.GaussianBlur(radius=36))
-    img = Image.alpha_composite(img, fx)
-
-    # 4. Crisp subtle ambient audio waveform silhouette on far right (ultra-subtle background motif)
-    wave_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    wd = ImageDraw.Draw(wave_layer, "RGBA")
-    heights = [28, 52, 92, 64, 118, 80, 44, 96, 56, 34]
-    wx_start = w - 210
-    wy_mid = 278
-    for idx_b, bh in enumerate(heights):
-        bx = wx_start + idx_b * 16
-        alpha_b = 20 + (idx_b % 3) * 8
-        wd.rounded_rectangle(
-            [bx, wy_mid - bh // 2, bx + 7, wy_mid + bh // 2],
-            radius=4,
-            fill=(52, 211, 153, alpha_b),
-        )
-    img = Image.alpha_composite(img, wave_layer)
-
-    # 5. Composite all UI elements cleanly via dedicated transparent overlay layers (true RGBA blending!)
+    # 3. Clean hairline outer frame border
     ui = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(ui, "RGBA")
-
-    # Subtle outer studio frame border
-    draw.rectangle([0, 0, w - 1, h - 1], outline=(52, 211, 153, 88), width=2)
-    draw.rectangle([2, 2, w - 3, h - 3], outline=(255, 255, 255, 18), width=2)
-
-    # 6. Top header badges (true dark frosted glass!)
-    f_pill = _load_font(21, bold=True)
-    left_txt = f"AURA ENGINE  v{version}"
-    lw = int(draw.textlength(left_txt, font=f_pill))
-    l_x0, l_y0, l_x1, l_y1 = 48, 42, 48 + lw + 64, 92
-    draw.rounded_rectangle(
-        [l_x0, l_y0, l_x1, l_y1],
-        radius=25,
-        fill=(29, 185, 84, 34),
-        outline=(52, 211, 153, 105),
-        width=2,
-    )
-
-    right_txt = "LOSSLESS 24-BIT  •  LIVE"
-    rw = int(draw.textlength(right_txt, font=f_pill))
-    r_x1 = w - 48
-    r_x0 = r_x1 - rw - 44
-    draw.rounded_rectangle(
-        [r_x0, 42, r_x1, 92],
-        radius=25,
-        fill=(255, 255, 255, 16),
-        outline=(255, 255, 255, 42),
-        width=2,
-    )
+    draw.rectangle([0, 0, w - 1, h - 1], outline=(255, 255, 255, 24), width=2)
+    draw.rectangle([2, 2, w - 3, h - 3], outline=(255, 123, 0, 22), width=2)
     img = Image.alpha_composite(img, ui)
 
-    # Soft glow dot inside left pill + crisp header badge labels
-    dot_glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(dot_glow, "RGBA").ellipse([l_x0 + 18, l_y0 + 15, l_x0 + 38, l_y0 + 35], fill=(52, 211, 153, 190))
-    dot_glow = dot_glow.filter(ImageFilter.GaussianBlur(radius=6))
-    img = Image.alpha_composite(img, dot_glow)
-
-    txt_top = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    td = ImageDraw.Draw(txt_top, "RGBA")
-    td.ellipse([l_x0 + 22, l_y0 + 19, l_x0 + 34, l_y0 + 31], fill=(110, 231, 183, 255))
-    td.text((l_x0 + 46, l_y0 + 11), left_txt, fill=(167, 243, 208, 255), font=f_pill)
-    td.text((r_x0 + 22, 53), right_txt, fill=(203, 213, 225, 235), font=f_pill)
-    img = Image.alpha_composite(img, txt_top)
-
-    # 7. Center-left floating Aura Icon Orb with soft dual-tone halo
-    orb_x, orb_y, orb_sz = 56, 174, 188
-    orb_glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ogd = ImageDraw.Draw(orb_glow, "RGBA")
-    ogd.ellipse([orb_x - 26, orb_y - 26, orb_x + orb_sz + 26, orb_y + orb_sz + 26], fill=(139, 92, 246, 92))
-    ogd.ellipse([orb_x + 20, orb_y + 20, orb_x + orb_sz + 32, orb_y + orb_sz + 32], fill=(29, 185, 84, 72))
-    orb_glow = orb_glow.filter(ImageFilter.GaussianBlur(radius=30))
-    img = Image.alpha_composite(img, orb_glow)
-
-    orb_frame = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ofd = ImageDraw.Draw(orb_frame, "RGBA")
-    ofd.rounded_rectangle(
-        [orb_x, orb_y, orb_x + orb_sz, orb_y + orb_sz],
-        radius=46,
-        fill=(14, 19, 34, 235),
-        outline=(167, 139, 250, 128),
-        width=3,
-    )
-    ofd.rounded_rectangle(
-        [orb_x + 4, orb_y + 4, orb_x + orb_sz - 4, orb_y + orb_sz - 4],
-        radius=42,
-        outline=(255, 255, 255, 26),
-        width=2,
-    )
-    img = Image.alpha_composite(img, orb_frame)
-
-    icon_loaded = False
-    for cand in (ICO_PATH, ASSET_ROOT / "assets" / "aura_music.ico", ASSET_ROOT / "assets" / "aura_studio.ico"):
-        if cand and Path(cand).exists():
+    # 4. Centered iconic NOXTRIX metallic glowing wordmark (pure, uncluttered hero)
+    hero_center_y = int((h - 144) * 0.50)
+    wm_loaded = False
+    for cand in (
+        ASSET_ROOT / "assets" / "icons" / "noxtrix-wordmark.png",
+        ASSET_ROOT / "static" / "icons" / "noxtrix-wordmark.png",
+    ):
+        if cand.exists():
             try:
-                ic = Image.open(cand).convert("RGBA")
-                ic = ic.resize((136, 136), Image.Resampling.LANCZOS)
-                img.alpha_composite(ic, (orb_x + 26, orb_y + 26))
-                icon_loaded = True
+                wm = Image.open(cand).convert("RGBA")
+                target_w = int(w * 0.72)
+                target_h = max(1, int(round(wm.height * (target_w / max(1, wm.width)))))
+                wm = wm.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                wx = (w - target_w) // 2
+                wy = hero_center_y - target_h // 2
+                img.alpha_composite(wm, (wx, wy))
+                wm_loaded = True
                 break
             except Exception:
                 pass
-    if not icon_loaded:
+
+    if not wm_loaded:
         fb_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         fbd = ImageDraw.Draw(fb_layer, "RGBA")
-        bars = [(orb_x + 46, 52), (orb_x + 74, 96), (orb_x + 102, 72), (orb_x + 130, 42)]
-        for bx, bh in bars:
-            fbd.rounded_rectangle(
-                [bx, orb_y + orb_sz - 42 - bh, bx + 16, orb_y + orb_sz - 42],
-                radius=8,
-                fill=(52, 211, 153, 255),
-            )
+        f_title = _load_font(86, bold=True)
+        tw = int(fbd.textlength("NOXTRIX", font=f_title))
+        fbd.text(((w - tw) // 2, hero_center_y - 44), "NOXTRIX", fill=(230, 236, 245, 255), font=f_title)
         img = Image.alpha_composite(img, fb_layer)
 
-    # 8. Brand Title, Subtitle & Frosted Feature Chips (composited cleanly!)
-    brand_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    bd = ImageDraw.Draw(brand_layer, "RGBA")
-    f_title = _load_font(70, bold=True)
-    f_sub = _load_font(26, semibold=False)
-    f_chip = _load_font(19, bold=True)
-
-    tx = 282
-    bd.text((tx, 184), "AURA MUSIC", fill=(0, 0, 0, 120), font=f_title)
-    bd.text((tx, 180), "AURA MUSIC", fill=(248, 250, 252, 255), font=f_title)
-    bd.text((tx + 2, 266), "Spotify Live  •  Lossless 24-bit  •  Studio DSP", fill=(148, 163, 184, 245), font=f_sub)
-
-    chips = [
-        ("SPOTIFY PRELOAD", (29, 185, 84, 38), (52, 211, 153, 110), (110, 231, 183, 255)),
-        ("ECO RAM READY", (139, 92, 246, 40), (167, 139, 250, 110), (216, 180, 254, 255)),
-    ]
-    cx = tx + 2
-    cy = 316
-    for lbl, bg_c, bd_c, fg_c in chips:
-        tw = int(bd.textlength(lbl, font=f_chip))
-        cw = tw + 34
-        bd.rounded_rectangle([cx, cy, cx + cw, cy + 40], radius=20, fill=bg_c, outline=bd_c, width=2)
-        bd.text((cx + 17, cy + 8), lbl, fill=fg_c, font=f_chip)
-        cx += cw + 14
-    img = Image.alpha_composite(img, brand_layer)
-
-    # 9. Clean dark translucent footer shelf (true alpha composite!)
+    # 5. Subtle minimalist footer shelf
     shelf_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     sd = ImageDraw.Draw(shelf_layer, "RGBA")
-    shelf_y = h - 156
-    sd.rectangle([2, shelf_y, w - 3, h - 3], fill=(4, 6, 12, 135))
-    sd.line([(48, shelf_y), (w - 48, shelf_y)], fill=(255, 255, 255, 24), width=2)
+    shelf_y = h - 136
+    sd.rectangle([2, shelf_y, w - 3, h - 3], fill=(6, 8, 13, 125))
+    sd.line([(56, shelf_y), (w - 56, shelf_y)], fill=(255, 255, 255, 16), width=2)
     img = Image.alpha_composite(img, shelf_layer)
 
-    # Downsample 2x -> 1x with LANCZOS and convert to opaque RGB so ImageDraw(..., "RGBA") blends perfectly!
+    # Downsample 2x -> 1x with LANCZOS and convert to opaque RGB
     return img.resize((SPLASH_W, SPLASH_H), Image.Resampling.LANCZOS).convert("RGB")
 
 
@@ -359,7 +245,7 @@ class NativeBootSplash:
         self._revealed: bool = False
         self._target_pct: float = 8.0
         self._display_pct: float = 4.0
-        self._status: str = "Se inițializează Aura Music..."
+        self._status: str = "Se inițializează..."
         self._version: str = APP_VERSION
         self._alpha: int = 255
         self._fade_out: bool = False
@@ -389,7 +275,7 @@ class NativeBootSplash:
             self._alpha = 255
             self._target_pct = 10.0
             self._display_pct = 4.0
-            self._status = "Se inițializează Aura Music Core..."
+            self._status = "Se inițializează..."
             self._version = version or APP_VERSION
             self._t0 = time.monotonic()
             self._ready_event.clear()
@@ -480,7 +366,7 @@ class NativeBootSplash:
             was_running = self._running
             self._target_pct = 100.0
             self._display_pct = 100.0
-            self._status = "Gata! Bun venit în Aura Music"
+            self._status = "Pregătit"
         if not was_running:
             self._reveal_main_window()
             return
@@ -507,7 +393,7 @@ class NativeBootSplash:
         from PIL import Image, ImageDraw
 
         w, h = SPLASH_W, SPLASH_H
-        bx0, by0, bx1, by1 = 26, h - 30, w - 26, h - 22
+        bx0, by0, bx1, by1 = 28, h - 26, w - 28, h - 21
         bar_w = bx1 - bx0
         bar_h = by1 - by0
 
@@ -537,33 +423,28 @@ class NativeBootSplash:
 
         elapsed = time.monotonic() - self._t0
 
-        # Smooth 2x antialiased pulsing emerald indicator dot
-        pulse_scale = 0.65 + 0.35 * (0.5 + 0.5 * math.sin(elapsed * 4.8))
-        dot_a = self._pulse_dot.getchannel("A").point(lambda v: int(v * pulse_scale))
-        frame.paste(self._pulse_dot, (21, h - 59), dot_a)
-
-        # Status text + right-aligned emerald percentage
-        draw.text((43, h - 59), status_txt, fill=(226, 232, 240, 248), font=self._f_status)
+        # Minimalist clean status text + right-aligned percentage
+        draw.text((28, h - 50), status_txt, fill=(184, 194, 210, 238), font=self._f_status)
         pct_str = f"{pct_int}%"
         pw = int(draw.textlength(pct_str, font=self._f_pct))
-        draw.text((w - 26 - pw, h - 59), pct_str, fill=(52, 211, 153, 255), font=self._f_pct)
+        draw.text((w - 28 - pw, h - 50), pct_str, fill=(230, 236, 245, 235), font=self._f_pct)
 
-        # Dark frosted progress track (TRUE RGBA translucency!)
+        # Dark hairline progress track
         draw.rounded_rectangle(
             [bx0, by0, bx1, by1],
-            radius=4,
-            fill=(255, 255, 255, 18),
-            outline=(255, 255, 255, 24),
+            radius=3,
+            fill=(255, 255, 255, 16),
+            outline=(255, 255, 255, 20),
             width=1,
         )
 
-        # Smooth gradient progress fill + subtle emerald under-glow + soft Gaussian shimmer
-        fill_w = max(10, int(bar_w * (cur / 100.0)))
+        # Smooth amber-gold progress fill + subtle under-glow + soft shimmer
+        fill_w = max(8, int(bar_w * (cur / 100.0)))
         if fill_w > 0:
             draw.rounded_rectangle(
                 [bx0 - 1, by0 - 2, bx0 + fill_w + 1, by1 + 2],
-                radius=6,
-                fill=(29, 185, 84, 42),
+                radius=5,
+                fill=(255, 115, 0, 38),
             )
             # 2x supersampled rounded bar mask for razor-sharp curved tips
             mask_2x = Image.new("L", (fill_w * 2, bar_h * 2), 0)
@@ -722,7 +603,7 @@ class NativeBootSplash:
             hwnd = user32.CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
                 cls_name,
-                "Aura Music — Pornire",
+                "NOXTRIX — Pornire",
                 WS_POPUP | WS_VISIBLE,
                 pos_x,
                 pos_y,

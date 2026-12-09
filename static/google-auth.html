@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Autentificare Google — Aura Music Cloud</title>
+  <title>Autentificare Google — NOXTRIX Cloud</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/noxtrix-icon.svg" />
+  <link rel="icon" type="image/png" href="./icons/favicon.png" />
+  <link rel="shortcut icon" href="./icons/favicon.ico" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -97,13 +100,11 @@
 <body>
   <main class="card">
     <div class="orb">
-      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
-      </svg>
+      <img src="./icons/noxtrix-mark.svg" alt="NOXTRIX" width="36" height="36" style="object-fit:contain;filter:drop-shadow(0 0 8px rgba(255,123,0,0.45));" />
     </div>
-    <div class="kicker">AURA MUSIC CLOUD</div>
+    <div class="kicker">NOXTRIX CLOUD</div>
     <h1>Conectare cu Google</h1>
-    <p id="leadText">Apasă butonul de mai jos pentru a alege contul tău Google și a-l sincroniza automat cu aplicația <strong>Aura Music</strong>.</p>
+    <p id="leadText">Apasă butonul de mai jos pentru a alege contul tău Google și a-l sincroniza automat cu aplicația <strong>NOXTRIX</strong>.</p>
 
     <div id="statusBox" class="status"></div>
 
@@ -117,7 +118,7 @@
       <span>Continuă cu Google</span>
     </button>
 
-    <div class="foot">Transfer securizat local (127.0.0.1) către aplicația desktop Aura Music.</div>
+    <div class="foot">Transfer securizat local (127.0.0.1) către aplicația desktop NOXTRIX.</div>
   </main>
 
   <script src="./firebase_config.js?v=3.8.3"></script>
@@ -151,14 +152,14 @@
         }
       } catch (_) {}
       if (!cfg || !cfg.apiKey || !cfg.projectId || !cfg.appId) {
-        throw new Error("Configurația Firebase lipsește din Aura Music.");
+        throw new Error("Configurația Firebase lipsește din NOXTRIX.");
       }
       return cfg;
     }
 
     if (!state) {
       btn.disabled = true;
-      setStatus("Link invalid (lipsește parametrul state). Pornește autentificarea din Aura Music.", "err");
+      setStatus("Link invalid (lipsește parametrul state). Pornește autentificarea din NOXTRIX.", "err");
     } else {
       let fbReady = null;
       btn.addEventListener("click", async () => {
@@ -188,7 +189,7 @@
             throw new Error("Google nu a returnat token-ul de autentificare. Încearcă din nou.");
           }
 
-          setStatus("Se trimite sesiunea securizată către Aura Music...", "info");
+          setStatus("Se trimite sesiunea securizată către NOXTRIX...", "info");
           const resp = await fetch("/api/db/google-auth/complete", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -202,7 +203,7 @@
           try { await authMod.signOut(auth); } catch (_) {}
 
           const name = result.user?.displayName || result.user?.email || "Google";
-          leadText.textContent = `Conectat ca ${name}! Te poți întoarce acum în fereastra Aura Music.`;
+          leadText.textContent = `Conectat ca ${name}! Te poți întoarce acum în fereastra NOXTRIX.`;
           setStatus("✓ Conectat cu succes! Poți închide această filă.", "ok");
           btn.style.display = "none";
           setTimeout(() => { try { window.close(); } catch (_) {} }, 1800);

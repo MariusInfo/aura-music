@@ -55,10 +55,10 @@ RANKS: list[dict[str, Any]] = [
 REWARD_THEMES: list[dict[str, Any]] = [
     {
         "id": "reactive",
-        "name": "Aura Reactivă (Implicit)",
-        "desc": "Schimbă automat culoarea în funcție de secțiune și platformă.",
-        "c1": [99, 102, 241],
-        "c2": [139, 92, 246],
+        "name": "Obsidian • Emerald (Implicit)",
+        "desc": "Estetică Obsidian Monolith cu un singur accent Emerald curat și unitar în toată aplicația.",
+        "c1": [16, 185, 129],
+        "c2": [52, 211, 153],
         "prismatic": False,
         "req_label": "Disponibil din start",
         "req_type": "always",
@@ -309,14 +309,14 @@ ACHIEVEMENTS_CATALOG: list[dict[str, Any]] = [
      "title": "Gigabyte Club", "desc": "Procesează și salvează peste 1 GB (1024 MB) de conținut audio/video.",
      "icon": "harddrive", "stat": "total_mb_saved", "target": 1024, "secret": False},
     {"id": "dl_5gb", "cat": "downloads", "rarity": "mythic", "xp": 1150,
-     "title": "Titanul de 5 GB", "desc": "Procesează și salvează peste 5 GB (5120 MB) de media în Aura Music!",
+     "title": "Titanul de 5 GB", "desc": "Procesează și salvează peste 5 GB (5120 MB) de media în NOXTRIX!",
      "icon": "harddrive", "stat": "total_mb_saved", "target": 5120, "secret": False},
 
     # ========================================================================
     # 2. MUSIC PLAYER & ASCULTARE (20)
     # ========================================================================
     {"id": "pl_first", "cat": "player", "rarity": "bronze", "xp": 50,
-     "title": "Press Play", "desc": "Redă prima melodie în Aura Music Player.",
+     "title": "Press Play", "desc": "Redă prima melodie în NOXTRIX Player.",
      "icon": "play", "stat": "tracks_played", "target": 1, "secret": False},
     {"id": "pl_10_tracks", "cat": "player", "rarity": "bronze", "xp": 100,
      "title": "Warm-Up Session", "desc": "Ascultă 10 melodii în Music Player sau Spotify Live.",
@@ -325,13 +325,13 @@ ACHIEVEMENTS_CATALOG: list[dict[str, Any]] = [
      "title": "Playlist Flow", "desc": "Ascultă 25 de melodii în aplicație.",
      "icon": "music", "stat": "tracks_played", "target": 25, "secret": False},
     {"id": "pl_100_tracks", "cat": "player", "rarity": "gold", "xp": 400,
-     "title": "Meloman Dedicat", "desc": "Ascultă 100 de melodii în Aura Music.",
+     "title": "Meloman Dedicat", "desc": "Ascultă 100 de melodii în NOXTRIX.",
      "icon": "headphones", "stat": "tracks_played", "target": 100, "secret": False},
     {"id": "pl_250_tracks", "cat": "player", "rarity": "platinum", "xp": 700,
      "title": "Audio Addict", "desc": "Atinge 250 de piese redate în sesiunile tale.",
      "icon": "headphones", "stat": "tracks_played", "target": 250, "secret": False},
     {"id": "pl_500_tracks", "cat": "player", "rarity": "mythic", "xp": 1250,
-     "title": "Legendă pe Repeat", "desc": "Redă 500 de melodii în Aura Music!",
+     "title": "Legendă pe Repeat", "desc": "Redă 500 de melodii în NOXTRIX!",
      "icon": "crown", "stat": "tracks_played", "target": 500, "secret": False},
 
     {"id": "pl_time_15m", "cat": "player", "rarity": "bronze", "xp": 60,
@@ -492,7 +492,7 @@ ACHIEVEMENTS_CATALOG: list[dict[str, Any]] = [
      "title": "Selector de Coadă", "desc": "Adaugă 5 melodii în coada de redare Spotify Live.",
      "icon": "list", "stat": "spotify_queue_adds", "target": 5, "secret": False},
     {"id": "sp_dsp_route", "cat": "social", "rarity": "gold", "xp": 300,
-     "title": "Spotify × Aura DSP", "desc": "Redă o piesă Spotify Live prin efectele DSP Live ale Aura Music.",
+     "title": "Spotify × NOXTRIX DSP", "desc": "Redă o piesă Spotify Live prin efectele DSP Live ale NOXTRIX.",
      "icon": "sparkles", "stat": "spotify_dsp_routes", "target": 1, "secret": False},
     {"id": "sp_to_conv", "cat": "social", "rarity": "silver", "xp": 175,
      "title": "Pod Spotify → Studio", "desc": "Trimite o piesă din Spotify Live direct în Convertor.",
@@ -518,7 +518,7 @@ ACHIEVEMENTS_CATALOG: list[dict[str, Any]] = [
     # 6. MĂIESTRIE, SESIUNI, MISIUNI & META (18)
     # ========================================================================
     {"id": "ms_streak_3", "cat": "mastery", "rarity": "silver", "xp": 150,
-     "title": "Ritm Zilnic", "desc": "Folosește Aura Music 3 zile consecutive.",
+     "title": "Ritm Zilnic", "desc": "Folosește NOXTRIX 3 zile consecutive.",
      "icon": "flame", "stat": "best_streak", "target": 3, "secret": False},
     {"id": "ms_streak_7", "cat": "mastery", "rarity": "gold", "xp": 400,
      "title": "Săptămână de Foc", "desc": "Păstrează un streak activ de 7 zile consecutive.",
@@ -563,17 +563,17 @@ ACHIEVEMENTS_CATALOG: list[dict[str, Any]] = [
      "icon": "sparkles", "stat": "rewards_equipped", "target": 1, "secret": False},
 
     {"id": "meta_15", "cat": "mastery", "rarity": "silver", "xp": 250,
-     "title": "Colecționar de Trofee", "desc": "Deblochează 15 realizări din Aura Music.",
+     "title": "Colecționar de Trofee", "desc": "Deblochează 15 realizări din NOXTRIX.",
      "icon": "shield", "stat": "unlocked_non_meta_count", "target": 15, "secret": False},
     {"id": "meta_half", "cat": "mastery", "rarity": "platinum", "xp": 850,
-     "title": "Jumătate spre Glorie", "desc": "Deblochează cel puțin 60 de realizări din Aura Music.",
+     "title": "Jumătate spre Glorie", "desc": "Deblochează cel puțin 60 de realizări din NOXTRIX.",
      "icon": "shield", "stat": "unlocked_non_meta_count", "target": 60, "secret": False},
     {"id": "meta_90", "cat": "mastery", "rarity": "platinum", "xp": 1300,
-     "title": "Aproape de Olimp", "desc": "Deblochează 90 de realizări din catalogul Aura Music.",
+     "title": "Aproape de Olimp", "desc": "Deblochează 90 de realizări din catalogul NOXTRIX.",
      "icon": "crown", "stat": "unlocked_non_meta_count", "target": 90, "secret": False},
     {"id": "meta_platinum", "cat": "mastery", "rarity": "mythic", "xp": 3500,
-     "title": "Zeul AUREI • 100% Platină", "desc": "Deblochează toate celelalte 119 realizări din aplicație!",
-     "icon": "trophy", "stat": "unlocked_non_platinum_count", "target": 119, "secret": False},
+     "title": "Zeul AUREI • 100% Platină", "desc": "Deblochează toate celelalte realizări din aplicație!",
+     "icon": "trophy", "stat": "unlocked_non_platinum_count", "target": 129, "secret": False},
 
     # ========================================================================
     # 7. SECRETE & EASTER EGGS (14)
@@ -607,7 +607,7 @@ ACHIEVEMENTS_CATALOG: list[dict[str, Any]] = [
      "hint": "Ecranul complet elimină orice distragere.",
      "icon": "film", "stat": "fullscreen_toggles", "target": 1, "secret": True},
     {"id": "sec_drag_drop", "cat": "secret", "rarity": "bronze", "xp": 100,
-     "title": "Drop the Bass", "desc": "Încarcă fișiere trăgându-le prin Drag & Drop în fereastra Aura Music.",
+     "title": "Drop the Bass", "desc": "Încarcă fișiere trăgându-le prin Drag & Drop în fereastra NOXTRIX.",
      "hint": "Prinde un fișier din Explorer și lasă-l direct peste aplicație.",
      "icon": "download", "stat": "drag_drop_uses", "target": 1, "secret": True},
     {"id": "sec_artwork", "cat": "secret", "rarity": "bronze", "xp": 100,
@@ -631,10 +631,62 @@ ACHIEVEMENTS_CATALOG: list[dict[str, Any]] = [
      "hint": "Coada Turbo adoră zilele cu descărcări în serie.",
      "icon": "zap", "stat": "max_downloads_single_day", "target": 10, "secret": True},
     {"id": "sec_konami_vibe", "cat": "secret", "rarity": "mythic", "xp": 500,
-     "title": "Aura Secret Pulse", "desc": "Ai descoperit pulsul secret apăsând de 7 ori pe sigla AURA MUSIC!",
-     "hint": "Egalizatorul din sigla AURA MUSIC reacționează dacă insiști...",
+     "title": "NOXTRIX Secret Pulse", "desc": "Ai descoperit pulsul secret apăsând de 7 ori pe sigla NOXTRIX!",
+     "hint": "Simbolul din sigla NOXTRIX reacționează dacă insiști...",
      "icon": "star", "stat": "secret_pulse_unlocked", "target": 1, "secret": True},
+
+    # ========================================================================
+    # 8. AURA MUSIC v2.6.0 — LOSSLESS ANALYZER, HUD, YOUTUBE LITE & GHOST (10)
+    # ========================================================================
+    {"id": "v26_spectral_detective", "cat": "player", "rarity": "bronze", "xp": 110,
+     "title": "Detectiv Spectral", "desc": "Rulează prima analiză în True Lossless Analyzer.",
+     "icon": "wave", "stat": "analyzer_runs", "target": 1, "secret": False},
+    {"id": "v26_fake_hunter", "cat": "player", "rarity": "gold", "xp": 280,
+     "title": "Vânător de Fake-uri", "desc": "Detectează un fișier FAKE_LOSSLESS sau PADDED_HIRES (transcodare/upscale fals).",
+     "icon": "shield", "stat": "analyzer_fakes_detected", "target": 1, "secret": False},
+    {"id": "v26_true_hires", "cat": "player", "rarity": "silver", "xp": 200,
+     "title": "Aur Curat 24-bit", "desc": "Verifică un fișier autentificat TRUE_HIRES în True Lossless Analyzer.",
+     "icon": "gem", "stat": "analyzer_true_hires", "target": 1, "secret": False},
+    {"id": "v26_shadow_control", "cat": "mastery", "rarity": "bronze", "xp": 110,
+     "title": "Control Din Umbră", "desc": "Folosește pentru prima dată un Global Hotkey din afara aplicației.",
+     "icon": "keyboard", "stat": "bg_hotkeys_used", "target": 1, "secret": False},
+    {"id": "v26_hud_commander", "cat": "mastery", "rarity": "silver", "xp": 220,
+     "title": "Comandant HUD", "desc": "Declanșează Gaming HUD Overlay de 25 de ori în timp ce Aura e în fundal.",
+     "icon": "target", "stat": "hud_bg_triggers", "target": 25, "secret": False},
+    {"id": "v26_youtube_zen", "cat": "social", "rarity": "bronze", "xp": 110,
+     "title": "YouTube Zen", "desc": "Activează YouTube Lite cu tema Aura & De-Bloat activ.",
+     "icon": "sparkles", "stat": "yt_zen_activated", "target": 1, "secret": False},
+    {"id": "v26_ghost_mode", "cat": "mastery", "rarity": "silver", "xp": 200,
+     "title": "Mod Fantomă (Ghost Mode)", "desc": "Activează YouTube Pop-Out Overlay și blochează-l în Mod Click-Through.",
+     "icon": "eye", "stat": "yt_ghost_locked_uses", "target": 1, "secret": False},
+    {"id": "v26_multitask_pro", "cat": "mastery", "rarity": "gold", "xp": 300,
+     "title": "Multitasking Pro", "desc": "Controlează un clip din YouTube Ghost Overlay folosind hotkeys fără să-l deblochezi.",
+     "icon": "zap", "stat": "yt_ghost_hotkey_controls", "target": 1, "secret": False},
+    {"id": "v26_zero_ram_waste", "cat": "mastery", "rarity": "bronze", "xp": 110,
+     "title": "Zero Risipă RAM", "desc": "Folosește Eliberează RAM sau Curăță Cache YouTube pentru optimizarea memoriei.",
+     "icon": "leaf", "stat": "yt_ram_optimizations", "target": 1, "secret": False},
+    {"id": "v26_architect", "cat": "mastery", "rarity": "platinum", "xp": 850,
+     "title": "Arhitect Aura v2.6", "desc": "Deblochează cel puțin 5 dintre realizările noi (Analyzer, HUD, YouTube Lite & Ghost Overlay).",
+     "icon": "crown", "stat": "v26_unlocked_count", "target": 5, "secret": False},
 ]
+
+V26_BASE_ACH_IDS = (
+    "v26_spectral_detective",
+    "v26_fake_hunter",
+    "v26_true_hires",
+    "v26_shadow_control",
+    "v26_hud_commander",
+    "v26_youtube_zen",
+    "v26_ghost_mode",
+    "v26_multitask_pro",
+    "v26_zero_ram_waste",
+)
+
+# Keep Platinum 100% target dynamically synced to exact catalog size
+for _ach_item in ACHIEVEMENTS_CATALOG:
+    if _ach_item["id"] == "meta_platinum":
+        _ach_item["target"] = len(ACHIEVEMENTS_CATALOG) - 1
+        break
 
 ACHIEVEMENTS_BY_ID: dict[str, dict[str, Any]] = {a["id"]: a for a in ACHIEVEMENTS_CATALOG}
 
@@ -657,7 +709,7 @@ DAILY_QUEST_POOL: list[dict[str, Any]] = [
     {"id": "dq_fx_tweak_3",  "title": "Laborator de Sunet",       "desc": "Testează 3 efecte DSP sau profiluri audio azi.",         "metric": "audio_tweak",    "target": 3,  "xp": 110, "icon": "sliders"},
     {"id": "dq_lyrics_1",    "title": "Moment Karaoke",           "desc": "Deschide versurile sincronizate la o melodie.",          "metric": "lyrics",         "target": 1,  "xp": 70,  "icon": "mic"},
     {"id": "dq_views_4",     "title": "Tur de Studio",            "desc": "Navighează prin 4 secțiuni diferite azi.",               "metric": "views",          "target": 4,  "xp": 60,  "icon": "compass"},
-    {"id": "dq_views_7",     "title": "Inspectare Completă",      "desc": "Vizitează 7 secțiuni diferite ale Aura Music azi.",      "metric": "views",          "target": 7,  "xp": 100, "icon": "compass"},
+    {"id": "dq_views_7",     "title": "Inspectare Completă",      "desc": "Vizitează 7 secțiuni diferite ale NOXTRIX azi.",      "metric": "views",          "target": 7,  "xp": 100, "icon": "compass"},
 ]
 
 DAILY_BONUS_CHEST_XP = 150
@@ -802,6 +854,15 @@ def _default_state() -> dict[str, Any]:
             "max_pinned_count": 0,
             "perfectionist_downloads": 0,
             "secret_pulse_unlocked": 0,
+            "analyzer_runs": 0,
+            "analyzer_fakes_detected": 0,
+            "analyzer_true_hires": 0,
+            "bg_hotkeys_used": 0,
+            "hud_bg_triggers": 0,
+            "yt_zen_activated": 0,
+            "yt_ghost_locked_uses": 0,
+            "yt_ghost_hotkey_controls": 0,
+            "yt_ram_optimizations": 0,
             "current_streak": 1,
             "best_streak": 1,
             "last_active_date": today,
@@ -1146,6 +1207,8 @@ class AchievementsEngine:
             return sum(1 for k in unlocked if k not in ("meta_15", "meta_half", "meta_90", "meta_platinum"))
         if stat_name == "unlocked_non_platinum_count":
             return sum(1 for k in unlocked if k != "meta_platinum")
+        if stat_name == "v26_unlocked_count":
+            return sum(1 for k in V26_BASE_ACH_IDS if k in unlocked)
         val = s.get(stat_name, 0)
         return float(val) if isinstance(val, (int, float)) else 0.0
 
@@ -1507,6 +1570,32 @@ class AchievementsEngine:
             elif event_type == "secret_pulse":
                 s["secret_pulse_unlocked"] = 1
 
+            elif event_type == "analyzer_completed":
+                s["analyzer_runs"] = int(s.get("analyzer_runs", 0)) + 1
+                verdict = str(payload.get("verdict") or "").strip().upper()
+                if verdict in ("FAKE_LOSSLESS", "PADDED_HIRES"):
+                    s["analyzer_fakes_detected"] = int(s.get("analyzer_fakes_detected", 0)) + 1
+                elif verdict == "TRUE_HIRES":
+                    s["analyzer_true_hires"] = int(s.get("analyzer_true_hires", 0)) + 1
+
+            elif event_type == "bg_hotkey_used":
+                s["bg_hotkeys_used"] = int(s.get("bg_hotkeys_used", 0)) + 1
+
+            elif event_type == "hud_bg_shown":
+                s["hud_bg_triggers"] = int(s.get("hud_bg_triggers", 0)) + 1
+
+            elif event_type == "yt_zen_used":
+                s["yt_zen_activated"] = int(s.get("yt_zen_activated", 0)) + 1
+
+            elif event_type == "yt_ghost_locked":
+                s["yt_ghost_locked_uses"] = int(s.get("yt_ghost_locked_uses", 0)) + 1
+
+            elif event_type == "yt_ghost_hotkey_control":
+                s["yt_ghost_hotkey_controls"] = int(s.get("yt_ghost_hotkey_controls", 0)) + 1
+
+            elif event_type == "yt_ram_optimized":
+                s["yt_ram_optimizations"] = int(s.get("yt_ram_optimizations", 0)) + 1
+
             newly_unlocked, newly_quests, level_up = self._evaluate_all(silent=False)
             self._save_unlocked()
             snap = self._build_snapshot_unlocked()
@@ -1678,7 +1767,7 @@ class AchievementsEngine:
 
     def import_raw(self, raw_data: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw_data, dict) or "stats" not in raw_data or "unlocked" not in raw_data:
-            raise ValueError("Fișier de backup invalid pentru realizările Aura Music.")
+            raise ValueError("Fișier de backup invalid pentru realizările NOXTRIX.")
         with self._lock:
             base = _default_state()
             self._merge_state(base, raw_data)

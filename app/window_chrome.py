@@ -175,10 +175,28 @@ class WindowChromeController:
         except Exception:
             pass
 
+    def _enter_fullscreen_on_ui(self) -> None:
+        import System.Drawing  # type: ignore
+        import System.Windows.Forms as WinForms  # type: ignore
+
+        if self._fullscreen or getattr(self._form, "IsDisposed", False):
+            return
+        self._pre_fs_bounds = self._cached_bounds
+        scr = WinForms.Screen.FromControl(self._form)
+        sb = scr.Bounds
+        self._fullscreen = True
+        self._form.WindowState = WinForms.FormWindowState.Normal
+        self._form.MaximizedBounds = System.Drawing.Rectangle(0, 0, sb.Width, sb.Height)
+        self._form.Bounds = System.Drawing.Rectangle(sb.X, sb.Y, sb.Width, sb.Height)
+        self._apply_corner_rounding(round_corners=False)
+        self._emit_state()
+
     def _exit_fullscreen_on_ui(self) -> None:
         import System.Drawing  # type: ignore
         import System.Windows.Forms as WinForms  # type: ignore
 
+        if not self._fullscreen or getattr(self._form, "IsDisposed", False):
+            return
         self._fullscreen = False
         self._form.TopMost = False
         self._form.WindowState = WinForms.FormWindowState.Normal
@@ -188,31 +206,50 @@ class WindowChromeController:
         self._apply_corner_rounding(round_corners=True)
         self._emit_state()
 
+    def enter_fullscreen(self) -> None:
+        if not self._form:
+            return
+        try:
+            if not getattr(self._form, "InvokeRequired", False):
+                self._enter_fullscreen_on_ui()
+                return
+            import System  # type: ignore
+
+            self._form.BeginInvoke(System.Action(self._enter_fullscreen_on_ui))
+        except Exception:
+            pass
+
+    def exit_fullscreen(self) -> None:
+        if not self._form:
+            return
+        try:
+            if not getattr(self._form, "InvokeRequired", False):
+                self._exit_fullscreen_on_ui()
+                return
+            import System  # type: ignore
+
+            self._form.BeginInvoke(System.Action(self._exit_fullscreen_on_ui))
+        except Exception:
+            pass
+
     def toggle_fullscreen(self) -> None:
         if not self._form:
             return
         try:
             import System  # type: ignore
-            import System.Drawing  # type: ignore
-            import System.Windows.Forms as WinForms  # type: ignore
 
             def _do() -> None:
                 if getattr(self._form, "IsDisposed", False):
                     return
                 if not self._fullscreen:
-                    self._pre_fs_bounds = self._cached_bounds
-                    scr = WinForms.Screen.FromControl(self._form)
-                    sb = scr.Bounds
-                    self._fullscreen = True
-                    self._form.WindowState = WinForms.FormWindowState.Normal
-                    self._form.MaximizedBounds = System.Drawing.Rectangle(0, 0, sb.Width, sb.Height)
-                    self._form.Bounds = System.Drawing.Rectangle(sb.X, sb.Y, sb.Width, sb.Height)
-                    self._apply_corner_rounding(round_corners=False)
-                    self._emit_state()
+                    self._enter_fullscreen_on_ui()
                 else:
                     self._exit_fullscreen_on_ui()
 
-            self._form.BeginInvoke(System.Action(_do))
+            if not getattr(self._form, "InvokeRequired", False):
+                _do()
+            else:
+                self._form.BeginInvoke(System.Action(_do))
         except Exception:
             pass
 

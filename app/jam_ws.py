@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import random
 import secrets
 import time
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
 
 
 class LocalJamHub:
@@ -52,8 +60,9 @@ class LocalJamHub:
             "friends": self._friends_snapshot(),
             "serverTime": int(time.time() * 1000),
         }
-        for c in list(self.clients.values()):
-            await self._send(c["ws"], payload)
+        tasks = [self._send(c["ws"], payload) for c in list(self.clients.values())]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def _serialize_room(self, room: dict[str, Any]) -> dict[str, Any]:
         participants = []
@@ -73,6 +82,7 @@ class LocalJamHub:
         return {
             "code": room["code"],
             "hostId": room["hostId"],
+            "allowGuestControl": bool(room.get("allowGuestControl", False)),
             "participants": participants,
             "state": room["state"],
             "queue": room["queue"],
@@ -81,12 +91,15 @@ class LocalJamHub:
 
     async def _broadcast_room(self, room: dict[str, Any]) -> None:
         payload = {"type": "room_state", "room": self._serialize_room(room)}
+        tasks = []
         for cid in list(room["members"]):
             c = self.clients.get(cid)
             if c:
-                await self._send(c["ws"], payload)
+                tasks.append(self._send(c["ws"], payload))
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _leave_room(self, client: dict[str, Any]) -> None:
+    async def _leave_room(self, client: dict[str, Any], broadcast_friends: bool = True) -> None:
         code = client.get("roomCode")
         if not code:
             return
@@ -101,7 +114,8 @@ class LocalJamHub:
             if room["hostId"] == client["id"]:
                 room["hostId"] = next(iter(room["members"]))
             await self._broadcast_room(room)
-        await self._broadcast_friends()
+        if broadcast_friends:
+            await self._broadcast_friends()
 
     async def handle_ws(self, ws: WebSocket) -> None:
         await ws.accept()
@@ -153,15 +167,16 @@ class LocalJamHub:
                 elif mtype == "create_room":
                     await self._leave_room(client)
                     code = self._gen_code()
-                    init_st = msg.get("initialState") or {}
+                    init_st = msg.get("initialState") if isinstance(msg.get("initialState"), dict) else {}
                     room = {
                         "code": code,
                         "hostId": cid,
+                        "allowGuestControl": bool(msg.get("allowGuestControl", False)),
                         "members": {cid},
                         "state": {
                             "track": init_st.get("track"),
                             "playing": bool(init_st.get("playing")),
-                            "positionMs": max(0, int(init_st.get("positionMs") or 0)),
+                            "positionMs": max(0, _safe_int(init_st.get("positionMs"), 0)),
                             "updatedAt": now_ms,
                         },
                         "queue": [],
@@ -170,6 +185,14 @@ class LocalJamHub:
                     client["roomCode"] = code
                     await self._broadcast_room(room)
                     await self._broadcast_friends()
+
+                elif mtype == "set_guest_control":
+                    code = client.get("roomCode")
+                    room = self.rooms.get(code) if code else None
+                    if not room or room["hostId"] != cid:
+                        continue
+                    room["allowGuestControl"] = bool(msg.get("allowGuestControl", False))
+                    await self._broadcast_room(room)
 
                 elif mtype == "join_room":
                     code = str(msg.get("code") or "").strip().upper()
@@ -192,10 +215,12 @@ class LocalJamHub:
                     room = self.rooms.get(code) if code else None
                     if not room:
                         continue
+                    if room["hostId"] != cid and not room.get("allowGuestControl", False):
+                        continue
                     room["state"] = {
                         "track": msg.get("track") or room["state"].get("track"),
                         "playing": bool(msg.get("playing")),
-                        "positionMs": max(0, int(msg.get("positionMs") or 0)),
+                        "positionMs": max(0, _safe_int(msg.get("positionMs"), 0)),
                         "updatedAt": now_ms,
                         "updatedBy": cid,
                     }
@@ -223,7 +248,9 @@ class LocalJamHub:
                     room = self.rooms.get(code) if code else None
                     if not room or not room["queue"]:
                         continue
-                    idx = int(msg.get("index", 0))
+                    if room["hostId"] != cid and not room.get("allowGuestControl", False):
+                        continue
+                    idx = _safe_int(msg.get("index", 0), -1)
                     if 0 <= idx < len(room["queue"]):
                         room["queue"].pop(idx)
                     await self._broadcast_room(room)
@@ -233,8 +260,8 @@ class LocalJamHub:
         except (WebSocketDisconnect, Exception):
             pass
         finally:
-            await self._leave_room(client)
             self.clients.pop(cid, None)
+            await self._leave_room(client, broadcast_friends=False)
             await self._broadcast_friends()
 
 

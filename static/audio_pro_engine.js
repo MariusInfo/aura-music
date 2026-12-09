@@ -381,7 +381,7 @@
      ========================================================================= */
   function updateTriggerButtonStates() {
     const active = !isAllBypassed() || prefs.crossfadeSec > 0;
-    for (const id of ["btnSpAudioEngine", "btnDockAudioEngine"]) {
+    for (const id of ["btnSpAudioEngine", "btnDockAudioEngine", "btnMpAudioEngine"]) {
       const b = document.getElementById(id);
       if (b) b.classList.toggle("active", active);
     }
@@ -401,7 +401,7 @@
     popoverEl.innerHTML = `
       <div class="ap-head">
         <div class="ap-head-title">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1db954" stroke-width="2.2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
           <h4>Audio Engine Pro</h4>
           <span class="ap-bypass-pill ${bypassed ? "" : "active-dsp"}">${bypassed ? "Bypass Lossless" : "DSP Activ"}</span>
         </div>
@@ -609,7 +609,8 @@
       popoverEl &&
       !popoverEl.contains(e.target) &&
       !e.target.closest("#btnSpAudioEngine") &&
-      !e.target.closest("#btnDockAudioEngine")
+      !e.target.closest("#btnDockAudioEngine") &&
+      !e.target.closest("#btnMpAudioEngine")
     ) {
       closePopover();
     }
@@ -621,8 +622,10 @@
   document.addEventListener("DOMContentLoaded", () => {
     const bSp = document.getElementById("btnSpAudioEngine");
     const bDk = document.getElementById("btnDockAudioEngine");
+    const bMp = document.getElementById("btnMpAudioEngine");
     if (bSp) bSp.onclick = (e) => { e.stopPropagation(); togglePopover(); };
     if (bDk) bDk.onclick = (e) => { e.stopPropagation(); togglePopover(); };
+    if (bMp) bMp.onclick = (e) => { e.stopPropagation(); togglePopover(); };
     updateTriggerButtonStates();
   });
 

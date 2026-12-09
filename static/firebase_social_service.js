@@ -17,6 +17,7 @@ const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function sanitizeImageUrl(url) {
   const s = String(url || "").trim();
   if (!s || s.startsWith("data:") || s.startsWith("blob:")) return "";
+  if (/["'<>\n\r]/.test(s)) return "";
   if (s.startsWith("https://") || s.startsWith("http://")) {
     return s.slice(0, 512);
   }
@@ -232,13 +233,15 @@ function detachFriendPresenceListeners() {
   state.presenceMap.clear();
 }
 
-function detachJamListener() {
+function detachJamListener({ cancelOnDisconnect = true } = {}) {
   if (typeof state.unsubJamRoom === "function") {
     try { state.unsubJamRoom(); } catch (_) {}
     state.unsubJamRoom = null;
   }
   if (state.activeMemberOnDisconnect) {
-    try { state.activeMemberOnDisconnect.cancel(); } catch (_) {}
+    if (cancelOnDisconnect) {
+      try { state.activeMemberOnDisconnect.cancel(); } catch (_) {}
+    }
     state.activeMemberOnDisconnect = null;
   }
   state.activeJamCode = "";
@@ -247,7 +250,7 @@ function detachJamListener() {
   state.lastJamPublishSig = "";
 }
 
-function teardownAllListeners({ markOffline = false } = {}) {
+function teardownAllListeners({ markOffline = false, cancelOnDisconnect = true } = {}) {
   const prevCtx = state.ctx;
   const prevUid = state.uid;
   const prevJamCode = state.activeJamCode;
@@ -267,7 +270,7 @@ function teardownAllListeners({ markOffline = false } = {}) {
     } catch (_) {}
   }
 
-  detachJamListener();
+  detachJamListener({ cancelOnDisconnect });
   detachFriendPresenceListeners();
 
   if (typeof state.unsubIncomingReqs === "function") {
@@ -287,7 +290,9 @@ function teardownAllListeners({ markOffline = false } = {}) {
     state.unsubServerOffset = null;
   }
   if (state.activePresenceOnDisconnect) {
-    try { state.activePresenceOnDisconnect.cancel(); } catch (_) {}
+    if (cancelOnDisconnect) {
+      try { state.activePresenceOnDisconnect.cancel(); } catch (_) {}
+    }
     state.activePresenceOnDisconnect = null;
   }
 
@@ -455,7 +460,7 @@ async function sendFriendRequestByCode(rawCode) {
     throw new Error("Acesta este propriul tău cod de prieten!");
   }
 
-  const { collection, query, where, limit, getDocs, doc, setDoc, serverTimestamp } = ctx.mods;
+  const { collection, query, where, limit, getDocs, doc, getDoc, setDoc, serverTimestamp } = ctx.mods;
   const q = query(collection(ctx.db, "users"), where("friendCode", "==", code), limit(1));
   const snap = await getDocs(q);
   if (snap.empty) {
@@ -473,6 +478,41 @@ async function sendFriendRequestByCode(rawCode) {
   if (state.friendsMap.has(toUid)) {
     throw new Error(`${target.displayName || code} este deja în lista ta de prieteni!`);
   }
+
+  // Check if there is already a pending reverse request (${toUid}_${fromUid}) -> accept directly instead of duplicating
+  const reverseReqId = `${toUid}_${fromUid}`;
+  const localIncoming = state.incomingRequests.find((r) => r.fromUid === toUid && r.status === "pending");
+  if (localIncoming) {
+    await acceptFriendRequest(localIncoming);
+    return {
+      ok: true,
+      autoAccepted: true,
+      targetName: String(target.displayName || localIncoming.fromName || code),
+      toUid,
+    };
+  }
+  try {
+    const revSnap = await getDoc(doc(ctx.db, "friendRequests", reverseReqId));
+    if (revSnap.exists()) {
+      const revData = revSnap.data() || {};
+      if (String(revData.status || "") === "pending") {
+        await acceptFriendRequest({
+          id: reverseReqId,
+          fromUid: toUid,
+          toUid: fromUid,
+          fromName: String(revData.fromName || target.displayName || "Prieten Aura"),
+          fromAvatar: sanitizeImageUrl(revData.fromAvatar || target.avatar || ""),
+          fromFriendCode: String(revData.fromFriendCode || target.friendCode || code),
+        });
+        return {
+          ok: true,
+          autoAccepted: true,
+          targetName: String(target.displayName || revData.fromName || code),
+          toUid,
+        };
+      }
+    }
+  } catch (_) {}
 
   const reqId = `${fromUid}_${toUid}`;
   await setDoc(doc(ctx.db, "friendRequests", reqId), {
@@ -564,7 +604,7 @@ async function removeFriend(friendUid) {
 function attachRtdbCoreListeners() {
   const ctx = state.ctx;
   if (!ctx || !ctx.rtdb || !ctx.dbMods || !ctx.user) return;
-  const { ref, onValue, onDisconnect, update, serverTimestamp } = ctx.dbMods;
+  const { ref, get, set, onValue, onDisconnect, update, serverTimestamp } = ctx.dbMods;
   const uid = ctx.user.uid;
 
   // 1) Server clock offset for zero-drift Jam playback sync across PCs
@@ -607,6 +647,27 @@ function attachRtdbCoreListeners() {
           activeJamCode: null,
         });
         state.rtdbPermissionError = false;
+
+        // Step C: Re-arm Jam membership + onDisconnect if currently in an active Jam room
+        const activeCode = state.activeJamCode;
+        if (activeCode) {
+          try {
+            const jamSnap = await get(ref(ctx.rtdb, `jams/${activeCode}`));
+            if (state.activeJamCode === activeCode && jamSnap.exists()) {
+              const memberRef = ref(ctx.rtdb, `jams/${activeCode}/members/${uid}`);
+              const odMember = onDisconnect(memberRef);
+              state.activeMemberOnDisconnect = odMember;
+              await odMember.remove();
+              const prevMe = state.jamRoom?.members?.find((m) => m.uid === uid);
+              await set(memberRef, {
+                uid,
+                name: state.displayName || getPreferredDisplayName(ctx.user),
+                avatar: state.avatar || getPreferredAvatarUrl(ctx.user),
+                joinedAt: (prevMe && prevMe.joinedAt) || serverTimestamp(),
+              });
+            }
+          } catch (_) {}
+        }
 
         // Re-push current nowPlaying once on (re)connect (if not private)
         if (!state.privateSession && state.lastLocalPlaybackSnap) {
@@ -940,10 +1001,19 @@ async function createJam(initialPlayback = null) {
   const roomRef = ref(ctx.rtdb, `jams/${code}`);
   const memberRef = ref(ctx.rtdb, `jams/${code}/members/${uid}`);
 
-  await set(roomRef, initialRoom);
   const odMember = onDisconnect(memberRef);
   state.activeMemberOnDisconnect = odMember;
   await odMember.remove();
+
+  try {
+    await set(roomRef, initialRoom);
+  } catch (err) {
+    try { await odMember.cancel(); } catch (_) {}
+    if (state.activeMemberOnDisconnect === odMember) {
+      state.activeMemberOnDisconnect = null;
+    }
+    throw err;
+  }
 
   await update(ref(ctx.rtdb, `presence/${uid}`), {
     activeJamCode: code,
@@ -1221,9 +1291,9 @@ function bootSocialService() {
     });
   }
 
-  // Cleanly detach listeners on app/tab close
+  // Cleanly detach local listeners on app/tab close WITHOUT canceling server-side onDisconnect hooks
   window.addEventListener("beforeunload", () => {
-    teardownAllListeners({ markOffline: false });
+    teardownAllListeners({ markOffline: false, cancelOnDisconnect: false });
   });
 }
 

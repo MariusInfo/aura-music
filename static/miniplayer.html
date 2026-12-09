@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Aura Mini-Player</title>
+  <title>NOXTRIX Mini-Player</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/noxtrix-icon.svg" />
+  <link rel="icon" type="image/png" href="./icons/favicon.png" />
+  <link rel="shortcut icon" href="./icons/favicon.ico" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
     html, body {
@@ -72,9 +75,9 @@
 <body>
   <div class="mp-mini pywebview-drag-region">
     <div class="mp-top">
-      <img id="mCov" class="mp-cov" src="" alt="" />
+      <img id="mCov" class="mp-cov" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/%3E" alt="" />
       <div class="mp-info">
-        <div id="mTitle" class="mp-title">Aura Music</div>
+        <div id="mTitle" class="mp-title">NOXTRIX</div>
         <div id="mArtist" class="mp-artist">Mini-Player</div>
       </div>
       <div class="mp-grp">
@@ -101,8 +104,12 @@
   </div>
   <script>
     const el = (id) => document.getElementById(id);
+    const EMPTY_COV = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/%3E";
     let seeking = false;
     let lastDurMs = 0;
+    let seekTimer = null;
+    let lastSeekTs = 0;
+    let pollTimer = null;
 
     function fmt(sec) {
       const s = Math.max(0, Math.floor(sec || 0));
@@ -117,16 +124,26 @@
       }).catch(() => {});
     }
 
+    function dispatchSeekNow() {
+      if (lastDurMs > 0) {
+        sendCmd("seek", Math.round((Number(el("mSeek").value) / 100) * lastDurMs));
+      }
+    }
+
     async function poll() {
       try {
         const r = await fetch("/api/spotify/miniplayer/state", { cache: "no-store" });
         if (!r.ok) return;
         const s = await r.json();
-        el("mTitle").textContent = s.title || "Aura Music";
+        el("mTitle").textContent = s.title || "NOXTRIX";
         el("mArtist").textContent = s.artist || "";
-        if (s.cover && el("mCov").dataset.src !== s.cover) {
-          el("mCov").dataset.src = s.cover;
-          el("mCov").src = s.cover.startsWith("/") || s.cover.startsWith("data:") ? s.cover : `/api/proxy-image?url=${encodeURIComponent(s.cover)}`;
+        const covImg = el("mCov");
+        const nextCov = s.cover || "";
+        if (nextCov !== (covImg.dataset.src || "")) {
+          covImg.dataset.src = nextCov;
+          covImg.src = nextCov
+            ? (nextCov.startsWith("/") || nextCov.startsWith("data:") ? nextCov : `/api/proxy-image?url=${encodeURIComponent(nextCov)}`)
+            : EMPTY_COV;
         }
         el("mPlay").textContent = s.playing ? "⏸" : "▶";
         el("mLike").style.visibility = s.can_like ? "visible" : "hidden";
@@ -136,10 +153,13 @@
         const posMs = Number(s.position_ms || 0);
         el("mCur").textContent = fmt(posMs / 1000);
         el("mDur").textContent = fmt(lastDurMs / 1000);
-        if (!seeking && lastDurMs > 0) {
-          el("mSeek").value = ((posMs / lastDurMs) * 100).toFixed(2);
+        if (!seeking) {
+          el("mSeek").value = lastDurMs > 0 ? ((posMs / lastDurMs) * 100).toFixed(2) : "0";
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        pollTimer = setTimeout(poll, 450);
+      }
     }
 
     el("mPlay").onclick = () => sendCmd("toggle");
@@ -149,14 +169,34 @@
     el("mReturn").onclick = () => fetch("/api/spotify/miniplayer/close?restore=true", { method: "POST" }).catch(() => {});
     el("mClose").onclick = () => fetch("/api/spotify/miniplayer/close?restore=false", { method: "POST" }).catch(() => {});
 
+    const endSeeking = () => { seeking = false; };
     el("mSeek").addEventListener("pointerdown", () => { seeking = true; });
-    el("mSeek").addEventListener("pointerup", () => { seeking = false; });
+    el("mSeek").addEventListener("pointerup", endSeeking);
+    el("mSeek").addEventListener("pointercancel", endSeeking);
+    window.addEventListener("pointerup", endSeeking);
+    window.addEventListener("pointercancel", endSeeking);
     el("mSeek").oninput = () => {
-      if (lastDurMs > 0) sendCmd("seek", Math.round((Number(el("mSeek").value) / 100) * lastDurMs));
+      if (lastDurMs <= 0) return;
+      const now = Date.now();
+      if (now - lastSeekTs >= 120) {
+        lastSeekTs = now;
+        if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
+        dispatchSeekNow();
+      } else if (!seekTimer) {
+        seekTimer = setTimeout(() => {
+          seekTimer = null;
+          lastSeekTs = Date.now();
+          dispatchSeekNow();
+        }, Math.max(20, 120 - (now - lastSeekTs)));
+      }
+    };
+    el("mSeek").onchange = () => {
+      if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
+      lastSeekTs = Date.now();
+      dispatchSeekNow();
     };
 
     poll();
-    setInterval(poll, 450);
   </script>
 </body>
 </html>

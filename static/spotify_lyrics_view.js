@@ -242,7 +242,7 @@
         n.classList.toggle("active", i === idx);
         n.classList.toggle("passed", idx >= 0 && i < idx);
         if (i === idx && autoScrollAllowed) {
-          n.scrollIntoView({ behavior: document.body.classList.contains("eco-ram") ? "auto" : "smooth", block: "center" });
+          n.scrollIntoView({ behavior: document.body.classList.contains("eco-ram-mode") ? "auto" : "smooth", block: "center" });
         }
       });
     }
@@ -255,7 +255,7 @@
         const act = i === idx;
         n.classList.toggle("active", act);
         if (act && autoScrollAllowed && !el("spDrawerLyricsPane").hidden) {
-          n.scrollIntoView({ behavior: document.body.classList.contains("eco-ram") ? "auto" : "smooth", block: "center" });
+          n.scrollIntoView({ behavior: document.body.classList.contains("eco-ram-mode") ? "auto" : "smooth", block: "center" });
         }
       });
     }
@@ -291,7 +291,7 @@
       drawerBox.innerHTML = "";
       if (currentParsedLines.length) {
         const badge = document.createElement("div");
-        badge.style.cssText = "font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;color:#34d399;letter-spacing:0.08em;margin-bottom:6px;opacity:0.9";
+        badge.style.cssText = "font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;color:var(--accent-2);letter-spacing:0.08em;margin-bottom:6px;opacity:0.9";
         badge.textContent = `● ${currentSourceLabel.toUpperCase()} (CLICK PENTRU SEEK)`;
         drawerBox.appendChild(badge);
         currentParsedLines.forEach((ln) => {
@@ -333,6 +333,7 @@
     const pane = el("spLyricsStagePane");
     if (!pane) return;
     const next = forceState === null ? !stageOpen : Boolean(forceState);
+    if (next === stageOpen) return;
     stageOpen = next;
     pane.hidden = !stageOpen;
     if (el("btnSpLyricsStageToggle")) el("btnSpLyricsStageToggle").classList.toggle("active", stageOpen);
@@ -427,10 +428,11 @@
       };
     }
 
-    if (!force && lastNpTrackId === (tr.id || tr.title)) {
+    const reqId = tr.id || tr.title;
+    if (!force && lastNpTrackId === reqId) {
       return;
     }
-    lastNpTrackId = tr.id || tr.title;
+    lastNpTrackId = reqId;
 
     // 1. Load Track Credits card
     const credBox = el("spNpCreditsBody");
@@ -440,12 +442,15 @@
       if (!cred && tr.id) {
         try {
           const rc = await fetch(`/api/spotify/track/${encodeURIComponent(tr.id)}/credits`);
+          if (lastNpTrackId !== reqId) return;
           if (rc.ok) {
             cred = await rc.json();
+            if (lastNpTrackId !== reqId) return;
             creditsCardCache.set(tr.id, cred);
           }
         } catch (_) {}
       }
+      if (lastNpTrackId !== reqId) return;
       const fullTr = (cred && cred.track) || tr;
       credBox.innerHTML = "";
       const addRow = (k, v, clickFn = null) => {
@@ -477,25 +482,31 @@
       if (!arId && leadArtist.name) {
         try {
           const rr = await fetch(`/api/spotify/artist/resolve?name=${encodeURIComponent(leadArtist.name)}`);
+          if (lastNpTrackId !== reqId) return;
           const rd = await rr.json();
+          if (lastNpTrackId !== reqId) return;
           if (rd && rd.id) arId = rd.id;
         } catch (_) {}
       }
+      if (lastNpTrackId !== reqId) return;
       if (arId) {
         let arData = artistCardCache.get(arId);
         if (!arData) {
           try {
-            const ra = await fetch(`/api/spotify/artist/${encodeURIComponent(arId)}`);
+            const ra = await fetch(`/api/spotify/artist/${encodeURIComponent(arId)}/brief`);
+            if (lastNpTrackId !== reqId) return;
             if (ra.ok) {
               arData = await ra.json();
+              if (lastNpTrackId !== reqId) return;
               artistCardCache.set(arId, arData);
             }
           } catch (_) {}
         }
+        if (lastNpTrackId !== reqId) return;
         if (arData) {
           arCard.hidden = false;
           const img = el("spNpArtistImg");
-          if (img) img.src = typeof resolveCoverSrc === "function" ? resolveCoverSrc(arData.thumbnail) : arData.thumbnail;
+          if (img && arData.thumbnail) img.src = typeof resolveCoverSrc === "function" ? resolveCoverSrc(arData.thumbnail) : arData.thumbnail;
           if (el("spNpArtistName")) {
             el("spNpArtistName").textContent = arData.title || leadArtist.name;
             el("spNpArtistName").onclick = () => br.openArtist(arData.id);
@@ -536,18 +547,25 @@
     if (nxtWrap) {
       try {
         const rq = await fetch(`/api/spotify/queue?t=${Date.now()}`, { cache: "no-store" });
+        if (lastNpTrackId !== reqId) return;
         const dq = await rq.json();
+        if (lastNpTrackId !== reqId) return;
         const firstNext = (dq.queue || [])[0] || null;
         if (firstNext) {
           nxtWrap.innerHTML = `
             <div class="sp-np-next-row" id="spNpNextClick">
-              <img src="${typeof resolveCoverSrc === "function" ? resolveCoverSrc(firstNext.thumbnail || firstNext.cover_small) : (firstNext.thumbnail || "")}" alt="" />
+              <img alt="" />
               <div style="min-width:0;flex:1">
                 <div class="sp-pl-name"></div>
                 <div class="sp-pl-sub"></div>
               </div>
             </div>
           `;
+          const nImg = nxtWrap.querySelector("img");
+          const rawThumb = firstNext.thumbnail || firstNext.cover_small || "";
+          if (nImg && rawThumb) {
+            nImg.src = typeof resolveCoverSrc === "function" ? resolveCoverSrc(rawThumb) : rawThumb;
+          }
           nxtWrap.querySelector(".sp-pl-name").textContent = firstNext.title;
           nxtWrap.querySelector(".sp-pl-sub").textContent = firstNext.artist;
           nxtWrap.querySelector("#spNpNextClick").onclick = () => {

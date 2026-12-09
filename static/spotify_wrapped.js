@@ -77,6 +77,7 @@
     weeklyData: null,
     wrappedData: null,
     loading: false,
+    loadReqId: 0,
     // Story player state
     storyOpen: false,
     storySlide: 0,
@@ -87,31 +88,36 @@
     storyProgress: 0,
     // Scrobbler state (Spotify Live only)
     scrobbleTrackKey: "",
+    scrobbleTrackMeta: null,
     scrobbleAccumSec: 0,
-    scrobbleSentForKey: "",
+    scrobbleSentForPlay: false,
+    scrobbleLastPosSec: -1,
+    scrobbleLastTickTs: 0,
   };
 
   // ==========================================================================
   // DATA FETCHING (SPOTIFY-ONLY ENDPOINTS)
   // ==========================================================================
   async function loadCurrentModeData(forceSync = false) {
-    if (st.loading) return;
+    const reqId = ++st.loadReqId;
+    const reqMode = st.mode;
     st.loading = true;
     const body = el("spStatsBody");
     const syncBtn = el("btnSpStatsSync");
     if (syncBtn) syncBtn.classList.add("is-spinning");
-    if (body && ((st.mode === "weekly" && !st.weeklyData) || (st.mode === "wrapped" && !st.wrappedData) || forceSync)) {
+    if (body && ((reqMode === "weekly" && !st.weeklyData) || (reqMode === "wrapped" && !st.wrappedData) || forceSync)) {
       body.innerHTML = `<div class="spw-loading-box"><div class="spw-spinner"></div><span>Se sincronizează datele din contul tău Spotify...</span></div>`;
     }
 
     try {
-      if (st.mode === "weekly") {
+      if (reqMode === "weekly") {
         const qs = new URLSearchParams();
         if (st.selectedWeek) qs.set("week", st.selectedWeek);
         qs.set("sync", "true");
         if (forceSync) qs.set("force_sync", "true");
         const r = await fetch(`/api/spotify/stats/weekly?${qs.toString()}`);
         const d = await r.json();
+        if (reqId !== st.loadReqId) return;
         if (!r.ok) throw new Error(d.detail || "Eroare la încărcarea raportului Spotify.");
         st.weeklyData = d;
         st.selectedWeek = d.week_key || "";
@@ -124,6 +130,7 @@
         if (forceSync) qs.set("force_sync", "true");
         const r = await fetch(`/api/spotify/stats/wrapped?${qs.toString()}`);
         const d = await r.json();
+        if (reqId !== st.loadReqId) return;
         if (!r.ok) throw new Error(d.detail || "Eroare la încărcarea Spotify Wrapped Lunar.");
         st.wrappedData = d;
         st.selectedMonth = d.month_key || "";
@@ -134,10 +141,13 @@
         window.showToast("Datele Spotify (telefon + desktop) au fost sincronizate!");
       }
     } catch (err) {
+      if (reqId !== st.loadReqId) return;
       if (body) body.innerHTML = `<div class="empty-box">${esc(err.message || "Conectează contul Spotify pentru a vedea raportul.")}</div>`;
     } finally {
-      st.loading = false;
-      if (syncBtn) syncBtn.classList.remove("is-spinning");
+      if (reqId === st.loadReqId) {
+        st.loading = false;
+        if (syncBtn) syncBtn.classList.remove("is-spinning");
+      }
     }
   }
 
@@ -217,7 +227,7 @@
     const todRows = [
       { lbl: "Dimineață", sub: "06–12", val: tod.morning, col: "#fbbf24" },
       { lbl: "După-amiază", sub: "12–18", val: tod.afternoon, col: "#38bdf8" },
-      { lbl: "Seară", sub: "18–22", val: tod.evening, col: "#1db954" },
+      { lbl: "Seară", sub: "18–22", val: tod.evening, col: "var(--accent)" },
       { lbl: "Noapte", sub: "22–06", val: tod.night, col: "#a855f7" },
     ]
       .map((row) => {
@@ -294,7 +304,7 @@
         </div>
 
         <!-- Spotify Mobile Weekly Milestone Highlight Card -->
-        <div class="spw-highlight-card" style="--hl-col:${esc(hl.accent || "#1db954")}">
+        <div class="spw-highlight-card" style="--hl-col:${esc(hl.accent || "var(--accent)")}">
           <div class="spw-hl-top">
             <span class="spw-hl-kicker">${esc(hl.kicker || "HIGHLIGHT")}</span>
             <span class="spw-hl-badge tnum">${esc(hl.badge || "SPOTIFY")}</span>
@@ -486,7 +496,7 @@
 
       <!-- Listening Personality + Monthly Calendar -->
       <div class="spw-charts-grid">
-        <div class="spw-personality-card" style="--pers-col:${esc(pers.color || "#1db954")}">
+        <div class="spw-personality-card" style="--pers-col:${esc(pers.color || "var(--accent)")}">
           <div class="spw-pers-top">
             <span class="spw-pers-code">${esc(pers.code)}</span>
             <span class="spw-pers-badge">${esc(pers.badge || "PERSONALITATE SPOTIFY")}</span>
@@ -1338,7 +1348,7 @@
             <div class="spw-marquee-line">${esc(mTxt)}</div>
             <div class="spw-marquee-line rev">${esc(mTxt)}</div>
           </div>
-          <div class="spw-sl-pill spw-stagger" style="--d:40ms">SPOTIFY × AURA MUSIC</div>
+          <div class="spw-sl-pill spw-stagger" style="--d:40ms">SPOTIFY × NOXTRIX</div>
           ${user.avatar ? `<img class="spw-sl-avatar spw-stagger" style="--d:130ms" src="${esc(imgUrl(user.avatar))}" alt="" />` : ""}
           <div class="spw-sl-eyebrow spw-stagger" style="--d:210ms">Salut, ${esc(user.display_name || "Spotify")}!</div>
           <h1 class="spw-sl-big spw-stagger" style="--d:290ms">WRAPPED<br/>${esc(monthUp)}</h1>
@@ -1598,6 +1608,10 @@
       return;
     }
 
+    try {
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    } catch (_) {}
+
     const pal = WRAPPED_PALETTES[paletteKey] || WRAPPED_PALETTES.acid;
     const W = 1080;
     const H = isWrapped ? 1920 : 1350;
@@ -1715,10 +1729,12 @@
       ctx.fillText("PERSONALITATE MUZICALĂ", 112, yCursor + 56);
       ctx.fillStyle = "#ffffff";
       ctx.font = "800 44px Inter, system-ui, sans-serif";
-      ctx.fillText(`${pers.code} • ${pers.title}`, 112, yCursor + 122);
+      ctx.fillText(fitText(ctx, `${pers.code} • ${pers.title}`, 520), 112, yCursor + 122);
       ctx.fillStyle = pal.c1;
       ctx.font = "700 28px Inter, system-ui, sans-serif";
-      ctx.fillText(`TOP GEN: ${sum.top_genre || "Spotify"}`, W - 430, yCursor + 122);
+      ctx.textAlign = "right";
+      ctx.fillText(fitText(ctx, `TOP GEN: ${sum.top_genre || "Spotify"}`, 320), W - 112, yCursor + 122);
+      ctx.textAlign = "left";
     } else {
       // Weekly layout: side-by-side compact Top 5 Artists + Top 5 Songs
       const colW = (W - 144 - 36) / 2;
@@ -1765,7 +1781,7 @@
     // Watermark footer
     ctx.fillStyle = "rgba(255,255,255,0.45)";
     ctx.font = "700 22px Inter, system-ui, sans-serif";
-    ctx.fillText("AURA MUSIC × SPOTIFY LIVE", 72, H - 44);
+    ctx.fillText("NOXTRIX × SPOTIFY", 72, H - 44);
 
     const fileName = isWrapped
       ? `spotify-wrapped-${d.month_key || "lunar"}.png`
@@ -1821,37 +1837,108 @@
   // ==========================================================================
   // 5. LIVE SPOTIFY-ONLY SCROBBLER (Captures plays inside Aura Spotify Live)
   // ==========================================================================
+  function sendScrobblePayload(tr, listenedSec, keepalive = false) {
+    if (!tr || !tr.title || listenedSec < 25) return;
+    const durSec = Math.max(1, Number(tr.duration) || 180);
+    const durMs = Math.round(durSec * 1000);
+    const listenedMs = Math.min(durMs, Math.max(25000, Math.round(listenedSec * 1000)));
+    const payload = JSON.stringify({
+      track_id: tr.id || "",
+      uri: tr.uri || "",
+      title: tr.title,
+      artist: tr.artist || "",
+      artists: Array.isArray(tr.artists) ? tr.artists : [],
+      album: tr.album || "",
+      cover: tr.cover || "",
+      duration_ms: durMs,
+      listened_ms: listenedMs,
+    });
+    if (keepalive && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      try {
+        navigator.sendBeacon("/api/spotify/stats/scrobble", new Blob([payload], { type: "application/json" }));
+        return;
+      } catch (_) {}
+    }
+    fetch("/api/spotify/stats/scrobble", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+      keepalive: Boolean(keepalive),
+    }).catch(() => {});
+  }
+
+  function flushPendingScrobble(keepalive = false) {
+    if (!st.scrobbleSentForPlay && st.scrobbleTrackMeta && st.scrobbleAccumSec >= 25) {
+      st.scrobbleSentForPlay = true;
+      sendScrobblePayload(st.scrobbleTrackMeta, st.scrobbleAccumSec, keepalive);
+    }
+  }
+
   function startSpotifyOnlyScrobbler() {
+    window.addEventListener("pagehide", () => flushPendingScrobble(true));
+
     setInterval(() => {
       const tr = typeof window.getActiveSpotifyLiveTrack === "function" ? window.getActiveSpotifyLiveTrack() : null;
-      if (!tr || !tr.isPlaying || !tr.title) return;
+      if (!tr || !tr.isPlaying || !tr.title) {
+        st.scrobbleLastTickTs = 0;
+        return;
+      }
 
       const key = tr.id || `${tr.title}|${tr.artist}`;
-      if (key !== st.scrobbleTrackKey) {
-        st.scrobbleTrackKey = key;
-        st.scrobbleAccumSec = 0;
-        st.scrobbleSentForKey = "";
-      }
-      st.scrobbleAccumSec += 5;
+      const curPos = Number.isFinite(Number(tr.positionSec)) ? Math.max(0, Number(tr.positionSec)) : -1;
+      const nowMs = Date.now();
+      const durSec = Math.max(30, Number(tr.duration) || 180);
 
-      // Once user listened to >= 25 seconds of this Spotify track, log it once!
-      if (st.scrobbleAccumSec >= 25 && st.scrobbleSentForKey !== key) {
-        st.scrobbleSentForKey = key;
-        fetch("/api/spotify/stats/scrobble", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            track_id: tr.id || "",
-            uri: tr.uri || "",
-            title: tr.title,
-            artist: tr.artist || "",
-            artists: Array.isArray(tr.artists) ? tr.artists : [],
-            album: tr.album || "",
-            cover: tr.cover || "",
-            duration_ms: (tr.duration || 180) * 1000,
-            listened_ms: Math.max(25000, (tr.duration || 180) * 1000),
-          }),
-        }).catch(() => {});
+      // 1) Track switched -> flush previous play if >= 25s listened, then reset for new track
+      if (key !== st.scrobbleTrackKey) {
+        flushPendingScrobble(false);
+        st.scrobbleTrackKey = key;
+        st.scrobbleTrackMeta = { ...tr };
+        st.scrobbleAccumSec = 0;
+        st.scrobbleSentForPlay = false;
+        st.scrobbleLastPosSec = curPos;
+        st.scrobbleLastTickTs = nowMs;
+        return;
+      }
+
+      // 2) Same track replayed (Repeat 1 or manual restart): positionSec dropped back near 0
+      const isReplay =
+        curPos >= 0 &&
+        st.scrobbleLastPosSec >= 20 &&
+        curPos <= 10 &&
+        st.scrobbleLastPosSec - curPos >= 15;
+      if (isReplay) {
+        flushPendingScrobble(false);
+        st.scrobbleTrackMeta = { ...tr };
+        st.scrobbleAccumSec = 0;
+        st.scrobbleSentForPlay = false;
+        st.scrobbleLastPosSec = curPos;
+        st.scrobbleLastTickTs = nowMs;
+        return;
+      }
+
+      // 3) Measure actual elapsed listening seconds (prefer real positionSec advance; ignore stalled ticks)
+      const wallDelta = st.scrobbleLastTickTs > 0 ? Math.min(12, Math.max(0, (nowMs - st.scrobbleLastTickTs) / 1000)) : 5;
+      let deltaSec = wallDelta;
+      if (curPos >= 0 && st.scrobbleLastPosSec >= 0) {
+        const posDelta = curPos - st.scrobbleLastPosSec;
+        if (posDelta > 0 && posDelta <= 12) deltaSec = posDelta;
+        else if (posDelta === 0) deltaSec = 0;
+        else deltaSec = Math.min(wallDelta, 5);
+      }
+
+      st.scrobbleAccumSec += deltaSec;
+      st.scrobbleLastPosSec = curPos;
+      st.scrobbleLastTickTs = nowMs;
+      st.scrobbleTrackMeta = { ...tr };
+
+      // 4) Scrobble once user listened most of the track / near end (or >= 4 min on very long tracks);
+      // shorter >= 25s listens are flushed automatically on track change, replay, or pagehide with exact duration!
+      const nearEnd = curPos >= 0 && curPos >= Math.max(25, durSec - 10);
+      const reachedMainShare = st.scrobbleAccumSec >= Math.min(Math.max(30, durSec * 0.75), 240);
+      if (!st.scrobbleSentForPlay && st.scrobbleAccumSec >= 25 && (nearEnd || reachedMainShare)) {
+        st.scrobbleSentForPlay = true;
+        sendScrobblePayload(tr, st.scrobbleAccumSec, false);
       }
     }, 5000);
   }

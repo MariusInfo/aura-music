@@ -275,6 +275,141 @@ class AuraDatabase:
             finally:
                 conn.close()
 
+    def get_youtube_settings(self) -> dict[str, Any]:
+        """Load persisted YouTube Lite settings from SQLite kv_meta with strict defaults."""
+        defaults: dict[str, Any] = {
+            "yt_background_play": False,
+            "yt_disable_ambient_mode": True,
+            "yt_disable_hover_preview": True,
+            "yt_auto_unload_minutes": 15,
+            "yt_aura_theme": True,
+            "yt_accent_player": True,
+            "yt_clean_ui": True,
+            "yt_hide_endscreen": True,
+            "yt_hide_shorts": False,
+            "yt_compact_header": True,
+            "yt_cinema_compact": False,
+            "yt_audio_focus_mode": "auto_pause",
+            "yt_bottom_bar_mode": "youtube_controls",
+            "yt_overlay_auto_lock": True,
+            "yt_overlay_locked": True,
+            "yt_overlay_opacity": 95,
+            "yt_overlay_width": 512,
+            "yt_overlay_height": 288,
+            "yt_overlay_x": None,
+            "yt_overlay_y": None,
+        }
+        saved = self.get_meta("youtube_lite_settings", None)
+        if isinstance(saved, dict):
+            for bkey in (
+                "yt_background_play",
+                "yt_disable_ambient_mode",
+                "yt_disable_hover_preview",
+                "yt_aura_theme",
+                "yt_accent_player",
+                "yt_clean_ui",
+                "yt_hide_endscreen",
+                "yt_hide_shorts",
+                "yt_compact_header",
+                "yt_cinema_compact",
+                "yt_overlay_auto_lock",
+                "yt_overlay_locked",
+            ):
+                if bkey in saved and saved[bkey] is not None:
+                    defaults[bkey] = bool(saved[bkey])
+            if "yt_audio_focus_mode" in saved and saved["yt_audio_focus_mode"] in ("auto_pause", "ducking", "off"):
+                defaults["yt_audio_focus_mode"] = str(saved["yt_audio_focus_mode"])
+            if "yt_bottom_bar_mode" in saved and saved["yt_bottom_bar_mode"] in ("youtube_controls", "hidden"):
+                defaults["yt_bottom_bar_mode"] = str(saved["yt_bottom_bar_mode"])
+            if "yt_auto_unload_minutes" in saved and saved["yt_auto_unload_minutes"] is not None:
+                try:
+                    defaults["yt_auto_unload_minutes"] = max(0, min(240, int(saved["yt_auto_unload_minutes"])))
+                except Exception:
+                    pass
+            if "yt_overlay_opacity" in saved and saved["yt_overlay_opacity"] is not None:
+                try:
+                    defaults["yt_overlay_opacity"] = max(30, min(100, int(saved["yt_overlay_opacity"])))
+                except Exception:
+                    pass
+            if "yt_overlay_width" in saved and saved["yt_overlay_width"] is not None:
+                try:
+                    defaults["yt_overlay_width"] = max(280, min(1920, int(saved["yt_overlay_width"])))
+                except Exception:
+                    pass
+            if "yt_overlay_height" in saved and saved["yt_overlay_height"] is not None:
+                try:
+                    defaults["yt_overlay_height"] = max(158, min(1080, int(saved["yt_overlay_height"])))
+                except Exception:
+                    pass
+            for ckey in ("yt_overlay_x", "yt_overlay_y"):
+                if ckey in saved:
+                    val = saved[ckey]
+                    if val is None:
+                        defaults[ckey] = None
+                    else:
+                        try:
+                            defaults[ckey] = int(val)
+                        except Exception:
+                            defaults[ckey] = None
+        return defaults
+
+    def save_youtube_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        """Persist YouTube Lite settings patch into SQLite kv_meta."""
+        cur = self.get_youtube_settings()
+        if isinstance(patch, dict):
+            for bkey in (
+                "yt_background_play",
+                "yt_disable_ambient_mode",
+                "yt_disable_hover_preview",
+                "yt_aura_theme",
+                "yt_accent_player",
+                "yt_clean_ui",
+                "yt_hide_endscreen",
+                "yt_hide_shorts",
+                "yt_compact_header",
+                "yt_cinema_compact",
+                "yt_overlay_auto_lock",
+                "yt_overlay_locked",
+            ):
+                if bkey in patch and patch[bkey] is not None:
+                    cur[bkey] = bool(patch[bkey])
+            if "yt_audio_focus_mode" in patch and patch["yt_audio_focus_mode"] in ("auto_pause", "ducking", "off"):
+                cur["yt_audio_focus_mode"] = str(patch["yt_audio_focus_mode"])
+            if "yt_bottom_bar_mode" in patch and patch["yt_bottom_bar_mode"] in ("youtube_controls", "hidden"):
+                cur["yt_bottom_bar_mode"] = str(patch["yt_bottom_bar_mode"])
+            if "yt_auto_unload_minutes" in patch and patch["yt_auto_unload_minutes"] is not None:
+                try:
+                    cur["yt_auto_unload_minutes"] = max(0, min(240, int(patch["yt_auto_unload_minutes"])))
+                except Exception:
+                    pass
+            if "yt_overlay_opacity" in patch and patch["yt_overlay_opacity"] is not None:
+                try:
+                    cur["yt_overlay_opacity"] = max(30, min(100, int(patch["yt_overlay_opacity"])))
+                except Exception:
+                    pass
+            if "yt_overlay_width" in patch and patch["yt_overlay_width"] is not None:
+                try:
+                    cur["yt_overlay_width"] = max(280, min(1920, int(patch["yt_overlay_width"])))
+                except Exception:
+                    pass
+            if "yt_overlay_height" in patch and patch["yt_overlay_height"] is not None:
+                try:
+                    cur["yt_overlay_height"] = max(158, min(1080, int(patch["yt_overlay_height"])))
+                except Exception:
+                    pass
+            for ckey in ("yt_overlay_x", "yt_overlay_y"):
+                if ckey in patch:
+                    val = patch[ckey]
+                    if val is None:
+                        cur[ckey] = None
+                    else:
+                        try:
+                            cur[ckey] = int(val)
+                        except Exception:
+                            pass
+        self.set_meta("youtube_lite_settings", cur)
+        return cur
+
     # ========================================================================
     # USER PROFILE & SESSION SWITCHING (MULTI-USER ON SAME PC)
     # ========================================================================

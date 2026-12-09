@@ -44,7 +44,9 @@ else:
 ROOT_DIR = DATA_ROOT
 STATIC_DIR = ASSET_ROOT / "static"
 
-if (ASSET_ROOT / "assets" / "aura_music.ico").exists():
+if (ASSET_ROOT / "assets" / "icons" / "icon.ico").exists():
+    ICO_PATH = ASSET_ROOT / "assets" / "icons" / "icon.ico"
+elif (ASSET_ROOT / "assets" / "aura_music.ico").exists():
     ICO_PATH = ASSET_ROOT / "assets" / "aura_music.ico"
 elif (ASSET_ROOT / ".runtime" / "aura_music.ico").exists():
     ICO_PATH = ASSET_ROOT / ".runtime" / "aura_music.ico"

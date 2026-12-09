@@ -1,10 +1,10 @@
-#define MyAppName "Aura Music"
+#define MyAppName "NOXTRIX"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.5.0"
+  #define MyAppVersion "2.6.0"
 #endif
 #define MyAppPublisher "MariusInfo"
 #define MyAppURL "https://github.com/MariusInfo/aura-music"
-#define MyAppExeName "Aura Music.exe"
+#define MyAppExeName "NOXTRIX.exe"
 
 [Setup]
 AppId={{9A7E5B3F-84D2-4C8F-B623-8F02B1D5E932}
@@ -24,8 +24,8 @@ CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no
 OutputDir=release_out
-OutputBaseFilename=Aura-Music-Pro-Setup
-SetupIconFile=assets\aura_music.ico
+OutputBaseFilename=NOXTRIX-Setup
+SetupIconFile=assets\icons\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/fast
 SolidCompression=yes
@@ -44,11 +44,11 @@ Type: filesandordirs; Name: "{app}\_internal"
 Type: filesandordirs; Name: "{app}\static"
 
 [Files]
-Source: "dist\Aura Music\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\NOXTRIX\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\aura_music.ico"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\aura_music.ico"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\icons\icon.ico"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\icons\icon.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Porneste {#MyAppName}"; Flags: nowait postinstall runasoriginaluser

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
+import logging
+import os
 import secrets
 import time
 import webbrowser
@@ -12,6 +15,8 @@ from urllib.parse import urlencode
 import httpx
 
 from .paths import RUNTIME_DIR
+
+_log = logging.getLogger("noxtrix.spotify")
 
 SPOTIFY_AUTH_FILE = RUNTIME_DIR / "spotify_auth.json"
 SPOTIFY_AUTH_URL = "https://accounts.spotify.com/authorize"
@@ -139,6 +144,9 @@ class SpotifySessionManager:
         self._pending_redirect: str = ""
         self._pending_client_id: str = ""
         self._http_client: Optional[httpx.AsyncClient] = None
+        self._refresh_lock = asyncio.Lock()
+        self._api_sem = asyncio.Semaphore(4)
+        self._rate_limited_until: float = 0.0
         self._boot_cache: dict[str, tuple[float, Any]] = {}
         self._inflight: dict[str, Any] = {}
         self.data: dict[str, Any] = self._load()
@@ -185,14 +193,26 @@ class SpotifySessionManager:
         self._inflight[key] = task
         try:
             res = await _aio.shield(task)
-            self.set_cache(key, res)
+            is_degraded_home = (
+                key == "home_rich"
+                and isinstance(res, dict)
+                and not res.get("recent")
+                and not res.get("top")
+                and not res.get("top_artists")
+            )
+            if not is_degraded_home:
+                if key == "home_rich" and isinstance(res, dict) and ((res.get("diagnostics") or {}).get("rate_limited")):
+                    # Short cache (15s) when built under Spotify 429 so real data refreshes promptly once rate limit lifts
+                    self._boot_cache[key] = (time.monotonic() - max(0.0, ttl - 15.0), res)
+                else:
+                    self.set_cache(key, res)
             return res
         finally:
             if self._inflight.get(key) is task:
                 self._inflight.pop(key, None)
 
     async def preload_boot_cache(self, progress_cb: Any = None) -> dict[str, Any]:
-        """Pre-fetch Spotify playlists, Home Hub & What's New concurrently right at app startup."""
+        """Pre-fetch Spotify playlists, Home Hub & What's New without bursting Spotify rate limits."""
         import asyncio as _aio
 
         if not (self.data.get("access_token") and self.data.get("client_id")):
@@ -203,12 +223,16 @@ class SpotifySessionManager:
             except Exception:
                 pass
         try:
-            pls_res, home_res, wn_res = await _aio.gather(
+            pls_res, home_res = await _aio.gather(
                 self.get_cached_or_fetch("playlists", lambda: self.get_playlists(limit=50), ttl=120.0),
                 self.get_cached_or_fetch("home_rich", lambda: self.get_home_rich(), ttl=120.0),
-                self.get_cached_or_fetch("whats_new", lambda: self.get_whats_new(), ttl=120.0),
                 return_exceptions=True,
             )
+            if time.monotonic() >= self._rate_limited_until:
+                try:
+                    await self.get_cached_or_fetch("whats_new", lambda: self.get_whats_new(), ttl=120.0)
+                except Exception:
+                    pass
             if progress_cb:
                 try:
                     progress_cb(68, "Spotify Live pre-încărcat în memorie!")
@@ -241,7 +265,9 @@ class SpotifySessionManager:
 
     def _save(self) -> None:
         SPOTIFY_AUTH_FILE.parent.mkdir(parents=True, exist_ok=True)
-        SPOTIFY_AUTH_FILE.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp = SPOTIFY_AUTH_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, SPOTIFY_AUTH_FILE)
 
     def get_public_status(self, redirect_uri: str = "http://127.0.0.1:8765/api/spotify/callback") -> dict[str, Any]:
         profile = self.data.get("profile") or {}
@@ -306,12 +332,18 @@ class SpotifySessionManager:
         if not code:
             raise ValueError("Codul de autorizare Spotify lipsește.")
 
+        verifier = self._pending_verifier
+        redirect_uri = self._pending_redirect
+        client_id = self._pending_client_id
+        self._pending_state = ""
+        self._pending_verifier = ""
+
         payload = {
             "grant_type": "authorization_code",
             "code": code,
-            "redirect_uri": self._pending_redirect,
-            "client_id": self._pending_client_id,
-            "code_verifier": self._pending_verifier,
+            "redirect_uri": redirect_uri,
+            "client_id": client_id,
+            "code_verifier": verifier,
         }
         client = self._client()
         r = await client.post(SPOTIFY_TOKEN_URL, data=payload)
@@ -321,7 +353,7 @@ class SpotifySessionManager:
 
         self.data.update(
             {
-                "client_id": self._pending_client_id,
+                "client_id": client_id,
                 "access_token": tok["access_token"],
                 "refresh_token": tok.get("refresh_token") or self.data.get("refresh_token") or "",
                 "expires_at": time.time() + int(tok.get("expires_in") or 3600),
@@ -330,7 +362,7 @@ class SpotifySessionManager:
         )
         self._save()
         await self.refresh_profile()
-        return self.get_public_status(self._pending_redirect)
+        return self.get_public_status(redirect_uri)
 
     def disconnect(self) -> None:
         self.invalidate_cache()
@@ -347,26 +379,36 @@ class SpotifySessionManager:
             await self._refresh_access_token()
         return str(self.data["access_token"])
 
-    async def _refresh_access_token(self) -> None:
-        rt = self.data.get("refresh_token") or ""
-        cid = self.data.get("client_id") or ""
-        if not rt or not cid:
-            raise PermissionError("Sesiunea Spotify a expirat. Conectează-te din nou.")
-        payload = {
-            "grant_type": "refresh_token",
-            "refresh_token": rt,
-            "client_id": cid,
-        }
-        client = self._client()
-        r = await client.post(SPOTIFY_TOKEN_URL, data=payload)
-        if r.status_code != 200:
-            raise PermissionError(f"Nu s-a putut reînnoi token-ul Spotify ({r.status_code}).")
-        tok = r.json()
-        self.data["access_token"] = tok["access_token"]
-        if tok.get("refresh_token"):
-            self.data["refresh_token"] = tok["refresh_token"]
-        self.data["expires_at"] = time.time() + int(tok.get("expires_in") or 3600)
-        self._save()
+    async def _refresh_access_token(self, expected_token: Optional[str] = None) -> None:
+        async with self._refresh_lock:
+            current_tok = self.data.get("access_token") or ""
+            if expected_token is not None:
+                if current_tok and current_tok != expected_token:
+                    return
+            else:
+                exp = float(self.data.get("expires_at") or 0)
+                if current_tok and time.time() < exp - 240:
+                    return
+
+            rt = self.data.get("refresh_token") or ""
+            cid = self.data.get("client_id") or ""
+            if not rt or not cid:
+                raise PermissionError("Sesiunea Spotify a expirat. Conectează-te din nou.")
+            payload = {
+                "grant_type": "refresh_token",
+                "refresh_token": rt,
+                "client_id": cid,
+            }
+            client = self._client()
+            r = await client.post(SPOTIFY_TOKEN_URL, data=payload)
+            if r.status_code != 200:
+                raise PermissionError(f"Nu s-a putut reînnoi token-ul Spotify ({r.status_code}).")
+            tok = r.json()
+            self.data["access_token"] = tok["access_token"]
+            if tok.get("refresh_token"):
+                self.data["refresh_token"] = tok["refresh_token"]
+            self.data["expires_at"] = time.time() + int(tok.get("expires_in") or 3600)
+            self._save()
 
     async def api_request(
         self,
@@ -379,11 +421,30 @@ class SpotifySessionManager:
         url = path if path.startswith("http") else f"{SPOTIFY_API_BASE}{path}"
         headers = {"Authorization": f"Bearer {token}"}
         client = self._client()
-        r = await client.request(method, url, headers=headers, params=params, json=json_body)
+
+        async def _send() -> httpx.Response:
+            async with self._api_sem:
+                return await client.request(method, url, headers=headers, params=params, json=json_body)
+
+        r = await _send()
         if r.status_code == 401:
-            await self._refresh_access_token()
+            await self._refresh_access_token(expected_token=token)
             headers["Authorization"] = f"Bearer {self.data['access_token']}"
-            r = await client.request(method, url, headers=headers, params=params, json=json_body)
+            r = await _send()
+
+        if r.status_code == 429:
+            raw_ra = r.headers.get("Retry-After") or r.headers.get("retry-after") or "1.5"
+            try:
+                ra_sec = float(raw_ra)
+            except (TypeError, ValueError):
+                ra_sec = 1.5
+            wait_s = max(0.5, min(4.0, ra_sec))
+            _log.warning("[Spotify API] 429 on %s %s (Retry-After=%s); retrying in %.2fs", method, path, raw_ra, wait_s)
+            await asyncio.sleep(wait_s)
+            r = await _send()
+            if r.status_code == 429:
+                self._rate_limited_until = max(self._rate_limited_until, time.monotonic() + min(max(ra_sec, 5.0), 30.0))
+
         if r.status_code == 204:
             return {"ok": True}
         if r.status_code >= 400:
@@ -402,10 +463,12 @@ class SpotifySessionManager:
         return prof
 
     async def get_playlists(self, limit: int = 50) -> list[dict[str, Any]]:
+        target_limit = max(1, min(150, int(limit or 50)))
         out: list[dict[str, Any]] = []
         offset = 0
-        while offset < 150:
-            d = await self.api_request("GET", "/me/playlists", params={"limit": min(50, limit), "offset": offset})
+        while len(out) < target_limit and offset < 150:
+            page_limit = min(50, target_limit - len(out))
+            d = await self.api_request("GET", "/me/playlists", params={"limit": page_limit, "offset": offset})
             items = d.get("items") or []
             for pl in items:
                 if not pl:
@@ -432,9 +495,11 @@ class SpotifySessionManager:
                         "source_url": (pl.get("external_urls") or {}).get("spotify") or "",
                     }
                 )
-            if not d.get("next") or len(items) < 50:
+                if len(out) >= target_limit:
+                    break
+            if not d.get("next") or not items or len(items) < page_limit:
                 break
-            offset += 50
+            offset += len(items)
         return out
 
     async def get_playlist_full(self, playlist_id: str, max_tracks: int = 400) -> dict[str, Any]:
@@ -739,6 +804,36 @@ class SpotifySessionManager:
                     out.append(p)
         next_off = offset + 20
         return {"playlists": out, "next_offset": next_off, "has_more": total > next_off and len(out) > 0}
+
+    async def get_artist_brief(self, artist_id: str) -> dict[str, Any]:
+        """Lightweight artist card fetch (2 calls only: artist metadata + following state)."""
+        meta_res, fol_res = await asyncio.gather(
+            self.api_request("GET", f"/artists/{artist_id}"),
+            self.api_request("GET", "/me/following/contains", params={"type": "artist", "ids": artist_id}),
+            return_exceptions=True,
+        )
+        if isinstance(meta_res, Exception):
+            raise meta_res
+        meta = meta_res if isinstance(meta_res, dict) else {}
+        cover_hd, cover_med = _pick_spotify_images(meta.get("images") or [])
+        artist_name = str(meta.get("name") or "Artist")
+        followers = int(((meta.get("followers") or {}).get("total")) or 0)
+        genres = [str(g) for g in (meta.get("genres") or []) if g][:3]
+        is_following = bool(fol_res[0]) if isinstance(fol_res, list) and fol_res else False
+        return {
+            "id": str(meta.get("id") or artist_id),
+            "uri": str(meta.get("uri") or f"spotify:artist:{artist_id}"),
+            "source_url": (meta.get("external_urls") or {}).get("spotify") or f"https://open.spotify.com/artist/{artist_id}",
+            "title": artist_name,
+            "name": artist_name,
+            "artist": artist_name,
+            "followers": followers,
+            "popularity": int(meta.get("popularity") or 0),
+            "is_following": is_following,
+            "genres": genres,
+            "thumbnail": cover_hd,
+            "cover_small": cover_med,
+        }
 
     async def get_artist_full(self, artist_id: str) -> dict[str, Any]:
         import asyncio as _aio
@@ -1334,7 +1429,14 @@ class SpotifySessionManager:
             if not target_dev:
                 try:
                     devs = await self.get_devices()
-                    aura_dev = next((d for d in devs if "aura" in str(d.get("name", "")).lower() and d.get("id")), None)
+                    aura_dev = next(
+                        (
+                            d
+                            for d in devs
+                            if any(tok in str(d.get("name", "")).lower() for tok in ("noxtrix", "aura")) and d.get("id")
+                        ),
+                        None,
+                    )
                     chosen = aura_dev or next((d for d in devs if d.get("id") and not d.get("is_restricted")), None)
                     if chosen:
                         target_dev = str(chosen["id"])
@@ -1381,8 +1483,8 @@ class SpotifySessionManager:
             prof = await self.refresh_profile()
             uid = str(prof.get("id") or "").strip()
         payload = {
-            "name": (name or "Aura Music Wrapped")[:100],
-            "description": (description or "Generat automat de Aura Music Dynamic Wrapped Engine")[:300],
+            "name": (name or "NOXTRIX Wrapped")[:100],
+            "description": (description or "Generat automat de NOXTRIX Dynamic Wrapped Engine")[:300],
             "public": bool(public),
         }
         try:
@@ -1398,6 +1500,8 @@ class SpotifySessionManager:
             await self.api_request("POST", f"/playlists/{pl_id}/items", json_body={"uris": clean_uris})
         except Exception:
             await self.api_request("POST", f"/playlists/{pl_id}/tracks", json_body={"uris": clean_uris})
+        self.invalidate_cache("playlists")
+        self.invalidate_cache("home_rich")
         return {
             "ok": True,
             "id": pl_id,
@@ -1420,7 +1524,7 @@ class SpotifySessionManager:
         client = self._client()
         r = await client.request(method, url, headers=headers, content=raw_bytes)
         if r.status_code == 401:
-            await self._refresh_access_token()
+            await self._refresh_access_token(expected_token=token)
             headers["Authorization"] = f"Bearer {self.data['access_token']}"
             r = await client.request(method, url, headers=headers, content=raw_bytes)
         if r.status_code >= 400:
@@ -1478,7 +1582,7 @@ class SpotifySessionManager:
             await self.api_request(method, "/me/library", params={"uris": f"spotify:album:{album_id}"})
         return {"ok": True, "saved": save}
 
-    async def get_followed_artists(self, limit: int = 50) -> list[dict[str, Any]]:
+    async def get_followed_artists(self, limit: int = 50, raise_errors: bool = False) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         try:
             d = await self.api_request("GET", "/me/following", params={"type": "artist", "limit": min(50, limit)})
@@ -1493,13 +1597,15 @@ class SpotifySessionManager:
                         "followers": int(((ar.get("followers") or {}).get("total")) or 0),
                         "genres": [str(g) for g in (ar.get("genres") or []) if g][:3],
                         "popularity": int(ar.get("popularity") or 0),
+                        "avatar": ar_hd,
                         "thumbnail": ar_hd,
                         "cover_small": ar_med,
                         "uri": str(ar.get("uri") or f"spotify:artist:{ar['id']}"),
                     }
                 )
         except Exception:
-            pass
+            if raise_errors:
+                raise
         return out
 
     async def check_following_artist(self, artist_id: str) -> bool:
@@ -1518,7 +1624,7 @@ class SpotifySessionManager:
         await self.api_request(method, "/me/following", params={"type": "artist", "ids": artist_id})
         return {"ok": True, "following": follow}
 
-    async def get_saved_shows(self, limit: int = 20) -> list[dict[str, Any]]:
+    async def get_saved_shows(self, limit: int = 20, raise_errors: bool = False) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         try:
             d = await self.api_request("GET", "/me/shows", params={"limit": min(50, limit)})
@@ -1540,62 +1646,453 @@ class SpotifySessionManager:
                     }
                 )
         except Exception:
-            pass
+            if raise_errors:
+                raise
         return out
+
+    def _read_local_stats_snapshot(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        """Safely snapshot local spotify_stats_engine cache/SQLite data for resilient Home fallbacks."""
+        try:
+            from .spotify_stats_engine import spotify_stats_engine
+        except Exception:
+            return [], [], [], {}
+        try:
+            with spotify_stats_engine._lock:
+                data = spotify_stats_engine._data or {}
+                evs = list((data.get("events") or [])[-80:])
+                tc = data.get("spotify_top_cache") or {}
+                top_tr = list(
+                    tc.get("short_term_tracks")
+                    or tc.get("medium_term_tracks")
+                    or tc.get("long_term_tracks")
+                    or []
+                )
+                top_ar = list(
+                    tc.get("short_term_artists")
+                    or tc.get("medium_term_artists")
+                    or tc.get("long_term_artists")
+                    or []
+                )
+                acache = dict(data.get("artists_cache") or {})
+            return evs, top_tr, top_ar, acache
+        except Exception:
+            return [], [], [], {}
 
     async def get_home_rich(self) -> dict[str, Any]:
         import asyncio as _aio
 
-        results = await _aio.gather(
-            self.api_request("GET", "/me/player/recently-played", params={"limit": 30}),
-            self.api_request("GET", "/me/top/tracks", params={"limit": 20, "time_range": "short_term"}),
-            self.get_top_artists(time_range="short_term", limit=12),
-            self.get_saved_albums(limit=14),
-            self.get_playlists(limit=24),
-            self.api_request("GET", "/browse/new-releases", params={"limit": 14}),
-            self.get_saved_shows(limit=12),
-            return_exceptions=True,
-        )
+        diag_errors: list[str] = []
+        missing_scopes = False
+        rate_limited = False
+
+        stored_scopes = set(str(self.data.get("scope") or "").split())
+        home_core_scopes = {
+            "user-read-recently-played",
+            "user-top-read",
+            "user-follow-read",
+            "user-library-read",
+        }
+        missing_scope_names = sorted(home_core_scopes - stored_scopes) if stored_scopes else []
+        if missing_scope_names:
+            missing_scopes = True
+
+        def _record_err(endpoint: str, exc: BaseException) -> None:
+            nonlocal missing_scopes, rate_limited
+            msg = f"{type(exc).__name__}: {exc}"
+            _log.warning("[Spotify Home] %s failed -> %s", endpoint, msg)
+            diag_errors.append(f"{endpoint}: {exc}")
+            low = str(exc).lower()
+            if "(429)" in low or "too many requests" in low:
+                rate_limited = True
+            if "(403)" in low and (
+                "scope" in low
+                or endpoint in (
+                    "/me/player/recently-played",
+                    "/me/top/tracks",
+                    "/me/top/artists",
+                    "/me/following",
+                    "/me/albums",
+                    "/me/tracks",
+                )
+            ):
+                missing_scopes = True
+
+        primary_specs = [
+            ("/me/player/recently-played", self.api_request("GET", "/me/player/recently-played", params={"limit": 30})),
+            ("/me/top/tracks?short_term", self.api_request("GET", "/me/top/tracks", params={"limit": 20, "time_range": "short_term"})),
+            ("/me/top/artists?short_term", self.get_top_artists(time_range="short_term", limit=12)),
+            ("/me/albums", self.get_saved_albums(limit=14)),
+            ("/me/playlists", self.get_playlists(limit=24)),
+            ("/browse/new-releases", self.api_request("GET", "/browse/new-releases", params={"limit": 14})),
+            ("/me/shows", self.get_saved_shows(limit=12, raise_errors=True)),
+            ("/me/following", self.get_followed_artists(limit=15, raise_errors=True)),
+        ]
+        results = await _aio.gather(*[coro for _, coro in primary_specs], return_exceptions=True)
+
+        for (ep_name, _), res in zip(primary_specs, results):
+            if isinstance(res, BaseException):
+                _record_err(ep_name, res)
 
         rec_raw = results[0] if isinstance(results[0], dict) else {}
         top_raw = results[1] if isinstance(results[1], dict) else {}
-        top_artists = results[2] if isinstance(results[2], list) else []
-        saved_albums = results[3] if isinstance(results[3], list) else []
-        playlists = results[4] if isinstance(results[4], list) else []
+        top_artists: list[dict[str, Any]] = list(results[2]) if isinstance(results[2], list) else []
+        saved_albums: list[dict[str, Any]] = list(results[3]) if isinstance(results[3], list) else []
+        playlists: list[dict[str, Any]] = list(results[4]) if isinstance(results[4], list) else []
         new_rel_raw = results[5] if isinstance(results[5], dict) else {}
-        podcasts = results[6] if isinstance(results[6], list) else []
+        podcasts: list[dict[str, Any]] = list(results[6]) if isinstance(results[6], list) else []
+        followed_artists: list[dict[str, Any]] = list(results[7]) if isinstance(results[7], list) else []
 
-        recent_tracks: list[dict[str, Any]] = []
-        seen_rec: set[str] = set()
-        recent_albums_map: dict[str, dict[str, Any]] = {}
-        for item in rec_raw.get("items") or []:
-            raw_tr = (item or {}).get("track")
-            tr = _normalize_track(raw_tr, len(recent_tracks) + 1, added_at=str((item or {}).get("played_at") or ""))
-            if tr and tr["id"] not in seen_rec:
-                seen_rec.add(tr["id"])
-                recent_tracks.append(tr)
-                if tr.get("album_id") and tr["album_id"] not in recent_albums_map:
-                    recent_albums_map[tr["album_id"]] = {
-                        "id": tr["album_id"],
-                        "name": tr["album"] or tr["title"],
-                        "artist": tr["artist"],
-                        "year": tr.get("year") or "",
-                        "thumbnail": tr["thumbnail"],
-                        "cover_small": tr["cover_small"],
-                        "uri": f"spotify:album:{tr['album_id']}",
-                        "kind": "album",
-                    }
+        # Local SQLite/cache snapshot (zero Spotify API calls, instant fallback during 429 or empty short_term)
+        stats_events, stats_top_tracks, stats_top_artists, stats_artists_cache = self._read_local_stats_snapshot()
+        stats_tracks_by_id = {
+            str(t.get("id") or ""): t
+            for t in stats_top_tracks
+            if isinstance(t, dict) and t.get("id")
+        }
 
+        liked_tracks_cache: Optional[list[dict[str, Any]]] = None
+
+        async def _ensure_liked_tracks() -> list[dict[str, Any]]:
+            nonlocal liked_tracks_cache
+            if liked_tracks_cache is not None:
+                return liked_tracks_cache
+            if rate_limited:
+                liked_tracks_cache = []
+                return liked_tracks_cache
+            try:
+                lk = await self.get_liked_tracks(limit=25, offset=0)
+                liked_tracks_cache = list(lk.get("tracks") or [])
+            except Exception as exc:
+                _record_err("/me/tracks", exc)
+                liked_tracks_cache = []
+            return liked_tracks_cache
+
+        def _event_to_track(ev: dict[str, Any], idx: int) -> Optional[dict[str, Any]]:
+            tid = str(ev.get("track_id") or ev.get("id") or "").strip()
+            uri = str(ev.get("uri") or (f"spotify:track:{tid}" if tid else "")).strip()
+            title = str(ev.get("title") or "").strip()
+            if not title and not tid:
+                return None
+            ref = stats_tracks_by_id.get(tid) or {}
+            raw_arts = ev.get("artists") if isinstance(ev.get("artists"), list) else (ref.get("artists_meta") or [])
+            arts_meta = [
+                {"id": str(a.get("id") or ""), "name": str(a.get("name") or "")}
+                for a in raw_arts
+                if isinstance(a, dict) and a.get("name")
+            ]
+            artist_str = str(ev.get("artist") or ", ".join(a["name"] for a in arts_meta) or ref.get("artist") or "Artist")
+            dur_ms = int(ev.get("duration_ms") or ref.get("duration_ms") or 180000)
+            thumb = str(ev.get("cover") or ref.get("thumbnail") or ref.get("cover_square") or "")
+            rel_date = str(ref.get("release_date") or "")
+            return {
+                "index": idx,
+                "id": tid,
+                "uri": uri,
+                "source_url": f"https://open.spotify.com/track/{tid}" if tid else "",
+                "title": title or str(ref.get("title") or "Melodie"),
+                "artist": artist_str,
+                "artists_meta": arts_meta,
+                "album": str(ev.get("album") or ref.get("album") or ""),
+                "album_id": str(ref.get("album_id") or ""),
+                "album_type": str(ref.get("album_type") or "album"),
+                "release_date": rel_date,
+                "year": rel_date[:4] if rel_date else str(ref.get("year") or ""),
+                "duration_ms": dur_ms,
+                "duration": max(1, round(dur_ms / 1000)),
+                "thumbnail": thumb,
+                "cover_square": thumb,
+                "cover_small": str(ref.get("cover_small") or thumb),
+                "added_at": "",
+            }
+
+        def _extract_albums_from_tracks(tracks_pool: list[dict[str, Any]], max_items: int, sort_by_release: bool = False) -> list[dict[str, Any]]:
+            al_map: dict[str, dict[str, Any]] = {}
+            for tr in tracks_pool:
+                if not isinstance(tr, dict):
+                    continue
+                al_id = str(tr.get("album_id") or "").strip()
+                if not al_id or al_id in al_map:
+                    continue
+                al_name = str(tr.get("album") or "").strip()
+                thumb = str(tr.get("thumbnail") or tr.get("cover_square") or tr.get("cover_small") or "")
+                if not al_name:
+                    continue
+                rel_date = str(tr.get("release_date") or "")
+                yr = str(tr.get("year") or (rel_date[:4] if rel_date else ""))
+                al_map[al_id] = {
+                    "id": al_id,
+                    "name": al_name,
+                    "artist": str(tr.get("artist") or ""),
+                    "artists_meta": tr.get("artists_meta") or [],
+                    "album_type": str(tr.get("album_type") or "album").lower(),
+                    "release_date": rel_date or yr,
+                    "year": yr,
+                    "thumbnail": thumb,
+                    "cover_small": str(tr.get("cover_small") or thumb),
+                    "uri": f"spotify:album:{al_id}",
+                    "kind": "album",
+                }
+            out_al = list(al_map.values())
+            if sort_by_release:
+                out_al.sort(key=lambda x: str(x.get("release_date") or x.get("year") or ""), reverse=True)
+            return out_al[:max_items]
+
+        # ------------------------------------------------------------------
+        # 1. TOP TRACKS (`top`) with full fallback chain
+        # ------------------------------------------------------------------
         top_tracks: list[dict[str, Any]] = []
         for i, raw in enumerate(top_raw.get("items") or [], start=1):
             tr = _normalize_track(raw, i)
             if tr:
                 top_tracks.append(tr)
 
+        if not top_tracks and not rate_limited:
+            for tr_range in ("medium_term", "long_term"):
+                try:
+                    fb_top = await self.api_request("GET", "/me/top/tracks", params={"limit": 20, "time_range": tr_range})
+                    for i, raw in enumerate((fb_top.get("items") or []) if isinstance(fb_top, dict) else [], start=1):
+                        tr = _normalize_track(raw, i)
+                        if tr:
+                            top_tracks.append(tr)
+                    if top_tracks:
+                        break
+                except Exception as exc:
+                    _record_err(f"/me/top/tracks?{tr_range}", exc)
+                    if rate_limited:
+                        break
+
+        if not top_tracks and stats_top_tracks:
+            for idx, st_tr in enumerate(stats_top_tracks[:20], start=1):
+                if not isinstance(st_tr, dict):
+                    continue
+                tid = str(st_tr.get("id") or "")
+                uri = str(st_tr.get("uri") or (f"spotify:track:{tid}" if tid else ""))
+                if not uri and not st_tr.get("title"):
+                    continue
+                item_copy = dict(st_tr)
+                item_copy.setdefault("index", idx)
+                item_copy["uri"] = uri
+                if not item_copy.get("duration") and item_copy.get("duration_ms"):
+                    item_copy["duration"] = max(1, round(int(item_copy["duration_ms"]) / 1000))
+                top_tracks.append(item_copy)
+
+        if not top_tracks:
+            lk_list = await _ensure_liked_tracks()
+            if lk_list:
+                top_tracks = lk_list[:20]
+
+        # ------------------------------------------------------------------
+        # 2. RECENTLY PLAYED (`recent`) with full fallback chain
+        # ------------------------------------------------------------------
+        recent_tracks: list[dict[str, Any]] = []
+        seen_rec: set[str] = set()
+        for item in rec_raw.get("items") or []:
+            raw_tr = (item or {}).get("track")
+            tr = _normalize_track(raw_tr, len(recent_tracks) + 1, added_at=str((item or {}).get("played_at") or ""))
+            if tr and tr["id"] not in seen_rec:
+                seen_rec.add(tr["id"])
+                recent_tracks.append(tr)
+
+        if not recent_tracks and stats_events:
+            for ev in reversed(stats_events):
+                if len(recent_tracks) >= 20:
+                    break
+                tr = _event_to_track(ev, len(recent_tracks) + 1)
+                if not tr:
+                    continue
+                rec_key = tr["id"] or tr["uri"] or f"{tr['title'].lower()}|{tr['artist'].lower()}"
+                if rec_key in seen_rec:
+                    continue
+                seen_rec.add(rec_key)
+                recent_tracks.append(tr)
+
+        if not recent_tracks:
+            lk_list = await _ensure_liked_tracks()
+            if lk_list:
+                recent_tracks = lk_list[:15]
+
+        # ------------------------------------------------------------------
+        # 3. TOP ARTISTS (`top_artists`) with full fallback chain + cache hydration
+        # ------------------------------------------------------------------
+        if not top_artists and not rate_limited:
+            for tr_range in ("medium_term", "long_term"):
+                try:
+                    top_artists = await self.get_top_artists(time_range=tr_range, limit=12)
+                    if top_artists:
+                        break
+                except Exception as exc:
+                    _record_err(f"/me/top/artists?{tr_range}", exc)
+                    if rate_limited:
+                        break
+
+        if not top_artists and followed_artists:
+            top_artists = [
+                {
+                    "rank": i,
+                    "id": str(a.get("id") or ""),
+                    "name": str(a.get("name") or "Artist"),
+                    "avatar": str(a.get("avatar") or a.get("thumbnail") or ""),
+                    "thumbnail": str(a.get("thumbnail") or a.get("avatar") or ""),
+                    "genres": list(a.get("genres") or []),
+                    "followers": int(a.get("followers") or 0),
+                    "popularity": int(a.get("popularity") or 0),
+                }
+                for i, a in enumerate(followed_artists[:12], start=1)
+                if a.get("id")
+            ]
+
+        if not top_artists and stats_top_artists:
+            for i, a in enumerate(stats_top_artists[:12], start=1):
+                if not isinstance(a, dict) or not a.get("id"):
+                    continue
+                aid = str(a["id"])
+                cached_ar = stats_artists_cache.get(aid) or {}
+                ava = str(a.get("avatar") or a.get("thumbnail") or cached_ar.get("avatar") or "")
+                genres = list(a.get("genres") or cached_ar.get("genres") or [])
+                top_artists.append(
+                    {
+                        "rank": i,
+                        "id": aid,
+                        "name": str(a.get("name") or cached_ar.get("name") or "Artist"),
+                        "avatar": ava,
+                        "thumbnail": ava,
+                        "genres": genres[:3],
+                        "followers": int(a.get("followers") or 0),
+                        "popularity": int(a.get("popularity") or cached_ar.get("popularity") or 0),
+                    }
+                )
+
+        if not top_artists:
+            lk_list = liked_tracks_cache if liked_tracks_cache is not None else await _ensure_liked_tracks()
+            seen_ar: set[str] = set()
+            extracted: list[dict[str, Any]] = []
+            for tr in list(recent_tracks) + list(top_tracks) + list(lk_list):
+                if len(extracted) >= 10:
+                    break
+                for a in (tr.get("artists_meta") or []):
+                    if not isinstance(a, dict):
+                        continue
+                    aid = str(a.get("id") or "").strip()
+                    aname = str(a.get("name") or "").strip()
+                    if not aid or not aname or aid in seen_ar:
+                        continue
+                    seen_ar.add(aid)
+                    cached_ar = stats_artists_cache.get(aid) or {}
+                    ava = str(cached_ar.get("avatar") or "")
+                    extracted.append(
+                        {
+                            "rank": len(extracted) + 1,
+                            "id": aid,
+                            "name": aname,
+                            "avatar": ava,
+                            "thumbnail": ava,
+                            "genres": list(cached_ar.get("genres") or [])[:3],
+                            "followers": 0,
+                            "popularity": int(cached_ar.get("popularity") or 0),
+                        }
+                    )
+                    if len(extracted) >= 10:
+                        break
+            # Hydrate missing artist avatars in a small batch (max 6) if Spotify isn't rate-limiting us
+            missing_ava_ids = [a["id"] for a in extracted if not a.get("avatar")][:6]
+            if missing_ava_ids and not rate_limited:
+                try:
+                    batch_ar = await self.get_artists_batch(missing_ava_ids)
+                    for a in extracted:
+                        info = batch_ar.get(a["id"])
+                        if info:
+                            if info.get("avatar"):
+                                a["avatar"] = info["avatar"]
+                                a["thumbnail"] = info["avatar"]
+                            if info.get("genres") and not a.get("genres"):
+                                a["genres"] = info["genres"][:3]
+                except Exception as exc:
+                    _record_err("/artists?batch", exc)
+            top_artists = extracted
+
+        # Enrich genres/avatars on top_artists from local artists_cache where missing
+        for a in top_artists:
+            aid = str(a.get("id") or "")
+            cached_ar = stats_artists_cache.get(aid) or {}
+            if not a.get("avatar") and cached_ar.get("avatar"):
+                a["avatar"] = cached_ar["avatar"]
+            if not a.get("thumbnail") and a.get("avatar"):
+                a["thumbnail"] = a["avatar"]
+            if not a.get("genres") and cached_ar.get("genres"):
+                a["genres"] = list(cached_ar["genres"])[:3]
+
+        # Build track cover lookup by artist ID/name for Radio fallback artwork
+        all_known_tracks = list(top_tracks) + list(recent_tracks) + list(liked_tracks_cache or [])
+        cover_by_artist_id: dict[str, str] = {}
+        cover_by_artist_name: dict[str, str] = {}
+        for tr in all_known_tracks:
+            cov = str(tr.get("thumbnail") or tr.get("cover_square") or tr.get("cover_small") or "")
+            if not cov:
+                continue
+            for am in tr.get("artists_meta") or []:
+                if not isinstance(am, dict):
+                    continue
+                amid = str(am.get("id") or "").strip()
+                amnm = str(am.get("name") or "").strip().lower()
+                if amid and amid not in cover_by_artist_id:
+                    cover_by_artist_id[amid] = cov
+                if amnm and amnm not in cover_by_artist_name:
+                    cover_by_artist_name[amnm] = cov
+            anm = str(tr.get("artist") or "").split(",")[0].strip().lower()
+            if anm and anm not in cover_by_artist_name:
+                cover_by_artist_name[anm] = cov
+
+        # Also fill any still-missing avatar on top_artists with track artwork so cards never look blank
+        for a in top_artists:
+            if not a.get("avatar"):
+                fb_cov = cover_by_artist_id.get(str(a.get("id") or "")) or cover_by_artist_name.get(str(a.get("name") or "").strip().lower(), "")
+                if fb_cov:
+                    a["avatar"] = fb_cov
+                    a["thumbnail"] = fb_cov
+
+        # ------------------------------------------------------------------
+        # 4. RADIO MIXES (`radio_mixes`, up to 6 dynamic artist radios)
+        # ------------------------------------------------------------------
+        radio_mixes: list[dict[str, Any]] = []
+        seen_radio_ids: set[str] = set()
+        for ar in list(top_artists) + list(followed_artists):
+            if len(radio_mixes) >= 6:
+                break
+            if not isinstance(ar, dict):
+                continue
+            aid = str(ar.get("id") or "").strip()
+            aname = str(ar.get("name") or "").strip()
+            if not aid or not aname or aid in seen_radio_ids:
+                continue
+            seen_radio_ids.add(aid)
+            fb_cov = cover_by_artist_id.get(aid) or cover_by_artist_name.get(aname.lower(), "")
+            thumb = str(ar.get("avatar") or ar.get("thumbnail") or fb_cov or "")
+            small = str(ar.get("avatar") or ar.get("cover_small") or thumb)
+            radio_mixes.append(
+                {
+                    "kind": "artist_radio",
+                    "id": f"radio:{aid}",
+                    "artist_id": aid,
+                    "artist_name": aname,
+                    "name": f"Radio {aname}",
+                    "sub": ", ".join((ar.get("genres") or [])[:2]) or "Mix generat pe baza stilului tău",
+                    "thumbnail": thumb,
+                    "cover_small": small,
+                }
+            )
+
+        # ------------------------------------------------------------------
+        # 5. NEW RELEASES (`new_releases`) with followed/top + track-album fallback
+        # ------------------------------------------------------------------
         new_releases: list[dict[str, Any]] = []
+        seen_nr: set[str] = set()
         for al in ((new_rel_raw.get("albums") or {}).get("items") or []):
             if not isinstance(al, dict) or not al.get("id"):
                 continue
+            al_id = str(al["id"])
+            if al_id in seen_nr:
+                continue
+            seen_nr.add(al_id)
             al_hd, al_med = _pick_spotify_images(al.get("images") or [])
             arts_meta = [
                 {"id": str(a.get("id") or ""), "name": str(a.get("name") or "")}
@@ -1604,7 +2101,7 @@ class SpotifySessionManager:
             ]
             new_releases.append(
                 {
-                    "id": str(al["id"]),
+                    "id": al_id,
                     "name": str(al.get("name") or "Lansare nouă"),
                     "artist": ", ".join(a["name"] for a in arts_meta),
                     "artists_meta": arts_meta,
@@ -1613,56 +2110,135 @@ class SpotifySessionManager:
                     "year": str(al.get("release_date") or "")[:4],
                     "thumbnail": al_hd,
                     "cover_small": al_med,
-                    "uri": str(al.get("uri") or f"spotify:album:{al['id']}"),
+                    "uri": str(al.get("uri") or f"spotify:album:{al_id}"),
                 }
             )
 
-        # Fallback for new releases when /browse/new-releases is restricted in Spotify Dev Mode
-        if not new_releases and top_artists:
-            sample_ids = [a["id"] for a in top_artists[:6] if a.get("id")]
-            rel_pages = await _aio.gather(
-                *[
-                    self.api_request(
-                        "GET",
-                        f"/artists/{aid}/albums",
-                        params={"include_groups": "album,single", "limit": 3},
-                    )
-                    for aid in sample_ids
-                ],
-                return_exceptions=True,
-            )
-            seen_nr: set[str] = set()
-            for rp in rel_pages:
-                if not isinstance(rp, dict):
-                    continue
-                for al in rp.get("items") or []:
-                    if not isinstance(al, dict) or not al.get("id") or str(al["id"]) in seen_nr:
+        if len(new_releases) < 8 and not rate_limited and (followed_artists or top_artists):
+            sample_ids: list[str] = []
+            seen_ar_ids: set[str] = set()
+            for ar in list(followed_artists) + list(top_artists):
+                aid = str((ar or {}).get("id") or "").strip()
+                if aid and aid not in seen_ar_ids:
+                    seen_ar_ids.add(aid)
+                    sample_ids.append(aid)
+                if len(sample_ids) >= 6:
+                    break
+            if sample_ids:
+                rel_pages = await _aio.gather(
+                    *[
+                        self.api_request(
+                            "GET",
+                            f"/artists/{aid}/albums",
+                            params={"include_groups": "album,single", "limit": 2},
+                        )
+                        for aid in sample_ids
+                    ],
+                    return_exceptions=True,
+                )
+                for aid, rp in zip(sample_ids, rel_pages):
+                    if isinstance(rp, BaseException):
+                        _record_err(f"/artists/{aid}/albums", rp)
                         continue
-                    seen_nr.add(str(al["id"]))
-                    al_hd, al_med = _pick_spotify_images(al.get("images") or [])
-                    arts_meta = [
-                        {"id": str(a.get("id") or ""), "name": str(a.get("name") or "")}
-                        for a in (al.get("artists") or [])
-                        if isinstance(a, dict) and a.get("name")
-                    ]
-                    new_releases.append(
-                        {
-                            "id": str(al["id"]),
-                            "name": str(al.get("name") or "Lansare"),
-                            "artist": ", ".join(a["name"] for a in arts_meta),
-                            "artists_meta": arts_meta,
-                            "album_type": str(al.get("album_type") or "single").lower(),
-                            "release_date": str(al.get("release_date") or ""),
-                            "year": str(al.get("release_date") or "")[:4],
-                            "thumbnail": al_hd,
-                            "cover_small": al_med,
-                            "uri": str(al.get("uri") or f"spotify:album:{al['id']}"),
-                        }
-                    )
+                    if not isinstance(rp, dict):
+                        continue
+                    for al in rp.get("items") or []:
+                        if not isinstance(al, dict) or not al.get("id"):
+                            continue
+                        al_id = str(al["id"])
+                        if al_id in seen_nr:
+                            continue
+                        seen_nr.add(al_id)
+                        al_hd, al_med = _pick_spotify_images(al.get("images") or [])
+                        arts_meta = [
+                            {"id": str(a.get("id") or ""), "name": str(a.get("name") or "")}
+                            for a in (al.get("artists") or [])
+                            if isinstance(a, dict) and a.get("name")
+                        ]
+                        new_releases.append(
+                            {
+                                "id": al_id,
+                                "name": str(al.get("name") or "Lansare"),
+                                "artist": ", ".join(a["name"] for a in arts_meta),
+                                "artists_meta": arts_meta,
+                                "album_type": str(al.get("album_type") or "single").lower(),
+                                "release_date": str(al.get("release_date") or ""),
+                                "year": str(al.get("release_date") or "")[:4],
+                                "thumbnail": al_hd,
+                                "cover_small": al_med,
+                                "uri": str(al.get("uri") or f"spotify:album:{al_id}"),
+                            }
+                        )
             new_releases.sort(key=lambda x: x.get("release_date") or "", reverse=True)
             new_releases = new_releases[:14]
 
-        # Build quick-access cards (Liked Songs + recent playlists/albums) with crisp 300px/HD artwork
+        if not new_releases:
+            new_releases = _extract_albums_from_tracks(all_known_tracks, max_items=14, sort_by_release=True)
+
+        # ------------------------------------------------------------------
+        # 6. SAVED ALBUMS (`saved_albums`) fallback from tracks if empty
+        # ------------------------------------------------------------------
+        if not saved_albums:
+            saved_albums = _extract_albums_from_tracks(
+                list(recent_tracks) + list(top_tracks) + list(liked_tracks_cache or []),
+                max_items=12,
+                sort_by_release=False,
+            )
+
+        # ------------------------------------------------------------------
+        # 7. RECENT PODCAST EPISODES (`recent_episodes`)
+        # ------------------------------------------------------------------
+        recent_episodes: list[dict[str, Any]] = []
+        if podcasts and not rate_limited:
+            pod_sample = [sh for sh in podcasts[:6] if isinstance(sh, dict) and sh.get("id")]
+            if pod_sample:
+                ep_pages = await _aio.gather(
+                    *[
+                        self.api_request(
+                            "GET",
+                            f"/shows/{sh['id']}/episodes",
+                            params={"limit": 2},
+                        )
+                        for sh in pod_sample
+                    ],
+                    return_exceptions=True,
+                )
+                seen_ep_ids: set[str] = set()
+                for sh, ep_res in zip(pod_sample, ep_pages):
+                    if isinstance(ep_res, BaseException):
+                        _record_err(f"/shows/{sh['id']}/episodes", ep_res)
+                        continue
+                    if not isinstance(ep_res, dict):
+                        continue
+                    for ep in ep_res.get("items") or []:
+                        if not isinstance(ep, dict) or not ep.get("id"):
+                            continue
+                        ep_id = str(ep["id"])
+                        if ep_id in seen_ep_ids:
+                            continue
+                        seen_ep_ids.add(ep_id)
+                        ep_hd, ep_med = _pick_spotify_images(ep.get("images") or [])
+                        recent_episodes.append(
+                            {
+                                "id": ep_id,
+                                "kind": "episode",
+                                "name": str(ep.get("name") or "Episod"),
+                                "show_name": str(sh.get("name") or "Podcast"),
+                                "show_id": str(sh["id"]),
+                                "release_date": str(ep.get("release_date") or ""),
+                                "duration_ms": int(ep.get("duration_ms") or 0),
+                                "thumbnail": ep_hd or str(sh.get("thumbnail") or ""),
+                                "cover_small": ep_med or str(sh.get("cover_small") or sh.get("thumbnail") or ""),
+                                "uri": str(ep.get("uri") or f"spotify:episode:{ep_id}"),
+                            }
+                        )
+                recent_episodes.sort(key=lambda x: x.get("release_date") or "", reverse=True)
+                recent_episodes = recent_episodes[:14]
+
+        # ------------------------------------------------------------------
+        # 8. QUICK GRID (up to 8 cards: liked, top_repeat, daily_radio, playlists, albums)
+        # ------------------------------------------------------------------
+        recent_albums_list = _extract_albums_from_tracks(recent_tracks, max_items=6, sort_by_release=False)
         quick_items: list[dict[str, Any]] = [
             {
                 "kind": "liked",
@@ -1673,18 +2249,50 @@ class SpotifySessionManager:
                 "uri": "",
             }
         ]
+        if top_tracks:
+            quick_items.append(
+                {
+                    "kind": "top_repeat",
+                    "id": "top_repeat",
+                    "name": "Pe Repeat",
+                    "sub": "Top piese ultimele săptămâni",
+                    "thumbnail": str(top_tracks[0].get("thumbnail") or top_tracks[0].get("cover_small") or ""),
+                    "uri": "",
+                }
+            )
+        if top_artists and top_artists[0].get("id"):
+            ar0 = top_artists[0]
+            ar0_name = str(ar0.get("name") or "Artist")
+            quick_items.append(
+                {
+                    "kind": "daily_radio",
+                    "id": str(ar0["id"]),
+                    "artist_id": str(ar0["id"]),
+                    "artist_name": ar0_name,
+                    "name": f"Daily Radio • {ar0_name}",
+                    "sub": "Mix instant pe gustul tău",
+                    "thumbnail": str(ar0.get("avatar") or ar0.get("thumbnail") or ""),
+                    "uri": "",
+                }
+            )
         for pl in playlists[:5]:
+            if len(quick_items) >= 8:
+                break
             quick_items.append(
                 {
                     "kind": "playlist",
                     "id": pl["id"],
                     "name": pl["name"],
                     "sub": f"{pl['total_tracks']} piese",
+                    "owner": pl.get("owner") or "",
+                    "owner_id": pl.get("owner_id") or "",
+                    "collaborative": bool(pl.get("collaborative")),
+                    "total_tracks": int(pl.get("total_tracks") or 0),
                     "thumbnail": pl["thumbnail"] or pl["cover_small"],
                     "uri": pl["uri"],
                 }
             )
-        for al in list(recent_albums_map.values())[:3]:
+        for al in recent_albums_list[:4]:
             if len(quick_items) >= 8:
                 break
             quick_items.append(
@@ -1698,22 +2306,37 @@ class SpotifySessionManager:
                 }
             )
 
-        # Curated mixes / recommended playlists from user library + Spotify editorial searches
+        # ------------------------------------------------------------------
+        # 9. MIXES & PLAYLISTS (editorial first; fill to 8-10 by total_tracks if < 6)
+        # ------------------------------------------------------------------
         mixes: list[dict[str, Any]] = []
         seen_mix: set[str] = set()
         for pl in playlists:
             ow = str(pl.get("owner") or "").lower()
             nm = str(pl.get("name") or "").lower()
-            if ow == "spotify" or "mix" in nm or "discover" in nm or "radio" in nm or "radar" in nm:
+            if (
+                ow == "spotify"
+                or "mix" in nm
+                or "discover" in nm
+                or "radio" in nm
+                or "radar" in nm
+                or "daily" in nm
+                or "release" in nm
+                or "top" in nm
+            ):
                 if pl["id"] not in seen_mix:
                     seen_mix.add(pl["id"])
                     mixes.append(pl)
-        for pl in playlists:
-            if len(mixes) >= 12:
-                break
-            if pl["id"] not in seen_mix:
-                seen_mix.add(pl["id"])
-                mixes.append(pl)
+                    if len(mixes) >= 10:
+                        break
+        if len(mixes) < 6:
+            largest_pls = sorted(playlists, key=lambda p: int(p.get("total_tracks") or 0), reverse=True)
+            for pl in largest_pls:
+                if len(mixes) >= 8:
+                    break
+                if pl["id"] not in seen_mix:
+                    seen_mix.add(pl["id"])
+                    mixes.append(pl)
 
         return {
             "recent": recent_tracks,
@@ -1721,9 +2344,17 @@ class SpotifySessionManager:
             "quick_grid": quick_items[:8],
             "top_artists": top_artists,
             "saved_albums": saved_albums,
-            "mixes": mixes[:12],
+            "mixes": mixes[:10],
+            "radio_mixes": radio_mixes,
             "new_releases": new_releases,
             "podcasts": podcasts,
+            "recent_episodes": recent_episodes,
+            "diagnostics": {
+                "errors": diag_errors[:12],
+                "missing_scopes": missing_scopes,
+                "missing_scope_names": missing_scope_names,
+                "rate_limited": rate_limited,
+            },
         }
 
     async def get_whats_new(self) -> dict[str, Any]:
@@ -1944,26 +2575,29 @@ class SpotifySessionManager:
             raise ValueError("Format Base64 invalid pentru copertă.")
 
         if len(raw) > 255_000 or not raw_bytes.startswith(b"\xff\xd8"):
-            # Server-side Pillow safety recompression to guaranteed JPEG under 256 KB
-            from io import BytesIO
-            from PIL import Image
+            # Server-side Pillow safety recompression to guaranteed JPEG under 256 KB (off event loop)
+            def _recompress_jpeg_b64(img_bytes: bytes) -> str:
+                from io import BytesIO
+                from PIL import Image
 
-            im = Image.open(BytesIO(raw_bytes)).convert("RGB")
-            size = min(640, max(im.width, im.height))
-            im.thumbnail((size, size))
-            quality = 86
-            b64_out = ""
-            while quality >= 30:
-                buf = BytesIO()
-                im.save(buf, format="JPEG", quality=quality, optimize=True)
-                b64_out = base64.b64encode(buf.getvalue()).decode("ascii")
-                if len(b64_out) <= 250_000:
-                    break
-                quality -= 10
-                if quality < 45 and size > 320:
-                    size = 320
-                    im.thumbnail((size, size))
-            raw = b64_out
+                im = Image.open(BytesIO(img_bytes)).convert("RGB")
+                size = min(640, max(im.width, im.height))
+                im.thumbnail((size, size))
+                quality = 86
+                b64_out = ""
+                while quality >= 30:
+                    buf = BytesIO()
+                    im.save(buf, format="JPEG", quality=quality, optimize=True)
+                    b64_out = base64.b64encode(buf.getvalue()).decode("ascii")
+                    if len(b64_out) <= 250_000:
+                        break
+                    quality -= 10
+                    if quality < 45 and size > 320:
+                        size = 320
+                        im.thumbnail((size, size))
+                return b64_out
+
+            raw = await asyncio.to_thread(_recompress_jpeg_b64, raw_bytes)
 
         if len(raw) > 256_000:
             raise ValueError("Imaginea depășește limita Spotify de 256 KB chiar și după compresie.")

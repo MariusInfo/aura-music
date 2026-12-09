@@ -168,7 +168,7 @@
       bonus_xp: 0,
     };
     const themes = [
-      { id: "reactive", name: "Aura Reactivă (Implicit)", desc: "Schimbă automat culoarea în funcție de secțiune și platformă.", c1: [99, 102, 241], c2: [139, 92, 246], prismatic: false, req_label: "Disponibil din start", unlocked: true },
+      { id: "reactive", name: "Obsidian • Emerald (Implicit)", desc: "Estetică Obsidian Monolith cu un singur accent Emerald unitar.", c1: [16, 185, 129], c2: [52, 211, 153], prismatic: false, req_label: "Disponibil din start", unlocked: true },
       { id: "cyber_neon", name: "Cyberpunk Neon", desc: "Cyan electric & Magenta neon.", c1: [0, 242, 234], c2: [255, 0, 128], prismatic: false, req_label: "Nivel 3", unlocked: false },
       { id: "gold_studio", name: "24K Gold Mastering", desc: "Aur cald de studio & chihlimbar.", c1: [245, 158, 11], c2: [251, 191, 36], prismatic: false, req_label: "Audiofil Pur", unlocked: false },
       { id: "mythic_prismatic", name: "Mythic Prismatic (Animat)", desc: "Spectru aurora prismatic animat.", c1: [232, 121, 249], c2: [56, 189, 248], prismatic: true, req_label: "Nivel 25", unlocked: false },
@@ -179,8 +179,8 @@
     return {
       summary: {
         unlocked_count: Object.keys(saved.unlocked || {}).length,
-        total_count: 120,
-        completion_pct: Math.round((Object.keys(saved.unlocked || {}).length / 120) * 1000) / 10,
+        total_count: 130,
+        completion_pct: Math.round((Object.keys(saved.unlocked || {}).length / 130) * 1000) / 10,
         rarity_counts: {
           bronze: { unlocked: 0, total: 30 }, silver: { unlocked: 0, total: 37 },
           gold: { unlocked: 0, total: 31 }, platinum: { unlocked: 0, total: 12 }, mythic: { unlocked: 0, total: 10 },
@@ -263,7 +263,7 @@
     }
     if (theme.prismatic) {
       const tick = () => {
-        if (document.hidden || document.body.classList.contains("eco-ram-mode")) return;
+        if (document.hidden || document.body.classList.contains("eco-ram-mode") || document.body.classList.contains("yt-eco-active")) return;
         achState.prismaticHue = (achState.prismaticHue + 3) % 360;
         const c1 = hslToRgb(achState.prismaticHue, 0.85, 0.62);
         const c2 = hslToRgb((achState.prismaticHue + 75) % 360, 0.85, 0.58);
@@ -285,15 +285,35 @@
     const badge = (snap.rewards && snap.rewards.active_badge) || { symbol: "♪", label: "Aura Listener", color: "#94a3b8" };
     const streak = (snap.stats && snap.stats.current_streak) || 1;
 
+    const pct = Math.max(0, Math.min(100, Number(sum.level_pct || 0)));
+    const lvlNum = sum.level || 1;
+    const unlCnt = sum.unlocked_count || 0;
+    const totCnt = sum.total_count || 130;
+    const xpCur = sum.level_xp || 0;
+    const xpNeed = sum.level_xp_needed || 180;
+
     const btn = $("btnAchievementsTop");
     if (btn) {
       btn.dataset.tier = rank.tier || "bronze";
       btn.classList.toggle("has-new", achState.hasUnread);
-      btn.title = `${rank.title} • Nivel ${sum.level || 1} (${sum.level_xp || 0}/${sum.level_xp_needed || 180} XP) • ${sum.unlocked_count || 0}/${sum.total_count || 120} realizări • Streak ${streak} zile — Click pentru Centrul de Realizări (Ctrl+Shift+A)`;
+      btn.title = `${rank.title} • Nivel ${lvlNum} (${xpCur}/${xpNeed} XP) • ${unlCnt}/${totCnt} realizări • Streak ${streak} zile — Click pentru Centrul de Realizări (Ctrl+Shift+A)`;
     }
-    if ($("topAchLevel")) $("topAchLevel").textContent = `LVL ${sum.level || 1}`;
-    if ($("topAchCount")) $("topAchCount").textContent = `${sum.unlocked_count || 0}/${sum.total_count || 120}`;
-    if ($("topAchXpBar")) $("topAchXpBar").style.width = `${Math.max(0, Math.min(100, sum.level_pct || 0))}%`;
+    const avaBtn = $("btnUserAvatarMenu");
+    if (avaBtn) {
+      avaBtn.dataset.tier = rank.tier || "bronze";
+      avaBtn.title = `${rank.title} • Nivel ${lvlNum} (${xpCur}/${xpNeed} XP) • ${unlCnt}/${totCnt} realizări • Click pentru Profil, Realizări & Setări`;
+    }
+    if ($("topUserLvlBadge")) $("topUserLvlBadge").textContent = String(lvlNum);
+    const ringFg = $("topUserLvlRingFg");
+    if (ringFg) {
+      const circ = 100.53;
+      ringFg.style.strokeDashoffset = String(Math.max(0, circ - (circ * pct) / 100));
+    }
+    if ($("uapRankTitle")) $("uapRankTitle").textContent = rank.title || "Novice Listener";
+    if ($("uapXpText")) $("uapXpText").textContent = `${xpCur} / ${xpNeed} XP`;
+    if ($("topAchLevel")) $("topAchLevel").textContent = `LVL ${lvlNum}`;
+    if ($("topAchCount")) $("topAchCount").textContent = `${unlCnt}/${totCnt} realizări`;
+    if ($("topAchXpBar")) $("topAchXpBar").style.width = `${pct}%`;
     if ($("topAchDot")) $("topAchDot").hidden = !achState.hasUnread;
 
     const chip = $("brandEquippedBadge");
@@ -348,7 +368,7 @@
 
     playUnlockSound(prefs.sound_style || "chime", item.rarity === "levelup" || item.rarity === "mythic");
     if (prefs.show_confetti !== false && typeof window.burst === "function") {
-      const anchor = $("btnAchievementsTop") || card;
+      const anchor = $("btnUserAvatarMenu") || $("btnAchievementsTop") || card;
       window.burst(anchor, item.rarity === "mythic" || item.rarity === "levelup" ? 42 : 24);
     }
 
@@ -469,7 +489,7 @@
       $("achHeroRingFg").style.strokeDashoffset = String((circ * (1 - pct / 100)).toFixed(2));
     }
     if ($("achHeroPct")) $("achHeroPct").textContent = `${Math.round(pct)}%`;
-    if ($("achHeroFrac")) $("achHeroFrac").textContent = `${sum.unlocked_count || 0}/${sum.total_count || 120}`;
+    if ($("achHeroFrac")) $("achHeroFrac").textContent = `${sum.unlocked_count || 0}/${sum.total_count || 130}`;
 
     // Rarity mini breakdown
     const rmWrap = $("achRarityMini");
@@ -488,7 +508,7 @@
     }
 
     // Tab Badges
-    if ($("achTabCntTrophies")) $("achTabCntTrophies").textContent = `${sum.unlocked_count || 0}/${sum.total_count || 120}`;
+    if ($("achTabCntTrophies")) $("achTabCntTrophies").textContent = `${sum.unlocked_count || 0}/${sum.total_count || 130}`;
     if ($("achTabCntDaily") && snap.daily) $("achTabCntDaily").textContent = `${snap.daily.completed_count || 0}/3`;
 
     // Pinned Showcase Strip
@@ -581,7 +601,7 @@
     if (!list.length) {
       grid.innerHTML = `<div class="ach-stat-panel" style="grid-column:1/-1;text-align:center;color:var(--txt-secondary);padding:28px">
         ${snap._webFallback
-          ? "Pornește Aura Music (.exe) pentru catalogul complet de 120 de realizări cu sincronizare Desktop."
+          ? "Pornește NOXTRIX (.exe) pentru catalogul complet de 130 de realizări cu sincronizare Desktop."
           : "Nicio realizare nu corespunde filtrului selectat."}
       </div>`;
       return;
@@ -1024,7 +1044,7 @@
     }, 15000);
   }
 
-  // ---- Secret 7-Tap Easter Egg on AURA MUSIC Logo ----
+  // ---- Secret 7-Tap Easter Egg on NOXTRIX Logo ----
   function onBrandLogoTap() {
     const now = Date.now();
     if (now - achState.brandTapLastTs > 3500) {
@@ -1033,7 +1053,7 @@
     achState.brandTapLastTs = now;
     achState.brandTapCount += 1;
 
-    const logo = document.querySelector("#brandHeaderBtn .prism-logo");
+    const logo = document.querySelector("#brandHeaderBtn .noxtrix-wordmark-img, #brandHeaderBtn .noxtrix-brand-icon, #brandHeaderBtn .prism-logo");
     if (achState.brandTapCount >= 4 && logo) {
       logo.classList.add("secret-tap");
       setTimeout(() => logo.classList.remove("secret-tap"), 220);
@@ -1048,7 +1068,10 @@
   // ---- Wire DOM Listeners ----
   function bindEvents() {
     if ($("btnAchievementsTop")) {
-      $("btnAchievementsTop").onclick = () => openModal("trophies");
+      $("btnAchievementsTop").onclick = () => {
+        if (typeof window.closeAllPopovers === "function") window.closeAllPopovers();
+        openModal("trophies");
+      };
     }
     if ($("brandEquippedBadge")) {
       $("brandEquippedBadge").onclick = (e) => {
@@ -1112,7 +1135,7 @@
           icon: "sparkles",
           kicker: "PREVIEW NOTIFICARE 3D",
           xp: 250,
-          title: "Aura Music — Sunet & Efect 3D Activ!",
+          title: "Sunet și notificări activate",
           desc: "Așa vor apărea realizările noi deblocate în timp real.",
         });
       };
@@ -1148,7 +1171,7 @@
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = url;
-          a.download = `aura-music-achievements-${new Date().toISOString().slice(0, 10)}.json`;
+          a.download = `noxtrix-achievements-${new Date().toISOString().slice(0, 10)}.json`;
           document.body.appendChild(a);
           a.click();
           a.remove();

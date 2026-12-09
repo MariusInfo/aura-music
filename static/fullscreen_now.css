@@ -540,7 +540,7 @@
   transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .fsn-overlay.is-idle .fsn-meta-row {
-  transform: translateY(68px);
+  transform: translateY(clamp(20px, 6.5vh, 56px));
 }
 
 .fsn-meta-text {
@@ -783,12 +783,33 @@ input[type="range"].fsn-range:hover::-webkit-slider-thumb {
     padding: 20px 8px 60px;
   }
   .fsn-fx-switcher {
+    display: inline-flex;
+    max-width: min(100%, 310px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .fsn-fx-switcher::-webkit-scrollbar {
     display: none;
+  }
+  .fsn-fx-chip {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  .fsn-overlay.is-idle .fsn-meta-row {
+    transform: translateY(clamp(12px, 4.5vh, 36px));
   }
   .fsn-hints {
     display: none;
   }
   .fsn-bottom {
     padding: 0 20px 20px;
+  }
+}
+
+@media (max-height: 680px) {
+  .fsn-overlay.is-idle .fsn-meta-row {
+    transform: translateY(clamp(10px, 3.5vh, 28px));
   }
 }

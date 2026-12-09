@@ -319,6 +319,12 @@ export class TactileWrappedPlayer {
           const we = /** @type {WheelEvent} */ (ev);
           if (this.top20Open) return;
           if (we.target instanceof Element && we.target.closest(".wr-t20-list")) return;
+          const activeSlide = /** @type {HTMLElement | null} */ (frame.querySelector("#wrStage .wr-slide"));
+          if (activeSlide && activeSlide.scrollHeight > activeSlide.clientHeight + 2) {
+            const canScrollDown = we.deltaY > 0 && activeSlide.scrollTop + activeSlide.clientHeight < activeSlide.scrollHeight - 2;
+            const canScrollUp = we.deltaY < 0 && activeSlide.scrollTop > 2;
+            if (canScrollDown || canScrollUp) return;
+          }
           if (Math.abs(we.deltaY) < 26) return;
           const now = performance.now();
           if (now - this.lastWheelAt < 540) return;
@@ -337,7 +343,10 @@ export class TactileWrappedPlayer {
           this.touchIgnored = true;
           return;
         }
-        if (pe.target instanceof Element && pe.target.closest("button, a, .wr-top-hud, .wr-bottom-hud")) {
+        if (
+          pe.target instanceof Element &&
+          pe.target.closest("button, a, input, .wr-top-hud, .wr-bottom-hud, .wr-s-place360, .wr-crate-stage, .wr-tcard-scene")
+        ) {
           this.touchIgnored = true;
           return;
         }
@@ -462,6 +471,8 @@ export class TactileWrappedPlayer {
 
     this._stopTicker();
     this._disposeActiveSlide();
+    this.isTransitioning = false;
+    this.audio.stopAll();
     this.timeRange = p.timeRange;
 
     // Style preloader immediately in the newly rolled visual preset
@@ -653,8 +664,11 @@ export class TactileWrappedPlayer {
     // Play slide soundtrack (past Slide 1 intro)
     if (idx > 0) {
       this.audio.playForSlot(slide.soundtrackSlot, data);
-    } else if (this.audio.onNowPlaying) {
-      this.audio.onNowPlaying(null, false, this.audio.muted);
+    } else {
+      this.audio.stopAll();
+      if (this.audio.onNowPlaying) {
+        this.audio.onNowPlaying(null, false, this.audio.muted);
+      }
     }
 
     const stage = /** @type {HTMLElement | null} */ (this.root.querySelector("#wrStage"));
@@ -830,7 +844,7 @@ export class TactileWrappedPlayer {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: `Aura Wrapped • ${this.data.periodShort} (#${this.config.editionNumber})`,
+          name: `NOXTRIX Wrapped • ${this.data.periodShort} (#${this.config.editionNumber})`,
           description: `Top ${uris.length} piese • ${this.data.soundStatus.title} • ${this.config.preset.name}`,
           uris,
           public: false,
@@ -895,28 +909,36 @@ export class TactileWrappedPlayer {
   _handleKey(e) {
     if (!this.isOpen) return;
     if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       if (this.top20Open) this.toggleTop20(false);
       else this.close();
     } else if (e.key === "ArrowDown" || e.key === "PageDown") {
       e.preventDefault();
+      e.stopImmediatePropagation();
       this.audio.unlock();
       this.next();
     } else if (e.key === "ArrowUp" || e.key === "PageUp") {
       e.preventDefault();
+      e.stopImmediatePropagation();
       this.prev();
     } else if (e.key === " ") {
       e.preventDefault();
+      e.stopImmediatePropagation();
       this.isPaused = !this.isPaused;
       if (this.ambient) this.ambient.setPaused(this.isPaused);
       this.audio.setPaused(this.isPaused);
       this.root?.querySelector("#wrFrame")?.classList.toggle("is-paused", this.isPaused);
     } else if (e.key.toLowerCase() === "m") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       const m = this.audio.toggleMute();
       const b = this.root?.querySelector("#wrBtnMute");
       if (b) b.textContent = m ? "🔇" : "🔊";
       this.root?.querySelector("#wrCenterPill")?.classList.toggle("is-muted", m);
     } else if (e.key.toLowerCase() === "r") {
       e.preventDefault();
+      e.stopImmediatePropagation();
       this.remixVibe();
     }
   }
@@ -925,12 +947,15 @@ export class TactileWrappedPlayer {
     this.launchToken++;
     this.isOpen = false;
     this.isPaused = false;
+    this.isTransitioning = false;
     this.top20Open = false;
     this._stopTicker();
     this._disposeActiveSlide();
     this.audio.stopAll();
     if (this.ambient) this.ambient.stop();
     window.removeEventListener("keydown", this._onKeyDown);
+    const drawer = this.root?.querySelector("#wrTop20Drawer");
+    drawer?.setAttribute("hidden", "");
     if (this.root) this.root.hidden = true;
   }
 }

@@ -3,11 +3,14 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import gc
+import html
 import json
 import os
 import secrets
 import shutil
 import subprocess
+import tempfile
+import threading
 import time
 import webbrowser
 from contextlib import asynccontextmanager
@@ -59,8 +62,12 @@ from .metadata_engine import (
     search_youtube,
 )
 from .dj_engine import analyze_local_dj_sync, enrich_spotify_dj_batch
+from .gaming_hud import VALID_HUD_MODES, VALID_HUD_POSITIONS, gaming_hud
+from .global_hotkeys import DEFAULT_HOTKEYS, global_hotkeys, normalize_hotkeys_dict
 from .librespot_engine import librespot_engine
+from .lossless_analyzer import analyze_audio_quality
 from .paths import RUNTIME_DIR, STATIC_DIR
+from .smtc_controller import smtc_controller
 from .stem_engine import (
     export_custom_stem_mix_sync,
     get_active_compute_device,
@@ -68,13 +75,24 @@ from .stem_engine import (
     unload_stem_models,
 )
 from .spotify_oauth import spotify_session
-from .spotify_parity_api import router as spotify_parity_router
+from .spotify_parity_api import (
+    raise_spotify_http_error,
+    router as spotify_parity_router,
+    spawn_spotify_bg_task,
+)
 from .spotify_stats_engine import spotify_stats_engine
 from .taskbar_media import taskbar_media
 from .updater import updater
 from .version import APP_VERSION
 from .wasapi_spectrum import wasapi_spectrum
 from .webview_memory import webview_memory
+from .youtube_webview import (
+    DEFAULT_YOUTUBE_SETTINGS,
+    detect_installed_browsers,
+    extract_youtube_cookies_from_browser,
+    parse_youtube_cookies_text,
+    youtube_controller,
+)
 
 STAGED_DIR = RUNTIME_DIR / "staged_inputs"
 STEMS_CACHE_DIR = RUNTIME_DIR / "stems_cache"
@@ -152,6 +170,452 @@ def broadcast_media_command(action: str) -> None:
         manager._loop.call_soon_threadsafe(q.put_nowait, msg)
 
 
+def broadcast_native_media_command(action: str, value: Any = None, origin: str = "native") -> None:
+    """Broadcast native SMTC / Global Hotkey commands to the active frontend player via /ws."""
+    if not manager._loop:
+        return
+    msg = {"type": "native_media_command", "action": action, "value": value, "origin": origin}
+    for q in list(manager.subscribers):
+        manager._loop.call_soon_threadsafe(q.put_nowait, msg)
+
+
+# ---------- NATIVE WINDOWS SMTC, GLOBAL HOTKEYS & GAMING HUD STATE ----------
+_NATIVE_SETTINGS_META_KEY = "native_controls_settings"
+_LAST_UNIFIED_MEDIA_STATE: dict[str, Any] = {
+    "title": "",
+    "artist": "",
+    "album": "",
+    "artwork": "",
+    "is_playing": False,
+    "position_ms": 0,
+    "duration_ms": 0,
+    "volume": 80,
+    "muted": False,
+    "liked": False,
+    "source": "local",
+    "quality_badge": "LOSSLESS",
+}
+_HUD_INITIAL_TRACK_SYNCED = False
+
+
+def _default_native_settings() -> dict[str, Any]:
+    return {
+        "smtc_enabled": True,
+        "hotkeys_enabled": True,
+        "hotkeys": dict(DEFAULT_HOTKEYS),
+        "hud_enabled": True,
+        "hud_mode": "when_unfocused",
+        "hud_position": "top-right",
+        "hud_duration_ms": 2800,
+        "hud_opacity": 94,
+    }
+
+
+def load_native_settings() -> dict[str, Any]:
+    defaults = _default_native_settings()
+    try:
+        saved = aura_db.get_meta(_NATIVE_SETTINGS_META_KEY, None)
+        if isinstance(saved, dict):
+            defaults["smtc_enabled"] = bool(saved.get("smtc_enabled", defaults["smtc_enabled"]))
+            defaults["hotkeys_enabled"] = bool(saved.get("hotkeys_enabled", defaults["hotkeys_enabled"]))
+            defaults["hotkeys"] = normalize_hotkeys_dict(saved.get("hotkeys"))
+            defaults["hud_enabled"] = bool(saved.get("hud_enabled", defaults["hud_enabled"]))
+            hm = str(saved.get("hud_mode") or defaults["hud_mode"])
+            defaults["hud_mode"] = hm if hm in VALID_HUD_MODES else defaults["hud_mode"]
+            hp = str(saved.get("hud_position") or defaults["hud_position"])
+            defaults["hud_position"] = hp if hp in VALID_HUD_POSITIONS else defaults["hud_position"]
+            defaults["hud_duration_ms"] = max(1500, min(6000, int(saved.get("hud_duration_ms", defaults["hud_duration_ms"]))))
+            defaults["hud_opacity"] = max(60, min(100, int(saved.get("hud_opacity", defaults["hud_opacity"]))))
+    except Exception:
+        pass
+    return defaults
+
+
+def _build_hud_payload_from_media(
+    st: dict[str, Any],
+    kind: str = "track",
+    action_text: str = "",
+    badge: str = "",
+    bar_mode: str = "progress",
+    progress_override: Optional[float] = None,
+) -> dict[str, Any]:
+    dur = max(0, int(st.get("duration_ms") or 0))
+    pos = max(0, int(st.get("position_ms") or 0))
+    prog = progress_override if progress_override is not None else ((pos / dur) if dur > 0 else 0.0)
+    is_playing = bool(st.get("is_playing", False))
+    src = str(st.get("source") or "local").lower()
+    default_badge = str(st.get("quality_badge") or "").strip() or (
+        "SPOTIFY" if src == "spotify" else ("24-BIT" if src == "soloist" else "LOCAL")
+    )
+    if not is_playing and kind == "track":
+        default_badge = "PAUSED"
+    return {
+        "kind": kind,
+        "title": st.get("title") or "NOXTRIX",
+        "artist": st.get("artist") or ("Spotify" if src in ("spotify", "soloist") else "Player"),
+        "artwork": st.get("artwork") or "",
+        "is_playing": is_playing,
+        "liked": bool(st.get("liked", False)),
+        "muted": bool(st.get("muted", False)),
+        "action_text": action_text or ("Acum redă" if is_playing else "Pauză"),
+        "badge": badge or default_badge,
+        "bar_mode": bar_mode,
+        "progress": max(0.0, min(1.0, float(prog))),
+    }
+
+
+_ACTIVE_MEDIA_SOURCE: str = "local"  # "local" | "spotify" | "youtube"
+
+
+def _fmt_mmss(sec: float) -> str:
+    s = max(0, int(round(float(sec or 0.0))))
+    h = s // 3600
+    m = (s % 3600) // 60
+    r = s % 60
+    return f"{h}:{m:02d}:{r:02d}" if h > 0 else f"{m:02d}:{r:02d}"
+
+
+def _is_youtube_active_media_target() -> bool:
+    st = youtube_controller.get_status()
+    if not st.get("loaded"):
+        return False
+    if st.get("popout_active"):
+        return True
+    if st.get("is_playing"):
+        return True
+    return _ACTIVE_MEDIA_SOURCE == "youtube" and not bool(_LAST_UNIFIED_MEDIA_STATE.get("is_playing", False))
+
+
+def _sync_smtc_from_youtube(yt_st: dict[str, Any]) -> None:
+    try:
+        title = str(yt_st.get("title") or "YouTube").strip() or "YouTube"
+        channel = str(yt_st.get("channel") or "YouTube").strip() or "YouTube"
+        thumb = str(yt_st.get("thumbnail_url") or "").strip()
+        pos_ms = max(0, int(round(float(yt_st.get("current_time") or 0.0) * 1000.0)))
+        dur_ms = max(0, int(round(float(yt_st.get("duration") or 0.0) * 1000.0)))
+        is_playing = bool(yt_st.get("is_playing", False))
+        smtc_controller.update_state(
+            title=title,
+            artist=channel,
+            album="YouTube Lite",
+            artwork_url_or_path=thumb,
+            is_playing=is_playing,
+            position_ms=pos_ms,
+            duration_ms=dur_ms,
+            source_label="YouTube Lite",
+        )
+    except Exception:
+        pass
+
+
+def _record_ach_bg(event_type: str, payload: Optional[dict[str, Any]] = None) -> None:
+    def _go() -> None:
+        try:
+            achievements_engine.record_event(event_type, payload or {})
+        except Exception:
+            pass
+
+    threading.Thread(target=_go, daemon=True).start()
+
+
+def _on_smtc_command(action: str, value: Any = None) -> None:
+    if _is_youtube_active_media_target():
+        def _run_yt_smtc() -> None:
+            yt_map = {
+                "toggle": "play_pause",
+                "play": "play",
+                "pause": "pause",
+                "next": "next",
+                "prev": "prev",
+            }
+            if action == "seek" and value is not None:
+                res = youtube_controller.control_media("seek_abs", float(value) / 1000.0)
+            else:
+                mapped = yt_map.get(action)
+                if not mapped:
+                    return
+                res = youtube_controller.control_media(mapped)
+            if isinstance(res, dict) and res.get("ok"):
+                _sync_smtc_from_youtube(res)
+
+        threading.Thread(target=_run_yt_smtc, daemon=True).start()
+        return
+    broadcast_native_media_command(action, value, origin="smtc")
+
+
+def _show_youtube_overlay_hud_toast(
+    title: str,
+    subtitle: str,
+    *,
+    kind: str,
+    badge: str,
+    progress: float = 1.0,
+    artwork: str = "",
+    bar_mode: str = "progress",
+    muted: bool = False,
+    is_playing: bool = True,
+) -> None:
+    try:
+        gaming_hud.show_if_eligible(
+            {
+                "kind": kind,
+                "title": title,
+                "artist": subtitle,
+                "artwork": artwork,
+                "is_playing": is_playing,
+                "liked": False,
+                "muted": muted,
+                "action_text": "",
+                "badge": badge,
+                "bar_mode": bar_mode,
+                "progress": max(0.0, min(1.0, float(progress))),
+            },
+            trigger="peek",
+        )
+    except Exception:
+        pass
+
+
+def _dispatch_youtube_hotkey_control(action: str, yt_action: str) -> None:
+    def _run() -> None:
+        try:
+            pre_st = youtube_controller.get_status()
+            in_ghost = bool(pre_st.get("popout_active") and pre_st.get("overlay_locked"))
+            res = youtube_controller.control_media(yt_action)
+            if not isinstance(res, dict) or not res.get("ok"):
+                return
+            _sync_smtc_from_youtube(res)
+            if in_ghost:
+                _record_ach_bg("yt_ghost_hotkey_control", {"action": yt_action})
+
+            title = str(res.get("title") or "YouTube")
+            thumb = str(res.get("thumbnail_url") or "")
+            cur_t = float(res.get("current_time") or 0.0)
+            dur_t = float(res.get("duration") or 0.0)
+            prog = (cur_t / dur_t) if dur_t > 0 else 0.0
+            vol_pct = int(res.get("volume_percent", 100))
+            muted = bool(res.get("muted", False))
+            playing = bool(res.get("is_playing", False))
+
+            if yt_action in ("seek_back", "seek_fwd"):
+                lbl = f"-10s ({_fmt_mmss(cur_t)} / {_fmt_mmss(dur_t)})" if yt_action == "seek_back" else f"+10s ({_fmt_mmss(cur_t)} / {_fmt_mmss(dur_t)})"
+                _show_youtube_overlay_hud_toast(
+                    title,
+                    lbl,
+                    kind="play" if playing else "pause",
+                    badge="-10S" if yt_action == "seek_back" else "+10S",
+                    progress=prog,
+                    artwork=thumb,
+                    is_playing=playing,
+                )
+            elif yt_action in ("vol_up", "vol_down", "mute_toggle"):
+                _show_youtube_overlay_hud_toast(
+                    title,
+                    "YouTube Mut" if muted else f"Volum YouTube {vol_pct}%",
+                    kind="volume",
+                    badge="MUT" if muted else f"YT {vol_pct}%",
+                    progress=0.0 if muted else (vol_pct / 100.0),
+                    artwork=thumb,
+                    bar_mode="volume",
+                    muted=muted,
+                    is_playing=playing,
+                )
+            elif yt_action in ("next", "prev"):
+                _show_youtube_overlay_hud_toast(
+                    title,
+                    "Videoclip următor" if yt_action == "next" else "Videoclip anterior / 0:00",
+                    kind="track",
+                    badge="YT",
+                    progress=prog,
+                    artwork=thumb,
+                    is_playing=playing,
+                )
+            else:
+                _show_youtube_overlay_hud_toast(
+                    title,
+                    "Redare YouTube" if playing else "Pauză YouTube",
+                    kind="play" if playing else "pause",
+                    badge="YT PLAY" if playing else "YT PAUSE",
+                    progress=prog,
+                    artwork=thumb,
+                    is_playing=playing,
+                )
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _on_global_hotkey_action(action: str) -> None:
+    try:
+        if not gaming_hud.is_aura_foreground():
+            _record_ach_bg("bg_hotkey_used", {"action": action})
+    except Exception:
+        pass
+
+    if action == "peek_hud":
+        if _is_youtube_active_media_target():
+            yt_st = youtube_controller.get_status()
+            cur_t = float(yt_st.get("current_time") or 0.0)
+            dur_t = float(yt_st.get("duration") or 0.0)
+            prog = (cur_t / dur_t) if dur_t > 0 else 0.0
+            _show_youtube_overlay_hud_toast(
+                str(yt_st.get("title") or "YouTube"),
+                f"{yt_st.get('channel') or 'YouTube'} • {_fmt_mmss(cur_t)} / {_fmt_mmss(dur_t)}",
+                kind="play" if yt_st.get("is_playing") else "pause",
+                badge="GHOST" if (yt_st.get("popout_active") and yt_st.get("overlay_locked")) else "YOUTUBE",
+                progress=prog,
+                artwork=str(yt_st.get("thumbnail_url") or ""),
+                is_playing=bool(yt_st.get("is_playing")),
+            )
+            return
+        st = dict(_LAST_UNIFIED_MEDIA_STATE)
+        if not st.get("title"):
+            st = {
+                **st,
+                "title": "NOXTRIX",
+                "artist": "Nicio piesă în redare",
+                "quality_badge": "NOXTRIX",
+                "is_playing": False,
+            }
+        gaming_hud.show_if_eligible(
+            _build_hud_payload_from_media(st, kind="track", action_text="Acum redă" if st.get("is_playing") else "Pauză"),
+            trigger="peek",
+        )
+        return
+
+    if action in ("yt_seek_back", "yt_seek_fwd"):
+        _dispatch_youtube_hotkey_control(action, action)
+        return
+
+    if action == "yt_popout_toggle":
+        try:
+            st = youtube_controller.toggle_popout()
+            if st.get("popout_active"):
+                is_locked = bool(st.get("overlay_locked", True))
+                unlock_key = global_hotkeys.get_bindings().get("yt_overlay_lock_toggle") or "Ctrl+Alt+G"
+                _show_youtube_overlay_hud_toast(
+                    "YouTube Pop-Out Activ",
+                    f"Mod Ghost ({unlock_key} pentru deblocare)" if is_locked else "Deblocat — Poți muta sau redimensiona",
+                    kind="lock" if is_locked else "unlock",
+                    badge="GHOST" if is_locked else "PIP",
+                    progress=float(st.get("overlay_opacity", 95)) / 100.0,
+                    artwork=str(st.get("thumbnail_url") or ""),
+                )
+            else:
+                _show_youtube_overlay_hud_toast(
+                    "YouTube Readus în NOXTRIX",
+                    "Fereastra Pop-Out a fost integrată înapoi în aplicație",
+                    kind="play",
+                    badge="DOCK",
+                    progress=1.0,
+                )
+        except Exception:
+            pass
+        return
+
+    if action == "yt_overlay_lock_toggle":
+        try:
+            st = youtube_controller.get_status()
+            if not st.get("popout_active"):
+                return
+            st = youtube_controller.toggle_overlay_lock()
+            is_locked = bool(st.get("overlay_locked", True))
+            unlock_key = global_hotkeys.get_bindings().get("yt_overlay_lock_toggle") or "Ctrl+Alt+G"
+            if is_locked:
+                _show_youtube_overlay_hud_toast(
+                    "YouTube Overlay Blocat",
+                    f"Click-Through Activ ({unlock_key} pentru deblocare)",
+                    kind="lock",
+                    badge="GHOST",
+                    progress=float(st.get("overlay_opacity", 95)) / 100.0,
+                    artwork=str(st.get("thumbnail_url") or ""),
+                )
+            else:
+                _show_youtube_overlay_hud_toast(
+                    "YouTube Overlay Deblocat",
+                    "Poți muta sau redimensiona fereastra",
+                    kind="unlock",
+                    badge="EDIT",
+                    progress=float(st.get("overlay_opacity", 95)) / 100.0,
+                    artwork=str(st.get("thumbnail_url") or ""),
+                )
+        except Exception:
+            pass
+        return
+
+    # Smart Ghost/YouTube routing for standard media hotkeys (zero unlock, zero focus steal!)
+    yt_hotkey_map = {
+        "play_pause": "play_pause",
+        "next_track": "next",
+        "prev_track": "prev",
+        "vol_up": "vol_up",
+        "vol_down": "vol_down",
+        "mute_toggle": "mute_toggle",
+    }
+    if action in yt_hotkey_map and _is_youtube_active_media_target():
+        _dispatch_youtube_hotkey_control(action, yt_hotkey_map[action])
+        return
+
+    cmd_map = {
+        "play_pause": "toggle",
+        "next_track": "next",
+        "prev_track": "prev",
+        "vol_up": "vol_up",
+        "vol_down": "vol_down",
+        "mute_toggle": "mute",
+        "like_track": "like",
+    }
+    mapped = cmd_map.get(action)
+    if mapped:
+        broadcast_native_media_command(mapped, None, origin="hotkey")
+
+
+def _build_native_status() -> dict[str, Any]:
+    smtc_st = smtc_controller.get_status()
+    return {
+        "smtc_mode": smtc_st["mode"],
+        "smtc": smtc_st,
+        "hotkeys_status": global_hotkeys.get_status(),
+        "hud_ready": gaming_hud.is_ready(),
+        "is_windows": os.name == "nt",
+    }
+
+
+def save_native_settings(patch: dict[str, Any]) -> dict[str, Any]:
+    cur = load_native_settings()
+    if "smtc_enabled" in patch and patch["smtc_enabled"] is not None:
+        cur["smtc_enabled"] = bool(patch["smtc_enabled"])
+    if "hotkeys_enabled" in patch and patch["hotkeys_enabled"] is not None:
+        cur["hotkeys_enabled"] = bool(patch["hotkeys_enabled"])
+    if "hotkeys" in patch and isinstance(patch["hotkeys"], dict):
+        cur["hotkeys"] = normalize_hotkeys_dict(patch["hotkeys"])
+    if "hud_enabled" in patch and patch["hud_enabled"] is not None:
+        cur["hud_enabled"] = bool(patch["hud_enabled"])
+    if "hud_mode" in patch and patch["hud_mode"] in VALID_HUD_MODES:
+        cur["hud_mode"] = str(patch["hud_mode"])
+    if "hud_position" in patch and patch["hud_position"] in VALID_HUD_POSITIONS:
+        cur["hud_position"] = str(patch["hud_position"])
+    if "hud_duration_ms" in patch and patch["hud_duration_ms"] is not None:
+        cur["hud_duration_ms"] = max(1500, min(6000, int(patch["hud_duration_ms"])))
+    if "hud_opacity" in patch and patch["hud_opacity"] is not None:
+        cur["hud_opacity"] = max(60, min(100, int(patch["hud_opacity"])))
+
+    aura_db.set_meta(_NATIVE_SETTINGS_META_KEY, cur)
+
+    # Apply live without restart
+    smtc_controller.set_enabled(cur["smtc_enabled"])
+    global_hotkeys.apply_config(bindings=cur["hotkeys"], enabled=cur["hotkeys_enabled"])
+    gaming_hud.configure(
+        enabled=cur["hud_enabled"],
+        mode=cur["hud_mode"],
+        position=cur["hud_position"],
+        duration_ms=cur["hud_duration_ms"],
+        opacity=cur["hud_opacity"],
+    )
+    return cur
+
+
 def broadcast_window_state(win_state: Any) -> None:
     """Broadcast frameless window maximize/fullscreen changes to the UI."""
     if not manager._loop:
@@ -164,6 +628,53 @@ def broadcast_window_state(win_state: Any) -> None:
         manager._loop.call_soon_threadsafe(q.put_nowait, msg)
 
 
+_LAST_YT_SMTC_KEY: str = ""
+_LAST_YT_SMTC_TS: float = 0.0
+
+
+def _broadcast_youtube_status(yt_status: dict[str, Any]) -> None:
+    """Broadcast native YouTube Lite Child WebView2 status updates over /ws and sync SMTC."""
+    global _ACTIVE_MEDIA_SOURCE, _LAST_YT_SMTC_KEY, _LAST_YT_SMTC_TS
+    try:
+        loaded = bool(yt_status.get("loaded", False))
+        playing = bool(yt_status.get("is_playing", False))
+        popout = bool(yt_status.get("popout_active", False))
+        now_m = time.monotonic()
+        smtc_key = f"{loaded}|{playing}|{yt_status.get('video_id') or ''}|{yt_status.get('title') or ''}"
+        should_sync_smtc = (smtc_key != _LAST_YT_SMTC_KEY) or ((now_m - _LAST_YT_SMTC_TS) >= 3.0)
+        if loaded and (playing or (popout and yt_status.get("video_id"))):
+            _ACTIVE_MEDIA_SOURCE = "youtube"
+            if should_sync_smtc:
+                _LAST_YT_SMTC_KEY = smtc_key
+                _LAST_YT_SMTC_TS = now_m
+                _sync_smtc_from_youtube(yt_status)
+        elif _ACTIVE_MEDIA_SOURCE == "youtube":
+            if loaded and not playing:
+                if should_sync_smtc:
+                    _LAST_YT_SMTC_KEY = smtc_key
+                    _LAST_YT_SMTC_TS = now_m
+                    _sync_smtc_from_youtube(yt_status)
+            elif not loaded:
+                _LAST_YT_SMTC_KEY = ""
+                _ACTIVE_MEDIA_SOURCE = "spotify" if _LAST_UNIFIED_MEDIA_STATE.get("source") in ("spotify", "soloist") else "local"
+    except Exception:
+        pass
+    if not manager._loop:
+        return
+    msg = {"type": "youtube_status", "status": yt_status}
+    for q in list(manager.subscribers):
+        manager._loop.call_soon_threadsafe(q.put_nowait, msg)
+
+
+def _broadcast_youtube_overlay_state(overlay_state: dict[str, Any]) -> None:
+    """Broadcast Pop-Out Overlay / Ghost Mode changes over /ws (hotkey, native bar, or API)."""
+    if not manager._loop:
+        return
+    msg = {"type": "youtube_overlay_state", **overlay_state}
+    for q in list(manager.subscribers):
+        manager._loop.call_soon_threadsafe(q.put_nowait, msg)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     loop = asyncio.get_running_loop()
@@ -171,6 +682,15 @@ async def lifespan(app: FastAPI):
     stem_manager.set_broadcaster(_broadcast_stem_update)
     updater.set_broadcaster(_broadcast_app_update)
     achievements_engine.set_broadcaster(_broadcast_achievements_update)
+    youtube_controller.set_status_broadcaster(_broadcast_youtube_status)
+    youtube_controller.set_overlay_broadcaster(_broadcast_youtube_overlay_state)
+    youtube_controller.set_overlay_persister(aura_db.save_youtube_settings)
+    youtube_controller.set_achievement_recorder(achievements_engine.record_event)
+    gaming_hud.set_on_shown_callback(lambda trig: achievements_engine.record_event("hud_bg_shown", {"trigger": trig}))
+    try:
+        youtube_controller.apply_settings(aura_db.get_youtube_settings())
+    except Exception:
+        pass
     load_settings()
     try:
         aura_db.migrate_legacy_json_if_needed()
@@ -188,7 +708,33 @@ async def lifespan(app: FastAPI):
         tmp_dir.mkdir(parents=True, exist_ok=True)
     # Kick off immediate background Spotify Live cache warm-up so Spotify tab is 100% ready before user clicks!
     asyncio.create_task(spotify_session.preload_boot_cache(boot_splash.set_progress))
+    # Initialize native Windows SMTC, Global Hotkeys & Gaming HUD Overlay with saved SQLite preferences
+    try:
+        native_cfg = load_native_settings()
+        smtc_controller.initialize(on_command=_on_smtc_command, enabled=native_cfg["smtc_enabled"])
+        gaming_hud.configure(
+            enabled=native_cfg["hud_enabled"],
+            mode=native_cfg["hud_mode"],
+            position=native_cfg["hud_position"],
+            duration_ms=native_cfg["hud_duration_ms"],
+            opacity=native_cfg["hud_opacity"],
+        )
+        gaming_hud.start()
+        global_hotkeys.start(
+            on_action=_on_global_hotkey_action,
+            bindings=native_cfg["hotkeys"],
+            enabled=native_cfg["hotkeys_enabled"],
+        )
+    except Exception:
+        pass
     yield
+    try:
+        youtube_controller.shutdown()
+        global_hotkeys.shutdown()
+        gaming_hud.shutdown()
+        smtc_controller.shutdown()
+    except Exception:
+        pass
     global _IMAGE_PROXY_CLIENT
     if _IMAGE_PROXY_CLIENT is not None and not _IMAGE_PROXY_CLIENT.is_closed:
         await _IMAGE_PROXY_CLIENT.aclose()
@@ -197,7 +743,8 @@ async def lifespan(app: FastAPI):
     await spotify_session.close()
 
 
-app = FastAPI(title="Aura Music", lifespan=lifespan)
+app = FastAPI(title="NOXTRIX", lifespan=lifespan)
+# Keep spotify_parity_router included BEFORE parametric /api/spotify/artist/{artist_id} so static /api/spotify/artist/resolve matches first
 app.include_router(spotify_parity_router)
 app.add_middleware(
     CORSMiddleware,
@@ -227,7 +774,8 @@ async def allow_private_network_cors(request: Request, call_next):
             "/app.js", "/spotify_live.js", "/spotify_wrapped.js", "/fullscreen_now.js", "/web_engine.js",
             "/spotify_context_menu.js", "/spotify_lyrics_view.js", "/spotify_miniplayer.js",
             "/audio_pro_engine.js", "/spotify_jam.js", "/firebase_config.js",
-            "/firebase_cloud.js", "/firebase_social_service.js",
+            "/firebase_cloud.js", "/firebase_social_service.js", "/lossless_analyzer.js",
+            "/native_controls.js", "/youtube_lite.js",
         )
         or request.url.path.startswith("/wrapped/")
     ):
@@ -372,6 +920,10 @@ class DjAnalyzeSpotifyRequest(BaseModel):
     tracks: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class SpectralAnalyzeRequest(BaseModel):
+    file_path: str
+
+
 def _get_process_ram_mb() -> int:
     return webview_memory.get_ram_stats()["ram_mb"]
 
@@ -439,6 +991,182 @@ async def api_app_playback_state(req: PlaybackStateRequest) -> dict[str, Any]:
     return {"ok": True}
 
 
+class NativeHudEventPayload(BaseModel):
+    kind: str = "track"
+    action_text: str = ""
+    badge: str = ""
+    bar_mode: str = "progress"
+    progress: Optional[float] = None
+    trigger: str = "hotkey"
+
+
+class NativeMediaStateRequest(BaseModel):
+    title: str = ""
+    artist: str = ""
+    album: str = ""
+    artwork: str = ""
+    is_playing: bool = False
+    position_ms: int = 0
+    duration_ms: int = 0
+    volume: float = 80.0
+    muted: bool = False
+    liked: bool = False
+    source: str = "local"
+    quality_badge: str = ""
+    hud_event: Optional[NativeHudEventPayload] = None
+
+
+class NativeSettingsUpdateRequest(BaseModel):
+    smtc_enabled: Optional[bool] = None
+    hotkeys_enabled: Optional[bool] = None
+    hotkeys: Optional[dict[str, str]] = None
+    hud_enabled: Optional[bool] = None
+    hud_mode: Optional[str] = None
+    hud_position: Optional[str] = None
+    hud_duration_ms: Optional[int] = None
+    hud_opacity: Optional[int] = None
+    reset_hotkeys: bool = False
+
+
+@app.post("/api/native/media-state")
+async def api_native_media_state(req: NativeMediaStateRequest) -> dict[str, Any]:
+    global _HUD_INITIAL_TRACK_SYNCED, _ACTIVE_MEDIA_SOURCE
+
+    prev_title = _LAST_UNIFIED_MEDIA_STATE.get("title", "")
+    prev_artist = _LAST_UNIFIED_MEDIA_STATE.get("artist", "")
+    st = {
+        "title": (req.title or "").strip(),
+        "artist": (req.artist or "").strip(),
+        "album": (req.album or "").strip(),
+        "artwork": (req.artwork or "").strip(),
+        "is_playing": bool(req.is_playing),
+        "position_ms": max(0, int(req.position_ms or 0)),
+        "duration_ms": max(0, int(req.duration_ms or 0)),
+        "volume": max(0.0, min(200.0, float(req.volume))),
+        "muted": bool(req.muted),
+        "liked": bool(req.liked),
+        "source": (req.source or "local").strip().lower(),
+        "quality_badge": (req.quality_badge or "").strip(),
+    }
+    _LAST_UNIFIED_MEDIA_STATE.update(st)
+
+    if st["is_playing"]:
+        _ACTIVE_MEDIA_SOURCE = "spotify" if st["source"] in ("spotify", "soloist") else "local"
+
+    # 1. Propagate to Taskbar thumbnail buttons (existing behavior)
+    taskbar_media.set_playing(st["is_playing"])
+
+    # 2. Propagate to Native Windows SMTC (do NOT clobber active YouTube SMTC card with paused music state!)
+    yt_owns_smtc = (not st["is_playing"]) and _is_youtube_active_media_target()
+    if not yt_owns_smtc:
+        src_label = (
+            "Spotify Lossless 24-bit"
+            if st["source"] == "soloist"
+            else ("Spotify" if st["source"] == "spotify" else "NOXTRIX")
+        )
+        smtc_controller.update_state(
+            title=st["title"],
+            artist=st["artist"],
+            album=st["album"],
+            artwork_url_or_path=st["artwork"],
+            is_playing=st["is_playing"],
+            position_ms=st["position_ms"],
+            duration_ms=st["duration_ms"],
+            source_label=src_label,
+        )
+
+    # 3. Propagate to Click-Through Gaming HUD Overlay
+    placeholder_titles = {
+        "",
+        "noxtrix",
+        "aura music",
+        "spotify",
+        "spotify live",
+        "spotify live sdk",
+        "nicio melodie selectată",
+        "nicio melodie selectata",
+    }
+    is_real_track = st["title"].lower() not in placeholder_titles
+
+    if req.hud_event is not None:
+        ev = req.hud_event
+        hud_payload = _build_hud_payload_from_media(
+            st,
+            kind=ev.kind or "track",
+            action_text=ev.action_text or "",
+            badge=ev.badge or "",
+            bar_mode=ev.bar_mode or "progress",
+            progress_override=ev.progress,
+        )
+        gaming_hud.show_if_eligible(hud_payload, trigger=ev.trigger or "hotkey")
+    elif is_real_track:
+        track_changed = (st["title"] != prev_title) or (st["artist"] != prev_artist)
+        if not _HUD_INITIAL_TRACK_SYNCED:
+            _HUD_INITIAL_TRACK_SYNCED = True
+            gaming_hud.track_seen(st["title"], st["artist"])
+        elif track_changed and st["is_playing"]:
+            hud_payload = _build_hud_payload_from_media(st, kind="track", action_text="Acum redă")
+            gaming_hud.show_if_eligible(hud_payload, trigger="track_change")
+
+    return {"ok": True}
+
+
+@app.get("/api/native/settings")
+async def api_native_get_settings() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "settings": load_native_settings(),
+        "defaults": _default_native_settings(),
+        "status": _build_native_status(),
+    }
+
+
+@app.post("/api/native/settings")
+async def api_native_save_settings(req: NativeSettingsUpdateRequest) -> dict[str, Any]:
+    patch = req.model_dump(exclude_none=True)
+    if patch.pop("reset_hotkeys", False):
+        patch["hotkeys"] = dict(DEFAULT_HOTKEYS)
+    saved = await asyncio.to_thread(save_native_settings, patch)
+    return {
+        "ok": True,
+        "settings": saved,
+        "status": _build_native_status(),
+    }
+
+
+@app.post("/api/native/hud-test")
+async def api_native_hud_test() -> dict[str, Any]:
+    st = dict(_LAST_UNIFIED_MEDIA_STATE)
+    placeholder_titles = {"", "noxtrix", "aura music", "spotify", "spotify live", "spotify live sdk", "nicio melodie selectată", "nicio melodie selectata"}
+    if st.get("title", "").lower() in placeholder_titles:
+        sample = {
+            "kind": "track",
+            "title": "NOXTRIX Audio",
+            "artist": "Previzualizare HUD",
+            "artwork": "",
+            "is_playing": True,
+            "liked": False,
+            "muted": False,
+            "action_text": "Acum redă",
+            "badge": "24-BIT",
+            "bar_mode": "progress",
+            "progress": 0.62,
+        }
+    else:
+        sample = _build_hud_payload_from_media(
+            st,
+            kind="track",
+            action_text="Previzualizare Gaming HUD",
+        )
+    shown = await asyncio.to_thread(gaming_hud.show_if_eligible, sample, "test")
+    return {"ok": True, "shown": bool(shown), "hud_ready": gaming_hud.is_ready()}
+
+
+@app.get("/api/native/status")
+async def api_native_status() -> dict[str, Any]:
+    return {"ok": True, **_build_native_status()}
+
+
 class WindowControlRequest(BaseModel):
     action: str  # minimize | maximize | fullscreen | close
 
@@ -491,6 +1219,356 @@ async def api_window_bounds(req: WindowBoundsRequest) -> dict[str, Any]:
     return {"ok": True}
 
 
+# ==================== YOUTUBE LITE (NATIVE CHILD WEBVIEW2 • ECO-RAM) ====================
+class YouTubeShowRequest(BaseModel):
+    x: float = 224.0
+    y: float = 84.0
+    width: float = 960.0
+    height: float = 640.0
+    dpr: float = 1.0
+    vw: float = 0.0
+    vh: float = 0.0
+    url: Optional[str] = None
+
+
+class YouTubeBoundsRequest(BaseModel):
+    x: float
+    y: float
+    width: float
+    height: float
+    dpr: float = 1.0
+    vw: float = 0.0
+    vh: float = 0.0
+
+
+class YouTubeHideRequest(BaseModel):
+    temporary: bool = False
+
+
+class YouTubeActionRequest(BaseModel):
+    action: str  # back | forward | reload | home | unload | navigate
+    url: Optional[str] = None
+
+
+class YouTubeSettingsUpdateRequest(BaseModel):
+    yt_background_play: Optional[bool] = None
+    yt_disable_ambient_mode: Optional[bool] = None
+    yt_disable_hover_preview: Optional[bool] = None
+    yt_auto_unload_minutes: Optional[int] = None
+    yt_aura_theme: Optional[bool] = None
+    yt_accent_player: Optional[bool] = None
+    yt_clean_ui: Optional[bool] = None
+    yt_hide_endscreen: Optional[bool] = None
+    yt_hide_shorts: Optional[bool] = None
+    yt_compact_header: Optional[bool] = None
+    yt_cinema_compact: Optional[bool] = None
+    yt_audio_focus_mode: Optional[str] = None
+    yt_bottom_bar_mode: Optional[str] = None
+    yt_overlay_auto_lock: Optional[bool] = None
+
+
+class YouTubeControlRequest(BaseModel):
+    action: str  # play_pause | pause | play | seek_back | seek_fwd | seek_abs | seek_to | next | prev | vol_up | vol_down | set_volume | mute_toggle | toggle_like | get_state
+    value: Optional[float] = None
+    seconds: Optional[float] = None
+    volume: Optional[float] = None
+
+
+class YouTubePopoutRequest(BaseModel):
+    active: bool
+    locked: Optional[bool] = None
+
+
+class YouTubeOverlayConfigRequest(BaseModel):
+    locked: Optional[bool] = None
+    opacity: Optional[int] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    x: Optional[int] = None
+    y: Optional[int] = None
+    preset: Optional[str] = None  # small | medium | large
+    corner: Optional[str] = None  # top-left | top-right | bottom-left | bottom-right
+
+
+class YouTubeThemeUpdateRequest(BaseModel):
+    bg_base: Optional[str] = None
+    bg_surface: Optional[str] = None
+    bg_elevated: Optional[str] = None
+    border: Optional[str] = None
+    accent: Optional[str] = None
+    accent_rgb: Optional[str] = None
+    accent_2: Optional[str] = None
+    accent_2_rgb: Optional[str] = None
+    text_primary: Optional[str] = None
+    text_secondary: Optional[str] = None
+    text_muted: Optional[str] = None
+    theme_id: Optional[str] = None
+
+
+@app.post("/api/youtube/show")
+async def api_youtube_show(req: YouTubeShowRequest) -> dict[str, Any]:
+    st = youtube_controller.show_youtube(
+        x=req.x,
+        y=req.y,
+        width=req.width,
+        height=req.height,
+        dpr=req.dpr,
+        vw=req.vw,
+        vh=req.vh,
+        url=req.url,
+    )
+    return {"ok": True, **st}
+
+
+@app.post("/api/youtube/bounds")
+async def api_youtube_bounds(req: YouTubeBoundsRequest) -> dict[str, Any]:
+    return youtube_controller.set_bounds(
+        x=req.x,
+        y=req.y,
+        width=req.width,
+        height=req.height,
+        dpr=req.dpr,
+        vw=req.vw,
+        vh=req.vh,
+    )
+
+
+@app.post("/api/youtube/hide")
+async def api_youtube_hide(req: Optional[YouTubeHideRequest] = Body(default=None)) -> dict[str, Any]:
+    temp = bool(req.temporary) if req is not None else False
+    st = youtube_controller.hide_youtube(temporary=temp)
+    return {"ok": True, **st}
+
+
+@app.post("/api/youtube/action")
+async def api_youtube_action(req: YouTubeActionRequest) -> dict[str, Any]:
+    act = (req.action or "").strip().lower()
+    if act == "back":
+        st = youtube_controller.go_back()
+    elif act == "forward":
+        st = youtube_controller.go_forward()
+    elif act == "reload":
+        st = youtube_controller.reload()
+    elif act == "home":
+        st = youtube_controller.go_home()
+    elif act == "unload":
+        st = await asyncio.to_thread(youtube_controller.unload)
+    elif act == "navigate":
+        st = youtube_controller.navigate(req.url or "")
+    else:
+        raise HTTPException(status_code=400, detail=f"Acțiune YouTube necunoscută: {act}")
+    return {"ok": True, **st}
+
+
+@app.get("/api/youtube/status")
+async def api_youtube_status() -> dict[str, Any]:
+    return {"ok": True, **youtube_controller.get_status()}
+
+
+@app.get("/api/youtube/settings")
+async def api_youtube_get_settings() -> dict[str, Any]:
+    saved = aura_db.get_youtube_settings()
+    youtube_controller.apply_settings(saved)
+    return {
+        "ok": True,
+        "settings": saved,
+        "defaults": dict(DEFAULT_YOUTUBE_SETTINGS),
+    }
+
+
+@app.post("/api/youtube/settings")
+async def api_youtube_save_settings(req: YouTubeSettingsUpdateRequest) -> dict[str, Any]:
+    patch = req.model_dump(exclude_none=True)
+    saved = await asyncio.to_thread(aura_db.save_youtube_settings, patch)
+    youtube_controller.apply_settings(saved)
+    return {
+        "ok": True,
+        "settings": saved,
+        "status": youtube_controller.get_status(),
+    }
+
+
+@app.post("/api/youtube/theme")
+async def api_youtube_set_theme(req: YouTubeThemeUpdateRequest) -> dict[str, Any]:
+    palette = youtube_controller.set_theme(req.model_dump(exclude_none=True))
+    return {"ok": True, "theme": palette}
+
+
+@app.post("/api/youtube/popout")
+async def api_youtube_popout(req: YouTubePopoutRequest) -> dict[str, Any]:
+    if req.active:
+        st = await asyncio.to_thread(youtube_controller.enter_popout, req.locked)
+    else:
+        st = await asyncio.to_thread(youtube_controller.exit_popout)
+    return {"ok": True, **st}
+
+
+@app.post("/api/youtube/overlay-config")
+async def api_youtube_overlay_config(req: YouTubeOverlayConfigRequest) -> dict[str, Any]:
+    st = await asyncio.to_thread(
+        youtube_controller.configure_overlay,
+        locked=req.locked,
+        opacity=req.opacity,
+        width=req.width,
+        height=req.height,
+        x=req.x,
+        y=req.y,
+        preset=req.preset,
+        corner=req.corner,
+    )
+    return {"ok": True, **st}
+
+
+@app.post("/api/youtube/control")
+async def api_youtube_control(req: YouTubeControlRequest) -> dict[str, Any]:
+    val = req.value
+    if val is None:
+        if req.seconds is not None:
+            val = req.seconds
+        elif req.volume is not None:
+            val = req.volume
+    res = await asyncio.to_thread(youtube_controller.control_media, req.action, val)
+    return res
+
+
+@app.post("/api/youtube/clear-cache")
+async def api_youtube_clear_cache() -> dict[str, Any]:
+    return await asyncio.to_thread(youtube_controller.clear_cache)
+
+
+class YouTubeBrowserImportRequest(BaseModel):
+    browser: str
+
+
+class YouTubeCookiesTextImportRequest(BaseModel):
+    content: str
+
+
+class YouTubeOpenExternalRequest(BaseModel):
+    target: str = "youtube"  # youtube | extension_chrome | extension_edge
+
+
+@app.get("/api/youtube/browsers")
+async def api_youtube_browsers() -> dict[str, Any]:
+    browsers = await asyncio.to_thread(detect_installed_browsers)
+    has_aura_yt_cookies = False
+    aura_yt_count = 0
+    if COOKIES_TXT_FILE.exists() and COOKIES_TXT_FILE.stat().st_size > 20:
+        try:
+            raw_txt = COOKIES_TXT_FILE.read_text(encoding="utf-8", errors="ignore")
+            yt_cks = parse_youtube_cookies_text(raw_txt)
+            aura_yt_count = len(yt_cks)
+            has_aura_yt_cookies = aura_yt_count > 0
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "browsers": browsers,
+        "has_aura_yt_cookies": has_aura_yt_cookies,
+        "aura_yt_cookies_count": aura_yt_count,
+    }
+
+
+@app.post("/api/youtube/import-browser-cookies")
+async def api_youtube_import_browser_cookies(req: YouTubeBrowserImportRequest) -> dict[str, Any]:
+    extracted = await asyncio.to_thread(extract_youtube_cookies_from_browser, req.browser)
+    if not extracted.get("ok"):
+        return {
+            "ok": False,
+            "reason": extracted.get("reason", "extract_error"),
+            "detail": extracted.get("detail", "Nu s-au putut importa cookie-urile din browser."),
+            "imported": 0,
+        }
+    res = await asyncio.to_thread(youtube_controller.import_cookies, extracted["cookies"], True)
+    return res
+
+
+@app.post("/api/youtube/import-cookies-text")
+async def api_youtube_import_cookies_text(req: YouTubeCookiesTextImportRequest) -> dict[str, Any]:
+    raw = (req.content or "").strip()
+    if not raw or len(raw) > 2_000_000:
+        raise HTTPException(status_code=400, detail="Conținut cookies invalid sau prea mare.")
+    cookies = parse_youtube_cookies_text(raw)
+    if not cookies:
+        return {
+            "ok": False,
+            "reason": "no_yt_cookies",
+            "detail": "Nu s-au găsit cookie-uri valide pentru youtube.com / google.com în textul lipit. Asigură-te că ai exportat de pe youtube.com (format Netscape sau JSON).",
+            "imported": 0,
+        }
+    res = await asyncio.to_thread(youtube_controller.import_cookies, cookies, True)
+    return res
+
+
+@app.post("/api/youtube/import-existing-cookies-file")
+async def api_youtube_import_existing_cookies_file() -> dict[str, Any]:
+    if not COOKIES_TXT_FILE.exists():
+        return {"ok": False, "detail": "Nu există niciun fișier cookies.txt salvat în NOXTRIX.", "imported": 0}
+    raw = COOKIES_TXT_FILE.read_text(encoding="utf-8", errors="ignore")
+    cookies = parse_youtube_cookies_text(raw)
+    if not cookies:
+        return {"ok": False, "detail": "Fișierul cookies.txt salvat nu conține cookie-uri pentru YouTube.", "imported": 0}
+    res = await asyncio.to_thread(youtube_controller.import_cookies, cookies, True)
+    return res
+
+
+@app.post("/api/youtube/pick-cookies-file")
+async def api_youtube_pick_cookies_file() -> dict[str, Any]:
+    def _pick_file() -> str:
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+            "$d.Title = 'Alege fișierul cookies exportat din browserul personal (Netscape .txt sau .json)'; "
+            "$d.Filter = 'Cookies Browser (*.txt;*.json)|*.txt;*.json|Toate fișierele (*.*)|*.*'; "
+            "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
+            "if ($d.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            creationflags=creationflags,
+        )
+        return (res.stdout or "").strip()
+
+    chosen = await asyncio.to_thread(_pick_file)
+    if not chosen or not Path(chosen).exists():
+        return {"ok": False, "cancelled": True, "imported": 0}
+    raw = Path(chosen).read_text(encoding="utf-8", errors="ignore")
+    cookies = parse_youtube_cookies_text(raw)
+    if not cookies:
+        return {
+            "ok": False,
+            "reason": "no_yt_cookies",
+            "detail": "Fișierul selectat nu conține cookie-uri valide pentru youtube.com / google.com.",
+            "imported": 0,
+        }
+    return await asyncio.to_thread(youtube_controller.import_cookies, cookies, True)
+
+
+@app.post("/api/youtube/open-browser-login")
+async def api_youtube_open_browser_login(req: Optional[YouTubeOpenExternalRequest] = Body(default=None)) -> dict[str, Any]:
+    tgt = (req.target if req is not None else "youtube").strip().lower()
+    url_map = {
+        "youtube": "https://www.youtube.com/",
+        "extension_chrome": "https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc",
+        "extension_edge": "https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc",
+    }
+    url = url_map.get(tgt, "https://www.youtube.com/")
+    try:
+        await asyncio.to_thread(webbrowser.open, url)
+    except Exception:
+        pass
+    return {"ok": True, "url": url}
+
+
+@app.post("/api/youtube/sign-out")
+async def api_youtube_sign_out() -> dict[str, Any]:
+    return await asyncio.to_thread(youtube_controller.sign_out)
+
+
 class TrimRamRequest(BaseModel):
     low_memory: Optional[bool] = None
     trim: bool = True
@@ -529,6 +1607,101 @@ async def api_dj_analyze_spotify(req: DjAnalyzeSpotifyRequest) -> dict[str, Any]
     return {"dj": res}
 
 
+# ==================== TRUE LOSSLESS ANALYZER (SPECTROGRAM & QUALITY VERIFIER) ====================
+ANALYZER_ALLOWED_EXTS = MEDIA_EXTS | {
+    ".aiff", ".aif", ".alac", ".wv", ".ape", ".mka", ".mp2", ".amr", ".caf", ".ac3", ".dts", ".tak", ".tta", ".m4b",
+}
+
+
+@app.post("/api/analyzer/spectral")
+async def api_analyzer_spectral(req: SpectralAnalyzeRequest) -> dict[str, Any]:
+    raw_path = (req.file_path or "").strip().strip('"')
+    if not raw_path or "\x00" in raw_path:
+        raise HTTPException(status_code=400, detail="Calea fișierului audio lipsește sau este invalidă.")
+    try:
+        fp = Path(raw_path).resolve()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Cale de fișier invalidă.")
+    if not fp.exists() or not fp.is_file():
+        raise HTTPException(status_code=404, detail="Fișierul audio nu a fost găsit pe disc.")
+    if fp.suffix.lower() not in ANALYZER_ALLOWED_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Format nesuportat ({fp.suffix or 'necunoscut'}). Selectează un fișier audio/media valid.",
+        )
+    try:
+        res = await asyncio.to_thread(analyze_audio_quality, str(fp))
+        _record_ach_bg("analyzer_completed", {"verdict": str(res.get("verdict") or "")})
+        return res
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Eroare la analiza spectrală: {exc}")
+
+
+@app.post("/api/analyzer/spectral-upload")
+async def api_analyzer_spectral_upload(file: UploadFile = File(...)) -> dict[str, Any]:
+    orig_name = Path(file.filename or "audio_upload.wav").name
+    orig_ext = Path(orig_name).suffix.lower()
+    if not orig_ext or len(orig_ext) > 10 or not orig_ext[1:].isalnum():
+        orig_ext = ".wav"
+    if orig_ext not in ANALYZER_ALLOWED_EXTS:
+        await file.close()
+        raise HTTPException(
+            status_code=400,
+            detail=f"Format nesuportat ({orig_ext}). Încarcă un fișier audio valid (FLAC, WAV, MP3, M4A, OGG, OPUS etc.).",
+        )
+
+    STAGED_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_path: Optional[Path] = None
+    max_bytes = 600 * 1024 * 1024  # 600 MB limit for huge uncompressed Hi-Res WAV/FLAC
+    written = 0
+    try:
+        fd, raw_tmp = tempfile.mkstemp(prefix="aura_spec_", suffix=orig_ext, dir=str(STAGED_DIR))
+        tmp_path = Path(raw_tmp)
+        with os.fdopen(fd, "wb") as out_f:
+            while True:
+                chunk = await file.read(1024 * 256)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise HTTPException(status_code=413, detail="Fișierul depășește limita de 600 MB pentru analiză.")
+                out_f.write(chunk)
+
+        if written < 64:
+            raise HTTPException(status_code=400, detail="Fișierul încărcat este gol sau corupt.")
+
+        result = await asyncio.to_thread(analyze_audio_quality, str(tmp_path))
+        _record_ach_bg("analyzer_completed", {"verdict": str(result.get("verdict") or "")})
+        meta = result.get("metadata")
+        if isinstance(meta, dict):
+            tmp_stem = tmp_path.stem
+            meta["file_name"] = orig_name
+            meta["file_path"] = orig_name
+            if meta.get("title") == tmp_stem:
+                meta["title"] = Path(orig_name).stem
+        return result
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Eroare la analiza fișierului încărcat: {exc}")
+    finally:
+        try:
+            await file.close()
+        except Exception:
+            pass
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
 # ==================== OFFICIAL SPOTIFY LIVE (OAUTH PKCE + WEB API + SDK) ====================
 def _spotify_redirect_uri(request: Request) -> str:
     port = request.url.port or 8765
@@ -546,7 +1719,7 @@ async def api_spotify_login(req: SpotifyLoginRequest, request: Request) -> dict[
     try:
         return spotify_session.start_oauth(req.client_id, redir, open_browser=True)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/callback")
@@ -556,32 +1729,34 @@ async def api_spotify_callback(
     error: str = Query(""),
 ):
     if error:
+        safe_error = html.escape(str(error))
         return HTMLResponse(
             f"""<!doctype html><html lang="ro"><body style="background:#080a0f;color:#f8fafc;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0">
             <div style="text-align:center;max-width:440px;padding:32px;border-radius:16px;background:#10141f;border:1px solid #ef4444">
             <h2 style="color:#f87171;margin:0 0 10px">Autorizare anulată</h2>
-            <p style="color:#94a3b8;font-size:14px">Spotify a returnat: {error}. Poți închide această pagină.</p>
+            <p style="color:#94a3b8;font-size:14px">Spotify a returnat: {safe_error}. Poți închide această pagină.</p>
             </div></body></html>""",
             status_code=400,
         )
     try:
         info = await spotify_session.handle_callback(code, state)
         achievements_engine.record_event("spotify_connect")
-        uname = (info.get("user") or {}).get("display_name") or "Spotify"
+        uname = html.escape(str((info.get("user") or {}).get("display_name") or "Spotify"))
         return HTMLResponse(
             f"""<!doctype html><html lang="ro"><body style="background:#080a0f;color:#f8fafc;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0">
             <div style="text-align:center;max-width:440px;padding:34px;border-radius:18px;background:#10141f;border:1px solid #1db954;box-shadow:0 0 40px rgba(29,185,84,0.22)">
             <h2 style="color:#34d399;margin:0 0 10px">Conectat la Spotify!</h2>
-            <p style="color:#cbd5e1;font-size:14px;line-height:1.5">Bun venit, <strong>{uname}</strong>! Contul tău este conectat în <strong>Aura Music</strong>.<br>Poți închide această fereastră și reveni în aplicație.</p>
+            <p style="color:#cbd5e1;font-size:14px;line-height:1.5">Bun venit, <strong>{uname}</strong>! Contul tău este conectat în <strong>NOXTRIX</strong>.<br>Poți închide această fereastră și reveni în aplicație.</p>
             <script>setTimeout(()=>window.close(), 1800);</script>
             </div></body></html>"""
         )
     except Exception as exc:
+        safe_exc = html.escape(str(exc))
         return HTMLResponse(
             f"""<!doctype html><html lang="ro"><body style="background:#080a0f;color:#f8fafc;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0">
             <div style="text-align:center;max-width:460px;padding:32px;border-radius:16px;background:#10141f;border:1px solid #ef4444">
             <h2 style="color:#f87171;margin:0 0 10px">Eroare conectare Spotify</h2>
-            <p style="color:#94a3b8;font-size:13px">{exc}</p>
+            <p style="color:#94a3b8;font-size:13px">{safe_exc}</p>
             </div></body></html>""",
             status_code=400,
         )
@@ -591,6 +1766,7 @@ async def api_spotify_callback(
 async def api_spotify_disconnect() -> dict[str, Any]:
     await librespot_engine.reset_auth()
     spotify_session.disconnect()
+    spotify_stats_engine.clear_dynamic_cache()
     return {"ok": True}
 
 
@@ -607,10 +1783,10 @@ async def api_spotify_token() -> dict[str, Any]:
 async def api_spotify_home() -> dict[str, Any]:
     try:
         data = await spotify_session.get_home_feed()
-        asyncio.create_task(spotify_stats_engine.sync_with_spotify(spotify_session, force=False))
+        spawn_spotify_bg_task(spotify_stats_engine.sync_with_spotify(spotify_session, force=False))
         return data
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/playlists")
@@ -624,7 +1800,7 @@ async def api_spotify_playlists(fresh: bool = Query(False)) -> dict[str, Any]:
         )
         return {"playlists": pls}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/playlist/{playlist_id}")
@@ -632,7 +1808,7 @@ async def api_spotify_playlist_detail(playlist_id: str) -> dict[str, Any]:
     try:
         return await spotify_session.get_playlist_full(playlist_id)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/liked")
@@ -640,7 +1816,7 @@ async def api_spotify_liked(offset: int = Query(0, ge=0), limit: int = Query(50,
     try:
         return await spotify_session.get_liked_tracks(limit=limit, offset=offset)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/search")
@@ -648,7 +1824,7 @@ async def api_spotify_search(q: str = Query(..., min_length=1)) -> dict[str, Any
     try:
         return await spotify_session.search_catalog(q)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/like")
@@ -659,7 +1835,7 @@ async def api_spotify_like(req: SpotifyLikeRequest) -> dict[str, Any]:
             achievements_engine.record_event("spotify_like")
         return res
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/like/check")
@@ -678,7 +1854,7 @@ async def api_spotify_search_playlists_more(
     try:
         return await spotify_session.search_playlists_more(q, offset=offset)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/artist/{artist_id}")
@@ -686,7 +1862,7 @@ async def api_spotify_artist_detail(artist_id: str) -> dict[str, Any]:
     try:
         return await spotify_session.get_artist_full(artist_id)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/artist/{artist_id}/discography")
@@ -697,7 +1873,7 @@ async def api_spotify_artist_discography_more(
     try:
         return await spotify_session.get_artist_discography_more(artist_id, album_offset=album_offset)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/play")
@@ -710,7 +1886,7 @@ async def api_spotify_play(req: SpotifyPlayRequest) -> dict[str, Any]:
             offset_uri=req.offset_uri,
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/transfer")
@@ -718,7 +1894,7 @@ async def api_spotify_transfer(req: SpotifyTransferRequest) -> dict[str, Any]:
     try:
         return await spotify_session.transfer_device(req.device_id, req.play)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/album/{album_id}")
@@ -726,7 +1902,7 @@ async def api_spotify_album_detail(album_id: str) -> dict[str, Any]:
     try:
         return await spotify_session.get_album_full(album_id)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/devices")
@@ -734,7 +1910,7 @@ async def api_spotify_devices() -> dict[str, Any]:
     try:
         return {"devices": await spotify_session.get_devices()}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/queue")
@@ -763,7 +1939,7 @@ async def api_librespot_start(req: Optional[LibrespotStartRequest] = Body(defaul
         open_br = bool(req.open_browser) if req is not None else False
         return await librespot_engine.start(open_pair_browser=open_br)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/librespot/stop")
@@ -783,7 +1959,7 @@ async def api_librespot_play(req: SpotifyPlayRequest) -> dict[str, Any]:
         achievements_engine.record_event("spotify_lossless")
         return res
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/librespot/command")
@@ -791,7 +1967,7 @@ async def api_librespot_command(req: LibrespotCommandRequest) -> dict[str, Any]:
     try:
         return await librespot_engine.command(req.action, req.value)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/librespot/api-key")
@@ -799,7 +1975,7 @@ async def api_librespot_save_key(req: SoloistApiKeyRequest) -> dict[str, Any]:
     try:
         return await librespot_engine.set_api_key(req.api_key)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/queue/add")
@@ -821,7 +1997,7 @@ async def api_spotify_queue_add(req: SpotifyQueueAddRequest) -> dict[str, Any]:
         achievements_engine.record_event("spotify_queue_add")
         return res
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/shuffle")
@@ -829,7 +2005,7 @@ async def api_spotify_shuffle(req: SpotifyShuffleRequest) -> dict[str, Any]:
     try:
         return await spotify_session.set_shuffle(req.state, req.device_id)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/repeat")
@@ -837,7 +2013,7 @@ async def api_spotify_repeat(req: SpotifyRepeatRequest) -> dict[str, Any]:
     try:
         return await spotify_session.set_repeat(req.mode, req.device_id)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.get("/api/spotify/lyrics")
@@ -856,12 +2032,12 @@ async def api_spotify_stats_sync(force: bool = Query(False)) -> dict[str, Any]:
     try:
         return await spotify_stats_engine.sync_with_spotify(spotify_session, force=force)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @app.post("/api/spotify/stats/scrobble")
 async def api_spotify_stats_scrobble(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    return spotify_stats_engine.record_live_scrobble(payload)
+    return await asyncio.to_thread(spotify_stats_engine.record_live_scrobble, payload)
 
 
 @app.get("/api/spotify/stats/weekly")
@@ -875,7 +2051,7 @@ async def api_spotify_stats_weekly(
             await spotify_stats_engine.sync_with_spotify(spotify_session, force=force_sync)
         except Exception:
             pass
-    report = spotify_stats_engine.get_weekly_report(week_key=week)
+    report = await asyncio.to_thread(spotify_stats_engine.get_weekly_report, week)
     st = spotify_session.get_public_status()
     report["user"] = st.get("user")
     return report
@@ -892,7 +2068,7 @@ async def api_spotify_stats_wrapped(
             await spotify_stats_engine.sync_with_spotify(spotify_session, force=force_sync)
         except Exception:
             pass
-    wrapped = spotify_stats_engine.get_monthly_wrapped(month_key=month)
+    wrapped = await asyncio.to_thread(spotify_stats_engine.get_monthly_wrapped, month)
     st = spotify_session.get_public_status()
     wrapped["user"] = st.get("user")
     return wrapped
@@ -911,12 +2087,12 @@ async def api_spotify_wrapped_dataset(
             force=force_sync,
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 class SaveWrappedPlaylistRequest(BaseModel):
-    name: str = "Aura Music Wrapped"
-    description: str = "Generat cu Aura Music Dynamic Wrapped Engine"
+    name: str = "NOXTRIX Wrapped"
+    description: str = "Generat cu NOXTRIX Dynamic Wrapped Engine"
     uris: list[str] = []
     public: bool = False
 
@@ -932,7 +2108,7 @@ async def api_spotify_wrapped_save_playlist(req: SaveWrappedPlaylistRequest) -> 
             public=req.public,
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 _WRAPPED_PREVIEW_CACHE: dict[str, tuple[float, str, str]] = {}
@@ -1006,9 +2182,12 @@ async def api_spotify_wrapped_preview_url(
     }
 
 
+_MAX_PREVIEW_AUDIO_BYTES = 5 * 1024 * 1024
+
+
 @app.get("/api/spotify/stats/preview-audio")
-async def api_spotify_wrapped_preview_audio(url: str = Query(...)):
-    """CORS-safe proxy for 30s Wrapped background previews so WebAudio AnalyserNode works cleanly."""
+async def api_spotify_wrapped_preview_audio(request: Request, url: str = Query(...)):
+    """Same-origin / local-origin proxy for 30s Wrapped background previews so WebAudio AnalyserNode works cleanly."""
     from urllib.parse import urlparse
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
@@ -1016,17 +2195,29 @@ async def api_spotify_wrapped_preview_audio(url: str = Query(...)):
         raise HTTPException(status_code=400, detail="URL preview nepermis.")
     try:
         client = _get_image_proxy_client()
-        resp = await client.get(url, timeout=10.0)
-        if resp.status_code != 200:
-            raise HTTPException(status_code=404, detail="Preview indisponibil.")
-        ctype = resp.headers.get("content-type", "audio/mpeg")
+        buf = bytearray()
+        async with client.stream("GET", url, timeout=10.0) as resp:
+            if resp.status_code != 200:
+                raise HTTPException(status_code=404, detail="Preview indisponibil.")
+            cl_hdr = resp.headers.get("content-length")
+            if cl_hdr and cl_hdr.isdigit() and int(cl_hdr) > _MAX_PREVIEW_AUDIO_BYTES:
+                raise HTTPException(status_code=413, detail="Preview audio depășește limita de 5 MB.")
+            ctype = resp.headers.get("content-type", "audio/mpeg")
+            async for chunk in resp.aiter_bytes(65536):
+                buf.extend(chunk)
+                if len(buf) > _MAX_PREVIEW_AUDIO_BYTES:
+                    raise HTTPException(status_code=413, detail="Preview audio depășește limita de 5 MB.")
+        headers = {
+            "Cache-Control": "public, max-age=1800",
+        }
+        origin = (request.headers.get("origin") or "").strip()
+        if origin.startswith(("http://127.0.0.1:", "http://localhost:")) or origin in ("http://127.0.0.1", "http://localhost"):
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Vary"] = "Origin"
         return Response(
-            content=resp.content,
+            content=bytes(buf),
             media_type=ctype,
-            headers={
-                "Access-Control-Allow-Origin": "*",
-                "Cache-Control": "public, max-age=1800",
-            },
+            headers=headers,
         )
     except HTTPException:
         raise
@@ -1054,6 +2245,8 @@ async def api_spotify_save_wrapped_poster(req: SaveWrappedPosterRequest) -> dict
         raise HTTPException(status_code=400, detail="Nu s-a putut decoda imaginea PNG.")
     if len(png_bytes) < 128 or len(png_bytes) > 25 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Dimensiune imagine PNG invalidă.")
+    if not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=400, detail="Fișierul trimis nu este un PNG valid.")
 
     out_dir = Path(load_settings()["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1285,6 +2478,10 @@ def _inspect_local_file_for_studio(fp: Path) -> dict[str, Any]:
         "subtitles": [],
         "audio_only": not is_video,
         "music_enriched": bool(cover_bytes),
+        "sample_rate": int(meta.get("sample_rate") or 0),
+        "bit_depth": int(meta.get("bit_depth") or 0),
+        "bitrate_kbps": int(meta.get("bitrate_kbps") or 0),
+        "format": fp.suffix.lstrip(".").upper(),
         "tracks": [],
     }
 
@@ -1384,6 +2581,18 @@ async def api_cancel_all_jobs() -> dict[str, Any]:
     return {"cancelled": count}
 
 
+@app.post("/api/jobs/pause-all")
+async def api_pause_all_jobs() -> dict[str, Any]:
+    count = await manager.pause_all_jobs()
+    return {"paused": count, "queue_paused": manager.queue_paused}
+
+
+@app.post("/api/jobs/resume-all")
+async def api_resume_all_jobs() -> dict[str, Any]:
+    count = await manager.resume_all_jobs()
+    return {"resumed": count, "queue_paused": manager.queue_paused}
+
+
 @app.post("/api/jobs/retry-failed")
 async def api_retry_failed_jobs() -> dict[str, Any]:
     jobs = await manager.retry_failed_jobs()
@@ -1397,12 +2606,28 @@ async def api_jobs() -> dict[str, Any]:
         key=lambda x: x["created_at"],
         reverse=True,
     )
-    return {"jobs": jobs}
+    return {"jobs": jobs, "queue_paused": manager.queue_paused}
 
 
 @app.post("/api/jobs/{job_id}/cancel")
 async def api_cancel_job(job_id: str) -> dict[str, Any]:
     job = await manager.cancel_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job-ul nu a fost găsit.")
+    return {"job": job}
+
+
+@app.post("/api/jobs/{job_id}/pause")
+async def api_pause_job(job_id: str) -> dict[str, Any]:
+    job = await manager.pause_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job-ul nu a fost găsit.")
+    return {"job": job}
+
+
+@app.post("/api/jobs/{job_id}/resume")
+async def api_resume_job(job_id: str) -> dict[str, Any]:
+    job = await manager.resume_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job-ul nu a fost găsit.")
     return {"job": job}
@@ -1416,6 +2641,12 @@ async def api_retry_job(job_id: str) -> dict[str, Any]:
     return {"job": job}
 
 
+@app.delete("/api/jobs/{job_id}")
+async def api_delete_single_job(job_id: str) -> dict[str, Any]:
+    removed = manager.remove_job(job_id)
+    return {"ok": removed}
+
+
 @app.delete("/api/jobs")
 async def api_clear_jobs() -> dict[str, Any]:
     manager.jobs = {
@@ -1424,6 +2655,34 @@ async def api_clear_jobs() -> dict[str, Any]:
         if j["status"] not in ("completed", "error", "cancelled")
     }
     return {"ok": True}
+
+
+_LIB_META_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _probe_library_item_meta(fp: Path) -> dict[str, Any]:
+    try:
+        st = fp.stat()
+        mtime = float(st.st_mtime)
+        key = str(fp).lower()
+        cached = _LIB_META_CACHE.get(key)
+        if cached and cached[0] == mtime:
+            return cached[1]
+        meta, _ = extract_existing_metadata_and_cover(fp)
+        dur = probe_duration(fp)
+        info = {
+            "duration": round(float(dur or 0.0), 2),
+            "sample_rate": int(meta.get("sample_rate") or 0),
+            "bit_depth": int(meta.get("bit_depth") or 0),
+            "bitrate_kbps": int(meta.get("bitrate_kbps") or 0),
+            "file_size_mb": round(st.st_size / (1024 * 1024), 2),
+        }
+        if len(_LIB_META_CACHE) > 2000:
+            _LIB_META_CACHE.clear()
+        _LIB_META_CACHE[key] = (mtime, info)
+        return info
+    except Exception:
+        return {}
 
 
 @app.get("/api/history")
@@ -1450,6 +2709,7 @@ async def api_history(scan: bool = Query(False)) -> dict[str, Any]:
                 if norm_p in known:
                     continue
                 meta, cov = await asyncio.to_thread(extract_existing_metadata_and_cover, fp)
+                dur_val = await asyncio.to_thread(probe_duration, fp)
                 if cov and len(_COVER_MEM_CACHE) < 200:
                     _COVER_MEM_CACHE[str(fp)] = cov
                 is_stem = "stems" in {pt.lower() for pt in fp.parts}
@@ -1468,17 +2728,40 @@ async def api_history(scan: bool = Query(False)) -> dict[str, Any]:
                     "file_name": fp.name,
                     "artwork_file_path": "",
                     "file_size_mb": round(fp.stat().st_size / (1024 * 1024), 2),
+                    "duration": round(float(dur_val or 0.0), 2),
+                    "sample_rate": int(meta.get("sample_rate") or 0),
+                    "bit_depth": int(meta.get("bit_depth") or 0),
+                    "bitrate_kbps": int(meta.get("bitrate_kbps") or 0),
                     "timestamp": fp.stat().st_mtime,
                 }
                 append_history(entry)
                 known.add(norm_p)
             items = load_history()
 
-    for it in items:
-        fp = it.get("file_path")
-        it["exists"] = bool(fp and Path(fp).exists())
-        if it["exists"] and Path(fp).suffix.lower() in VIDEO_EXTS:
-            it["is_video"] = True
+    def _enrich_all() -> None:
+        for it in items:
+            fp_str = it.get("file_path")
+            fp = Path(fp_str) if fp_str else None
+            exists = bool(fp and fp.exists() and fp.is_file())
+            it["exists"] = exists
+            if exists and fp is not None:
+                if fp.suffix.lower() in VIDEO_EXTS:
+                    it["is_video"] = True
+                if not it.get("duration") or not it.get("sample_rate"):
+                    extra = _probe_library_item_meta(fp)
+                    if extra:
+                        if not it.get("duration"):
+                            it["duration"] = extra.get("duration", 0)
+                        if not it.get("sample_rate"):
+                            it["sample_rate"] = extra.get("sample_rate", 0)
+                        if not it.get("bit_depth"):
+                            it["bit_depth"] = extra.get("bit_depth", 0)
+                        if not it.get("bitrate_kbps"):
+                            it["bitrate_kbps"] = extra.get("bitrate_kbps", 0)
+                        if not it.get("file_size_mb") and extra.get("file_size_mb"):
+                            it["file_size_mb"] = extra["file_size_mb"]
+
+    await asyncio.to_thread(_enrich_all)
     return {"history": items}
 
 
@@ -1511,7 +2794,7 @@ async def api_instagram_login() -> dict[str, Any]:
             return False
 
         login_win = webview.create_window(
-            "Conectare Instagram — Aura Music",
+            "Conectare Instagram — NOXTRIX",
             url="https://www.instagram.com/accounts/login/",
             width=460,
             height=680,
@@ -1530,7 +2813,7 @@ async def api_instagram_login() -> dict[str, Any]:
             try:
                 raw_cookies = login_win.get_cookies() or []
                 has_session = False
-                lines = ["# Netscape HTTP Cookie File", "# Generated by Aura Music", ""]
+                lines = ["# Netscape HTTP Cookie File", "# Generated by NOXTRIX", ""]
                 exp_ts = int(time.time()) + 86400 * 365
                 for sc in raw_cookies:
                     for name, morsel in sc.items():
@@ -1813,6 +3096,10 @@ async def api_fx_inspect(path: str = Query(...)) -> dict[str, Any]:
         "lyrics_plain": meta.get("lyrics_plain") or "",
         "duration": wf["duration"],
         "peaks": wf["peaks"],
+        "sample_rate": int(meta.get("sample_rate") or 0),
+        "bit_depth": int(meta.get("bit_depth") or 0),
+        "bitrate_kbps": int(meta.get("bitrate_kbps") or 0),
+        "format": fp.suffix.lstrip(".").upper(),
     }
 
 
@@ -1856,6 +3143,10 @@ async def api_fx_pick_files() -> dict[str, Any]:
                     "cover_url": f"/api/local/cover?path={fp}" if cov else "",
                     "duration": wf["duration"],
                     "peaks": wf["peaks"],
+                    "sample_rate": int(meta.get("sample_rate") or 0),
+                    "bit_depth": int(meta.get("bit_depth") or 0),
+                    "bitrate_kbps": int(meta.get("bitrate_kbps") or 0),
+                    "format": fp.suffix.lstrip(".").upper(),
                 }
             )
     return {"tracks": tracks}
@@ -2047,6 +3338,56 @@ async def api_stems_save_single(req: SaveSingleStemRequest) -> dict[str, Any]:
     return {"file_path": str(dest), "file_name": dest.name}
 
 
+class StemExportZipRequest(BaseModel):
+    stems: list[str]
+    base_title: str = "NOXTRIX Stems"
+
+
+@app.post("/api/stems/export-zip")
+async def api_stems_export_zip(req: StemExportZipRequest) -> dict[str, Any]:
+    import zipfile
+
+    valid_files = [Path(p) for p in req.stems if p and Path(p).exists() and Path(p).is_file()]
+    if not valid_files:
+        raise HTTPException(status_code=404, detail="Nu există canale separate de arhivat.")
+    out_dir = Path(load_settings()["output_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clean_base = sanitize_filename(req.base_title or "NOXTRIX Stems")
+    zip_path = out_dir / f"{clean_base} (Stems).zip"
+    c = 2
+    while zip_path.exists():
+        zip_path = out_dir / f"{clean_base} (Stems {c}).zip"
+        c += 1
+
+    def _build_zip() -> None:
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+            seen: set[str] = set()
+            for fp in valid_files:
+                arc = fp.name
+                if arc in seen:
+                    arc = f"{fp.stem}_{len(seen)}{fp.suffix}"
+                seen.add(arc)
+                zf.write(fp, arcname=arc)
+
+    await asyncio.to_thread(_build_zip)
+    sz_mb = round(zip_path.stat().st_size / (1024 * 1024), 2)
+    return {"file_path": str(zip_path), "file_name": zip_path.name, "file_size_mb": sz_mb}
+
+
+class StemOpenFolderRequest(BaseModel):
+    folder_path: str = ""
+
+
+@app.post("/api/stems/open-folder")
+async def api_stems_open_folder(req: StemOpenFolderRequest) -> dict[str, Any]:
+    target = Path(req.folder_path) if req.folder_path else Path(load_settings()["output_dir"])
+    if not target.exists():
+        target = Path(load_settings()["output_dir"])
+        target.mkdir(parents=True, exist_ok=True)
+    subprocess.Popen(["explorer.exe", str(target)])
+    return {"ok": True, "path": str(target)}
+
+
 # ---------- IN-APP MUSIC PLAYER LIBRARY, CLEANUP & FOLDER IMPORT ----------
 def _load_json_list(file_p: Path) -> list[str]:
     if file_p.exists():
@@ -2199,6 +3540,9 @@ def _build_player_library_sync() -> list[dict[str, Any]]:
                 "lyrics_synced": meta.get("lyrics_synced") or "",
                 "lyrics_plain": meta.get("lyrics_plain") or "",
                 "file_size_mb": round(p.stat().st_size / (1024 * 1024), 2),
+                "sample_rate": int(meta.get("sample_rate") or 0),
+                "bit_depth": int(meta.get("bit_depth") or 0),
+                "bitrate_kbps": int(meta.get("bitrate_kbps") or 0),
                 "mtime": p.stat().st_mtime,
             }
         )
@@ -2229,7 +3573,7 @@ async def api_player_add_folder() -> dict[str, Any]:
         ps_cmd = (
             "Add-Type -AssemblyName System.Windows.Forms; "
             "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
-            "$f.Description = 'Alege un folder cu muzică din PC pentru Aura Music Player'; "
+            "$f.Description = 'Alege un folder cu muzică din PC pentru NOXTRIX Player'; "
             "$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; "
             "if ($f.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
         )
@@ -2571,7 +3915,7 @@ async def api_db_auth_session(req: AuthSessionRequest) -> dict[str, Any]:
 
 @app.get("/api/db/cloud-bundle")
 async def api_db_cloud_bundle() -> dict[str, Any]:
-    return _build_cloud_bundle_for_uid(aura_db.active_uid)
+    return await asyncio.to_thread(_build_cloud_bundle_for_uid, aura_db.active_uid)
 
 
 @app.post("/api/db/cloud-merge")
@@ -2633,9 +3977,9 @@ async def api_db_cloud_merge(body: dict[str, Any] = Body(...)) -> dict[str, Any]
             except Exception:
                 pass
 
-    covered_weeks, covered_months = spotify_stats_engine.get_covered_periods()
+    covered_weeks, covered_months = await asyncio.to_thread(spotify_stats_engine.get_covered_periods)
     if merged_stats["spotify_plays"] > 0 or covered_weeks or covered_months:
-        spotify_stats_engine.refresh_snapshots_from_events()
+        await asyncio.to_thread(spotify_stats_engine.refresh_snapshots_from_events)
 
     from .spotify_stats_engine import _sanitize_archived_top_artists
 
@@ -2813,9 +4157,11 @@ async def websocket_endpoint(ws: WebSocket):
                 "stem_update",
                 "app_update",
                 "media_command",
+                "native_media_command",
                 "miniplayer_cmd",
                 "window_state",
                 "achievements_update",
+                "youtube_status",
             ):
                 await ws.send_json(msg)
             elif isinstance(msg, dict) and msg.get("id") and msg.get("status"):

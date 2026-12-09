@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Coroutine, NoReturn
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -12,6 +12,46 @@ from .spotify_oauth import spotify_session
 from .spotify_stats_engine import spotify_stats_engine
 
 router = APIRouter(prefix="/api/spotify", tags=["spotify-parity"])
+
+_BG_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def spawn_spotify_bg_task(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro)
+    _BG_TASKS.add(task)
+
+    def _on_done(t: asyncio.Task[Any]) -> None:
+        _BG_TASKS.discard(t)
+        if not t.cancelled():
+            try:
+                t.exception()
+            except Exception:
+                pass
+
+    task.add_done_callback(_on_done)
+    return task
+
+
+def raise_spotify_http_error(exc: Exception) -> NoReturn:
+    if isinstance(exc, HTTPException):
+        raise exc
+    if isinstance(exc, PermissionError):
+        raise HTTPException(status_code=401, detail=str(exc))
+    if isinstance(exc, ValueError):
+        raise HTTPException(status_code=400, detail=str(exc))
+    msg = str(exc)
+    if "(429)" in msg:
+        raise HTTPException(status_code=429, detail=msg)
+    if "(401)" in msg:
+        raise HTTPException(status_code=401, detail=msg)
+    raise HTTPException(status_code=400, detail=msg)
+
+
+def _safe_put_nowait(q: asyncio.Queue[Any], item: dict[str, Any]) -> None:
+    try:
+        q.put_nowait(item)
+    except asyncio.QueueFull:
+        pass
 
 
 class AlbumSaveRequest(BaseModel):
@@ -27,16 +67,19 @@ class ArtistFollowRequest(BaseModel):
 @router.get("/home/rich")
 async def api_spotify_home_rich(fresh: bool = Query(False)) -> dict[str, Any]:
     try:
+        if fresh:
+            spotify_session.invalidate_cache("home_rich")
         data = await spotify_session.get_cached_or_fetch(
             "home_rich",
             lambda: spotify_session.get_home_rich(),
             ttl=120.0,
             fresh=fresh,
         )
-        asyncio.create_task(spotify_stats_engine.sync_with_spotify(spotify_session, force=False))
+        if not ((data.get("diagnostics") or {}).get("rate_limited")):
+            spawn_spotify_bg_task(spotify_stats_engine.sync_with_spotify(spotify_session, force=False))
         return data
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.get("/whats-new")
@@ -49,7 +92,7 @@ async def api_spotify_whats_new(fresh: bool = Query(False)) -> dict[str, Any]:
             fresh=fresh,
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.get("/library/albums")
@@ -60,7 +103,7 @@ async def api_spotify_saved_albums(
     try:
         return {"albums": await spotify_session.get_saved_albums(limit=limit, offset=offset)}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.post("/album/save")
@@ -70,7 +113,7 @@ async def api_spotify_save_album(req: AlbumSaveRequest) -> dict[str, Any]:
         spotify_session.invalidate_cache("home_rich")
         return res
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.get("/library/artists")
@@ -97,7 +140,7 @@ async def api_spotify_followed_artists(limit: int = Query(50, ge=1, le=50)) -> d
             ]
         return {"artists": artists}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.post("/artist/follow")
@@ -107,15 +150,7 @@ async def api_spotify_follow_artist(req: ArtistFollowRequest) -> dict[str, Any]:
         spotify_session.invalidate_cache("whats_new")
         return res
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-
-@router.get("/artist/{artist_id}/following")
-async def api_spotify_artist_following(artist_id: str) -> dict[str, Any]:
-    try:
-        return {"following": await spotify_session.check_following_artist(artist_id)}
-    except Exception:
-        return {"following": False}
+        raise_spotify_http_error(exc)
 
 
 @router.get("/artist/resolve")
@@ -130,7 +165,23 @@ async def api_spotify_resolve_artist(name: str = Query(..., min_length=1)) -> di
             return {"id": "", "name": name}
         return {"id": str(chosen["id"]), "name": str(chosen.get("name") or name)}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
+
+
+@router.get("/artist/{artist_id}/brief")
+async def api_spotify_artist_brief(artist_id: str) -> dict[str, Any]:
+    try:
+        return await spotify_session.get_artist_brief(artist_id)
+    except Exception as exc:
+        raise_spotify_http_error(exc)
+
+
+@router.get("/artist/{artist_id}/following")
+async def api_spotify_artist_following(artist_id: str) -> dict[str, Any]:
+    try:
+        return {"following": await spotify_session.check_following_artist(artist_id)}
+    except Exception:
+        return {"following": False}
 
 
 @router.get("/track/{track_id}/credits")
@@ -138,7 +189,7 @@ async def api_spotify_track_credits(track_id: str) -> dict[str, Any]:
     try:
         return await spotify_session.get_track_credits(track_id)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 # ==================== PHASE 2: PLAYLIST CRUD & TRACK MANAGEMENT ====================
@@ -175,7 +226,7 @@ async def api_spotify_create_playlist(req: PlaylistCreateRequest) -> dict[str, A
     try:
         return await spotify_session.create_playlist(req.name, req.description, req.public)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.put("/playlists/{playlist_id}/details")
@@ -185,7 +236,7 @@ async def api_spotify_update_playlist_details(playlist_id: str, req: PlaylistUpd
             playlist_id, name=req.name, description=req.description, public=req.public
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.put("/playlists/{playlist_id}/image")
@@ -193,7 +244,7 @@ async def api_spotify_upload_playlist_cover(playlist_id: str, req: PlaylistCover
     try:
         return await spotify_session.upload_playlist_cover(playlist_id, req.image_base64)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.delete("/playlists/{playlist_id}")
@@ -201,7 +252,7 @@ async def api_spotify_unfollow_playlist(playlist_id: str) -> dict[str, Any]:
     try:
         return await spotify_session.unfollow_playlist(playlist_id)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.post("/playlists/{playlist_id}/tracks")
@@ -209,7 +260,7 @@ async def api_spotify_playlist_add_tracks(playlist_id: str, req: PlaylistTracksR
     try:
         return await spotify_session.add_tracks_to_playlist(playlist_id, req.uris)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.delete("/playlists/{playlist_id}/tracks")
@@ -217,7 +268,7 @@ async def api_spotify_playlist_remove_tracks(playlist_id: str, req: PlaylistTrac
     try:
         return await spotify_session.remove_tracks_from_playlist(playlist_id, req.uris, req.snapshot_id)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 @router.put("/playlists/{playlist_id}/tracks/reorder")
@@ -231,7 +282,7 @@ async def api_spotify_playlist_reorder_tracks(playlist_id: str, req: PlaylistReo
             snapshot_id=req.snapshot_id,
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 # ==================== PHASE 3: MINI-PLAYER (ALWAYS ON TOP) ====================
@@ -278,7 +329,7 @@ async def api_miniplayer_cmd(req: MiniPlayerCommand) -> dict[str, Any]:
     if manager._loop:
         msg = {"type": "miniplayer_cmd", "action": req.action, "value": req.value}
         for q in list(manager.subscribers):
-            manager._loop.call_soon_threadsafe(q.put_nowait, msg)
+            manager._loop.call_soon_threadsafe(_safe_put_nowait, q, msg)
     return {"ok": True}
 
 
@@ -304,7 +355,7 @@ async def api_spotify_radio(req: RadioRequest) -> dict[str, Any]:
             limit=req.limit,
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise_spotify_http_error(exc)
 
 
 

@@ -122,6 +122,13 @@
       arr.style.opacity = "0.7";
       btn.appendChild(arr);
     }
+    if (!opts.arrow) {
+      btn.addEventListener("mouseenter", () => {
+        if (activeMenuEl && activeMenuEl.contains(btn)) {
+          closeSubmenu();
+        }
+      });
+    }
     if (onClick) {
       btn.onclick = (e) => {
         e.stopPropagation();
@@ -213,15 +220,15 @@
           ${isEdit ? `
             <div>
               <label class="sp-cover-picker" title="Alege copertă nouă (JPEG < 256 KB)">
-                <img id="spPlCoverPreview" src="${covSrc}" alt="" ${covSrc ? "" : "hidden"} />
-                <span id="spPlCoverEmpty" style="font-size:11px;color:var(--txt-muted);text-align:center;padding:8px" ${covSrc ? "hidden" : ""}>Alege copertă</span>
+                <img id="spPlCoverPreview" alt="" hidden />
+                <span id="spPlCoverEmpty" style="font-size:11px;color:var(--txt-muted);text-align:center;padding:8px">Alege copertă</span>
                 <div class="sp-cover-picker-ov">
                   <span>Schimbă coperta</span>
                   <small style="opacity:0.8;font-size:9.5px">Auto-compresie &lt;256KB</small>
                 </div>
                 <input type="file" id="spPlCoverFile" accept="image/*" hidden />
               </label>
-              <div id="spPlCoverInfo" style="font-size:10.5px;color:#6ee7b7;margin-top:6px;text-align:center"></div>
+              <div id="spPlCoverInfo" style="font-size:10.5px;color:var(--accent-2);margin-top:6px;text-align:center"></div>
             </div>
           ` : ""}
           <div style="display:flex;flex-direction:column;gap:12px">
@@ -257,6 +264,16 @@
     backdrop.appendChild(card);
     document.body.appendChild(backdrop);
     activeModalEl = backdrop;
+
+    if (isEdit && covSrc) {
+      const prevImg = card.querySelector("#spPlCoverPreview");
+      const emptyEl = card.querySelector("#spPlCoverEmpty");
+      if (prevImg) {
+        prevImg.src = covSrc;
+        prevImg.hidden = false;
+      }
+      if (emptyEl) emptyEl.hidden = true;
+    }
 
     const nameInp = card.querySelector("#spPlNameInp");
     const descInp = card.querySelector("#spPlDescInp");
@@ -410,6 +427,16 @@
     document.body.appendChild(backdrop);
     activeModalEl = backdrop;
 
+    if (isEdit && covSrc) {
+      const prevImg = card.querySelector("#spPlCoverPreview");
+      const emptyEl = card.querySelector("#spPlCoverEmpty");
+      if (prevImg) {
+        prevImg.src = covSrc;
+        prevImg.hidden = false;
+      }
+      if (emptyEl) emptyEl.hidden = true;
+    }
+
     card.querySelector("#spDelClose").onclick = closeModal;
     card.querySelector("#spDelCancel").onclick = closeModal;
     card.querySelector("#spDelConfirm").onclick = async () => {
@@ -456,7 +483,7 @@
           <input type="text" id="spFldNameInp" maxlength="60" placeholder="ex: Workout, Chill, Favorites" />
         </div>
         <p style="font-size:11.5px;color:var(--txt-secondary);line-height:1.4">
-          Folderele locale îți organizează vizual playlist-urile în Aura Music (salvate local). Poți muta playlist-uri în folder prin click dreapta sau drag &amp; drop.
+          Folderele locale îți organizează vizual playlist-urile în NOXTRIX (salvate local). Poți muta playlist-uri în folder prin click dreapta sau drag &amp; drop.
         </p>
       </div>
       <div class="sp-modal-foot">
@@ -470,6 +497,16 @@
     backdrop.appendChild(card);
     document.body.appendChild(backdrop);
     activeModalEl = backdrop;
+
+    if (isEdit && covSrc) {
+      const prevImg = card.querySelector("#spPlCoverPreview");
+      const emptyEl = card.querySelector("#spPlCoverEmpty");
+      if (prevImg) {
+        prevImg.src = covSrc;
+        prevImg.hidden = false;
+      }
+      if (emptyEl) emptyEl.hidden = true;
+    }
 
     const inp = card.querySelector("#spFldNameInp");
     if (isRename) inp.value = existingFolder.name || "";
@@ -517,6 +554,16 @@
     backdrop.appendChild(card);
     document.body.appendChild(backdrop);
     activeModalEl = backdrop;
+
+    if (isEdit && covSrc) {
+      const prevImg = card.querySelector("#spPlCoverPreview");
+      const emptyEl = card.querySelector("#spPlCoverEmpty");
+      if (prevImg) {
+        prevImg.src = covSrc;
+        prevImg.hidden = false;
+      }
+      if (emptyEl) emptyEl.hidden = true;
+    }
     card.querySelector("#spCredClose").onclick = closeModal;
 
     let extra = {};
@@ -644,7 +691,7 @@
       const newBtn = makeMenuItem("+ Playlist nou", () => {
         openPlaylistModal("create", null, uris);
       });
-      newBtn.style.color = "#6ee7b7";
+      newBtn.style.color = "var(--accent-2)";
       sub.appendChild(newBtn);
       sub.appendChild(makeSep());
 
@@ -654,7 +701,7 @@
 
       const myUid = sp && sp.user ? sp.user.id : "";
       const allPls = (sp && sp.playlists) || [];
-      const editablePls = allPls.filter((p) => !myUid || !p.owner_id || p.owner_id === myUid || p.collaborative);
+      const editablePls = allPls.filter((p) => Boolean(myUid && (p.owner_id === myUid || p.collaborative)));
 
       const renderSubPls = (filterTxt = "") => {
         listEl.innerHTML = "";
@@ -809,7 +856,7 @@
     const br = bridge();
     const sp = br ? br.sp : null;
     const myUid = sp && sp.user ? sp.user.id : "";
-    const isOwned = Boolean(!myUid || !pl.owner_id || pl.owner_id === myUid);
+    const isOwned = Boolean(myUid && pl.owner_id === myUid);
     const isPinned = Boolean(br && typeof br.isPlaylistPinned === "function" && br.isPlaylistPinned(pl.id));
 
     const menu = document.createElement("div");

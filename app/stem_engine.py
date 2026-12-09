@@ -201,7 +201,9 @@ def _encode_audio_f32(
     if fmt == "mp3":
         cmd += ["-c:a", "libmp3lame", "-b:a", "320k"]
     elif fmt == "flac":
-        cmd += ["-c:a", "flac", "-compression_level", "8", "-sample_fmt", "s16"]
+        cmd += ["-c:a", "flac", "-compression_level", "8", "-sample_fmt", "s32"]
+    elif fmt in ("wav24", "wav_24"):
+        cmd += ["-c:a", "pcm_s24le"]
     else:
         cmd += ["-c:a", "pcm_s16le"]
     cmd.append(str(out_path))
@@ -445,7 +447,7 @@ class StemManager:
         )
         instrumental = mix - vocals
 
-        ext = f".{fmt}" if fmt in ("wav", "mp3", "flac") else ".wav"
+        ext = ".wav" if fmt in ("wav", "wav24", "wav_24") else (f".{fmt}" if fmt in ("mp3", "flac") else ".wav")
         stems_to_write: list[tuple[str, str, str, np.ndarray]] = [
             ("vocals", "🎤 Voce (Acapella)", f"{folder_label} (Vocals){ext}", vocals),
             ("instrumental", "🎹 Instrumental (Karaoke)", f"{folder_label} (Instrumental){ext}", instrumental),
@@ -490,6 +492,19 @@ class StemManager:
             except Exception:
                 pass
             sz_mb = round(out_p.stat().st_size / (1024 * 1024), 2)
+            # Fast normalized per-stem waveform peaks (96 bars) straight from float32 array
+            stem_peaks: list[float] = []
+            try:
+                mono = np.max(np.abs(arr), axis=0)
+                n_bars = 96
+                step = max(1, len(mono) // n_bars)
+                raw_p = [float(np.max(mono[i * step : (i + 1) * step])) for i in range(n_bars) if i * step < len(mono)]
+                mx = max(raw_p) if raw_p else 1.0
+                if mx <= 1e-6:
+                    mx = 1.0
+                stem_peaks = [round(max(0.06, min(1.0, (v / mx) ** 0.82)), 3) for v in raw_p]
+            except Exception:
+                stem_peaks = []
             saved_stems.append(
                 {
                     "id": stem_id,
@@ -497,6 +512,7 @@ class StemManager:
                     "file_name": out_p.name,
                     "file_path": str(out_p),
                     "file_size_mb": sz_mb,
+                    "peaks": stem_peaks,
                     "default_active": stem_id != "instrumental" if mode == "4stems" else True,
                 }
             )

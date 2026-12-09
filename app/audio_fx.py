@@ -456,6 +456,9 @@ def extract_existing_metadata_and_cover(src_path: Path) -> tuple[dict[str, Any],
         "genre": "",
         "lyrics_plain": "",
         "lyrics_synced": "",
+        "sample_rate": 0,
+        "bit_depth": 0,
+        "bitrate_kbps": 0,
     }
     cover_bytes: Optional[bytes] = None
     ext = src_path.suffix.lower()
@@ -483,8 +486,19 @@ def extract_existing_metadata_and_cover(src_path: Path) -> tuple[dict[str, Any],
             apics = tags.getall("APIC")
             if apics:
                 cover_bytes = apics[0].data
+            try:
+                mf_mp3 = MutagenFile(str(src_path))
+                if mf_mp3 and mf_mp3.info:
+                    meta["sample_rate"] = int(getattr(mf_mp3.info, "sample_rate", 0) or 0)
+                    meta["bitrate_kbps"] = int(round((getattr(mf_mp3.info, "bitrate", 0) or 0) / 1000))
+            except Exception:
+                pass
         elif ext in (".m4a", ".mp4"):
             mp4 = MP4(str(src_path))
+            if mp4.info:
+                meta["sample_rate"] = int(getattr(mp4.info, "sample_rate", 0) or 0)
+                meta["bit_depth"] = int(getattr(mp4.info, "bits_per_sample", 0) or 0)
+                meta["bitrate_kbps"] = int(round((getattr(mp4.info, "bitrate", 0) or 0) / 1000))
             if mp4.tags:
                 meta["title"] = (mp4.tags.get("\xa9nam") or [src_path.stem])[0]
                 meta["artist"] = (mp4.tags.get("\xa9ART") or [""])[0]
@@ -502,6 +516,10 @@ def extract_existing_metadata_and_cover(src_path: Path) -> tuple[dict[str, Any],
                     cover_bytes = bytes(covr[0])
         elif ext == ".flac":
             fl = FLAC(str(src_path))
+            if fl.info:
+                meta["sample_rate"] = int(getattr(fl.info, "sample_rate", 0) or 0)
+                meta["bit_depth"] = int(getattr(fl.info, "bits_per_sample", 0) or 0)
+                meta["bitrate_kbps"] = int(round((getattr(fl.info, "bitrate", 0) or 0) / 1000))
             meta["title"] = (fl.get("TITLE") or [src_path.stem])[0]
             meta["artist"] = (fl.get("ARTIST") or [""])[0]
             meta["album"] = (fl.get("ALBUM") or [""])[0]
@@ -518,6 +536,10 @@ def extract_existing_metadata_and_cover(src_path: Path) -> tuple[dict[str, Any],
         else:
             mf = MutagenFile(str(src_path), easy=True)
             if mf:
+                if getattr(mf, "info", None):
+                    meta["sample_rate"] = int(getattr(mf.info, "sample_rate", 0) or 0)
+                    meta["bit_depth"] = int(getattr(mf.info, "bits_per_sample", 0) or 0)
+                    meta["bitrate_kbps"] = int(round((getattr(mf.info, "bitrate", 0) or 0) / 1000))
                 meta["title"] = (mf.get("title") or [src_path.stem])[0]
                 meta["artist"] = (mf.get("artist") or [""])[0]
                 meta["album"] = (mf.get("album") or [""])[0]

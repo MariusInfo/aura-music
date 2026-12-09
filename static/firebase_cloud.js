@@ -220,9 +220,12 @@ function renderTopPill() {
   const btn = $("btnCloudAccount");
   const avatarEl = $("topCloudAvatar");
   const icoEl = $("topCloudIco");
+  const uapAvatarEl = $("uapAvatarImg");
+  const uapIcoEl = $("uapAvatarIco");
   const nameEl = $("topCloudName");
   const dotEl = $("topCloudDot");
-  if (!btn) return;
+  const syncLbl = $("uapSyncLabel");
+  const cloudMeta = $("uapCloudMeta");
 
   const user = cloudState.fbUser;
   const profile = cloudState.dbStatus?.profile;
@@ -231,43 +234,50 @@ function renderTopPill() {
     !isSignedIn && !cloudState.sdkLoaded && profile && !profile.is_guest && profile.uid && profile.uid !== "local_guest"
   );
 
-  btn.dataset.sync = cloudState.syncStatus;
-  btn.classList.toggle("is-cloud", isSignedIn || hasSavedCloudProfile);
+  if (btn) {
+    btn.dataset.sync = cloudState.syncStatus;
+    btn.classList.toggle("is-cloud", isSignedIn || hasSavedCloudProfile);
+  }
+
+  const applyAvatar = (photoUrl) => {
+    const hasPhoto = Boolean(photoUrl);
+    if (avatarEl && icoEl) {
+      if (hasPhoto) avatarEl.src = photoUrl;
+      avatarEl.hidden = !hasPhoto;
+      icoEl.hidden = hasPhoto;
+    }
+    if (uapAvatarEl && uapIcoEl) {
+      if (hasPhoto) uapAvatarEl.src = photoUrl;
+      uapAvatarEl.hidden = !hasPhoto;
+      uapIcoEl.hidden = hasPhoto;
+    }
+  };
 
   if (isSignedIn) {
     const label = user.displayName || (user.email ? user.email.split("@")[0] : "Cont Cloud");
-    if (nameEl) nameEl.textContent = label.slice(0, 16);
-    if (user.photoURL && avatarEl && icoEl) {
-      avatarEl.src = user.photoURL;
-      avatarEl.hidden = false;
-      icoEl.hidden = true;
-    } else if (avatarEl && icoEl) {
-      avatarEl.hidden = true;
-      icoEl.hidden = false;
-    }
-    btn.title = `${label} (${user.email || "Firebase Cloud"}) • ${cloudState.syncMessage}`;
+    if (nameEl) nameEl.textContent = label.slice(0, 22);
+    if (syncLbl) syncLbl.textContent = user.email || cloudState.syncMessage || "Firebase Cloud";
+    if (cloudMeta) cloudMeta.textContent = "Cloud";
+    applyAvatar(user.photoURL || "");
+    if (btn) btn.title = `${label} (${user.email || "Firebase Cloud"}) • ${cloudState.syncMessage}`;
   } else if (hasSavedCloudProfile) {
     const label = profile.display_name || (profile.email ? profile.email.split("@")[0] : "Cont Cloud");
-    if (nameEl) nameEl.textContent = label.slice(0, 16);
-    if (profile.photo_url && avatarEl && icoEl) {
-      avatarEl.src = profile.photo_url;
-      avatarEl.hidden = false;
-      icoEl.hidden = true;
-    } else if (avatarEl && icoEl) {
-      avatarEl.hidden = true;
-      icoEl.hidden = false;
-    }
-    btn.title = `${label} (${profile.email || "SQLite Local"}) • ${cloudState.syncMessage}`;
+    if (nameEl) nameEl.textContent = label.slice(0, 22);
+    if (syncLbl) syncLbl.textContent = profile.email || cloudState.syncMessage || "SQLite Local";
+    if (cloudMeta) cloudMeta.textContent = "Salvat";
+    applyAvatar(profile.photo_url || "");
+    if (btn) btn.title = `${label} (${profile.email || "SQLite Local"}) • ${cloudState.syncMessage}`;
   } else {
-    if (nameEl) nameEl.textContent = cloudState.activeConfig ? "Cont Cloud" : "SQLite Local";
-    if (avatarEl && icoEl) {
-      avatarEl.hidden = true;
-      icoEl.hidden = false;
-    }
+    if (nameEl) nameEl.textContent = "Utilizator Local";
+    if (syncLbl) syncLbl.textContent = cloudState.activeConfig ? "Neconectat • SQLite Local" : "Bază de Date SQLite Local";
+    if (cloudMeta) cloudMeta.textContent = "Local";
+    applyAvatar("");
     const convs = cloudState.dbStatus?.vault?.conversions_total ?? 0;
-    btn.title = profile?.is_guest
-      ? `Mod Local (SQLite • ${convs} conversii) — Conectează un cont Firebase Cloud`
-      : `Cont Cloud & Bază de Date SQLite`;
+    if (btn) {
+      btn.title = profile?.is_guest
+        ? `Mod Local (SQLite • ${convs} conversii) — Conectează un cont Firebase Cloud`
+        : `Cont Cloud & Bază de Date SQLite`;
+    }
   }
 
   if (dotEl) {
@@ -472,13 +482,13 @@ async function initFirebaseSdk(cfg) {
     cloudState.authUnsub = authMod.onAuthStateChanged(auth, async (user) => {
       try {
         if (!_initialCloudSyncDone && user && typeof window.AuraBootProgress === "function") {
-          window.AuraBootProgress(88, "Se sincronizează contul Google & Aura Cloud...");
+          window.AuraBootProgress(88, "Se sincronizează profilul...");
         }
         await handleFirebaseAuthState(user);
       } finally {
         if (!_initialCloudSyncDone) {
           if (user && typeof window.AuraBootProgress === "function") {
-            window.AuraBootProgress(95, "Cont Google sincronizat ✓");
+            window.AuraBootProgress(95, "Se finalizează...");
           }
           markInitialCloudSyncDone({ ok: true, signedIn: Boolean(user) });
         }
@@ -884,7 +894,7 @@ async function startDesktopGoogleBrowserAuth() {
     }
     const { state } = await startRes.json();
     setAuthAlert(
-      "Am deschis browserul tău implicit. Apasă «Continuă cu Google» acolo, iar Aura Music te va conecta automat!",
+      "Am deschis browserul tău implicit. Apasă «Continuă cu Google» acolo, iar NOXTRIX te va conecta automat!",
       "info"
     );
 
@@ -1055,7 +1065,12 @@ function closeCloudModal() {
 }
 
 function bindEvents() {
-  if ($("btnCloudAccount")) $("btnCloudAccount").onclick = openCloudModal;
+  if ($("btnCloudAccount")) {
+    $("btnCloudAccount").onclick = () => {
+      if (typeof window.closeAllPopovers === "function") window.closeAllPopovers();
+      openCloudModal();
+    };
+  }
   if ($("btnCloseCloudModal")) $("btnCloseCloudModal").onclick = closeCloudModal;
   const overlay = $("cloudAccountModal");
   if (overlay) {
@@ -1094,7 +1109,7 @@ function bindEvents() {
     $("btnRevealSqliteDb").onclick = async () => {
       const fp = cloudState.dbStatus?.vault?.db_file;
       if (!fp || fp.startsWith("Browser")) {
-        toast("Baza de date SQLite este disponibilă în aplicația Desktop Aura Music.");
+        toast("Baza de date SQLite este disponibilă în aplicația Desktop NOXTRIX.");
         return;
       }
       if (typeof window.revealPath === "function") {

@@ -6,7 +6,7 @@
     user: null,
     player: null,
     deviceId: "",
-    activeDeviceName: "Aura Music",
+    activeDeviceName: "NOXTRIX",
     sdkReady: false,
     sdkLoaded: false,
     isPlaying: false,
@@ -37,6 +37,9 @@
     navHistory: { backStack: [], forwardStack: [], current: null },
     homeData: null,
     homeFilter: "all", // all | music | podcasts
+    homeTableExpanded: false,
+    homeRefreshInFlight: false,
+    lastHomeRefreshToastTs: 0,
     whatsNewData: null,
     whatsNewFilter: "all", // all | music | podcasts
     artistShowAllTracks: false,
@@ -140,7 +143,7 @@
     if (bFwd) bFwd.disabled = sp.navHistory.forwardStack.length === 0;
     const crumb = el("spNavCrumb");
     if (crumb && sp.navHistory.current) {
-      crumb.textContent = sp.navHistory.current.label || "Spotify Live";
+      crumb.textContent = sp.navHistory.current.label || "Spotify";
     }
   }
 
@@ -324,7 +327,7 @@
     const col = sp.currentCollectionObj;
     if (!col || col.content_type !== "playlist" || !col.id || col.id === "liked_songs") return false;
     const myUid = sp.user ? sp.user.id : "";
-    return Boolean(!myUid || !col.owner_id || col.owner_id === myUid || col.collaborative);
+    return Boolean(myUid && (col.owner_id === myUid || col.collaborative));
   }
 
   async function addTracksToPlaylist(plId, uris, plName = "") {
@@ -433,6 +436,16 @@
     return document.getElementById(id);
   }
 
+  function setEmptyBoxText(container, text, cssText = "") {
+    if (!container) return;
+    container.innerHTML = "";
+    const div = document.createElement("div");
+    div.className = "empty-box";
+    if (cssText) div.style.cssText = cssText;
+    div.textContent = String(text || "");
+    container.appendChild(div);
+  }
+
   function setSpPlayIcons(playing) {
     const prevPlaying = Boolean(sp.isPlaying);
     sp.isPlaying = playing;
@@ -449,11 +462,14 @@
     if (typeof window.notifyTaskbarPlaybackState === "function") {
       window.notifyTaskbarPlaybackState(
         playing,
-        sp.currentTrack ? sp.currentTrack.title : "Spotify Live",
+        sp.currentTrack ? sp.currentTrack.title : "Spotify",
         sp.currentTrack ? sp.currentTrack.artist : ""
       );
     }
     highlightActiveRow();
+    if (!prevPlaying && Boolean(playing) && window.AuraAudioFocus && typeof window.AuraAudioFocus.onMusicPlayStarted === "function") {
+      window.AuraAudioFocus.onMusicPlayStarted("spotify");
+    }
     if (prevPlaying !== Boolean(playing) && window.AuraSpotifyJam && typeof window.AuraSpotifyJam.onLocalPlaybackEvent === "function") {
       window.AuraSpotifyJam.onLocalPlaybackEvent("play_pause");
     }
@@ -646,7 +662,7 @@
     if (isUsingNative320()) {
       if (action === "prev") sendLibrespotCmd("prev").then(() => setTimeout(pollLibrespotState, 260));
       else if (action === "next") sendLibrespotCmd("next").then(() => setTimeout(pollLibrespotState, 260));
-      else if (action === "play") sendLibrespotCmd("play").then(() => setTimeout(pollLibrespotState, 180));
+      else if (action === "play") sendLibrespotCmd("resume").then(() => setTimeout(pollLibrespotState, 180));
       else if (action === "pause") sendLibrespotCmd("pause").then(() => setTimeout(pollLibrespotState, 180));
       else if (action === "toggle") sendLibrespotCmd("playpause").then(() => setTimeout(pollLibrespotState, 180));
       return;
@@ -680,7 +696,19 @@
     }
   };
 
+  window.AuraSpotifyAudioFocus = {
+    isPlaying: () => Boolean(sp.isPlaying),
+    pause: () => window.pauseSpotifyLiveSdk(false),
+    play: () => window.handleSpotifyMediaCommand("play"),
+    getVolume: () => (sp.volMuted ? 0 : Number(sp.volUi || 0)),
+    setDuckVolume: (v) => applySpotifyUiVolume(v, { immediate: true, skipSave: true }),
+  };
+
   function updateSpLyricsHighlight(curSec) {
+    if (window.AuraSpLyrics && typeof window.AuraSpLyrics.highlightAtSec === "function") {
+      if (sp.drawerTab === "lyrics") window.AuraSpLyrics.highlightAtSec(curSec);
+      return;
+    }
     if (!sp.parsedLyrics.length || sp.drawerTab !== "lyrics") return;
     let activeIdx = -1;
     for (let i = 0; i < sp.parsedLyrics.length; i++) {
@@ -692,7 +720,7 @@
       const act = idx === activeIdx;
       if (act && !n.classList.contains("active")) {
         n.classList.add("active");
-        n.scrollIntoView({ behavior: "smooth", block: "center" });
+        n.scrollIntoView({ behavior: document.body.classList.contains("eco-ram-mode") ? "auto" : "smooth", block: "center" });
       } else if (!act) {
         n.classList.remove("active");
       }
@@ -701,6 +729,9 @@
 
   async function loadLyricsForCurrentSpotifyTrack(tr) {
     if (!tr || !tr.title) return;
+    if (window.AuraSpLyrics && typeof window.AuraSpLyrics.ensureLyricsForTrack === "function") {
+      return window.AuraSpLyrics.ensureLyricsForTrack(tr, false);
+    }
     const key = tr.id || `${tr.artist}_${tr.title}`;
     if (sp.lastLyricsTrackId === key && sp.parsedLyrics.length > 0) {
       const curNow = sp.isPlaying
@@ -712,7 +743,11 @@
     sp.lastLyricsTrackId = key;
     const box = el("spLyricsContainer");
     if (!box) return;
-    box.innerHTML = `<div class="mp-lyrics-empty">Se caută versuri sincronizate pentru ${tr.title}...</div>`;
+    box.innerHTML = "";
+    const loadingMsg = document.createElement("div");
+    loadingMsg.className = "mp-lyrics-empty";
+    loadingMsg.textContent = `Se caută versuri sincronizate pentru ${tr.title}...`;
+    box.appendChild(loadingMsg);
     try {
       const durSec = Math.round((sp.durationMs || 0) / 1000) || Number(tr.duration || 0);
       const qs = new URLSearchParams({
@@ -726,7 +761,7 @@
       box.innerHTML = "";
       if (sp.parsedLyrics.length) {
         const badge = document.createElement("div");
-        badge.style.cssText = "font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;color:#34d399;letter-spacing:0.08em;margin-bottom:6px;opacity:0.9";
+        badge.style.cssText = "font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;color:var(--accent-2);letter-spacing:0.08em;margin-bottom:6px;opacity:0.9";
         badge.textContent = `● SINCRONIZAT LIVE${d.source ? " • " + d.source.toUpperCase() : ""} (CLICK PE VERS PENTRU SALT)`;
         box.appendChild(badge);
 
@@ -850,6 +885,15 @@
     if (sp.drawerTab === "queue") loadSpotifyQueue();
   }
 
+  function setSpDeviceStatusText(txt) {
+    const lbl = el("spDeviceStatusLabel");
+    if (lbl) {
+      lbl.textContent = txt;
+    } else if (el("spDeviceStatus")) {
+      el("spDeviceStatus").textContent = txt;
+    }
+  }
+
   function syncEngineStatusUI() {
     const pill = el("spDeviceStatus");
     const btnNat = el("btnSpEngNative");
@@ -866,11 +910,13 @@
       pill.classList.toggle("native-320", isUsingNative320());
       if (isUsingNative320()) {
         const ramTxt = sp.librespotRamMb > 0 ? ` • ${sp.librespotRamMb}MB` : "";
-        pill.textContent = `Lossless 24-bit${ramTxt}`;
+        setSpDeviceStatusText(`Lossless 24-bit${ramTxt}`);
       } else if (sp.sdkReady) {
-        pill.textContent = sp.activeDeviceName && sp.activeDeviceName !== "Aura Music"
-          ? `Connect • ${sp.activeDeviceName}`
-          : "AAC 256k • Aura";
+        setSpDeviceStatusText(
+          sp.activeDeviceName && sp.activeDeviceName !== "NOXTRIX"
+            ? `Connect • ${sp.activeDeviceName}`
+            : "AAC 256k • NOXTRIX"
+        );
       }
     }
     if (headSub) {
@@ -894,7 +940,9 @@
       uri: trMeta.uri || "",
       title: trMeta.title,
       artist: artists,
-      artists: Array.isArray(trMeta.artists) ? trMeta.artists : [],
+      artists: Array.isArray(trMeta.artists)
+        ? trMeta.artists
+        : (Array.isArray(trMeta.artists_meta) ? trMeta.artists_meta : []),
       album: trMeta.album || "",
       cover: cov,
       duration: Number(trMeta.duration || 0),
@@ -1070,6 +1118,9 @@
     ensureLibrespotPolling();
     await pollLibrespotState();
     syncEngineStatusUI();
+    if (sp.currentTrack) {
+      window.AuraSpotifyJam?.onLocalPlaybackEvent?.("startup");
+    }
 
     // Only hand off track/position when actively switching FROM Web SDK TO Soloist!
     if (wasPlayingOnWebSdk && resumeSnap && resumeSnap.uri && resumeSnap.isPlaying) {
@@ -1222,7 +1273,7 @@
     sp.engineMode = "websdk";
     sp.librespotAuth = false;
     sp.librespotRunning = false;
-    sp.activeDeviceName = "Aura Music";
+    sp.activeDeviceName = "NOXTRIX";
     await fetch("/api/spotify/librespot/stop", { method: "POST" }).catch(() => {});
     initSpotifyWebPlaybackSdk();
     syncEngineStatusUI();
@@ -1301,11 +1352,23 @@
       ? window.AuraProAudio.getCrossfadeSec()
       : 0;
     const effectiveFadeSec = sp.djMix ? sp.djFadeSec : proCfSec;
+    const jamSoc = window.AuraFirebaseSocial;
+    const jamState = jamSoc && typeof jamSoc.getState === "function" ? jamSoc.getState() : null;
+    const jamHostHasQueue = Boolean(
+      jamSoc &&
+      typeof jamSoc.isJamHost === "function" &&
+      jamSoc.isJamHost() &&
+      jamState &&
+      jamState.jamRoom &&
+      Array.isArray(jamState.jamRoom.queue) &&
+      jamState.jamRoom.queue.length > 0
+    );
     if (
       effectiveFadeSec > 0 &&
       sp.isPlaying &&
       (isUsingNative320() || sp.player) &&
       !sp.djTransitionRunning &&
+      !jamHostHasQueue &&
       sp.repeatMode !== "track" &&
       sp.durationMs > (effectiveFadeSec + 6) * 1000 &&
       sp.durationMs - cur <= effectiveFadeSec * 1000
@@ -1399,9 +1462,22 @@
     for (const t of sp.currentTracks) {
       if (t.id === trackId) t.liked = isLiked;
     }
+    if (sp.homeData) {
+      for (const t of sp.homeData.recent || []) {
+        if (t && t.id === trackId) t.liked = isLiked;
+      }
+      for (const t of sp.homeData.top || []) {
+        if (t && t.id === trackId) t.liked = isLiked;
+      }
+    }
     document.querySelectorAll(`#spTracksContainer .sp-track-row[data-tid="${CSS.escape(trackId)}"] .sp-like-btn`).forEach((b) => {
       b.classList.toggle("liked", isLiked);
       b.innerHTML = isLiked ? SVG_HEART_ON : SVG_HEART_OFF;
+    });
+    document.querySelectorAll(`#spHomeContinueWrap .sp-continue-row[data-tid="${CSS.escape(trackId)}"] .sp-cont-like-btn`).forEach((b) => {
+      b.classList.toggle("liked", isLiked);
+      b.innerHTML = isLiked ? SVG_HEART_ON : SVG_HEART_OFF;
+      b.title = isLiked ? "Elimină din Melodii Apreciate" : "Apreciază melodia";
     });
     if (sp.currentTrack && sp.currentTrack.id === trackId) {
       sp.currentTrack.liked = isLiked;
@@ -1423,23 +1499,29 @@
         }
       }
     });
+    document.querySelectorAll("#spHomeContinueWrap .sp-continue-row").forEach((r) => {
+      r.classList.toggle("playing", Boolean(curUri && r.dataset.uri === curUri));
+    });
+    document.querySelectorAll("#spHomeCarousels .sp-carousel-card[data-uri]").forEach((c) => {
+      c.classList.toggle("is-playing-card", Boolean(curUri && c.dataset.uri === curUri));
+    });
   }
 
   function initSpotifyWebPlaybackSdk() {
     if (sp.engineMode === "librespot" && sp.librespotAuth) return;
     if (sp.player || !sp.connected) return;
     if (sp.user && !sp.user.is_premium) {
-      el("spDeviceStatus").textContent = "Cont Free (Fără SDK)";
+      setSpDeviceStatusText("Cont Free (Fără SDK)");
       return;
     }
 
     const createPlayer = () => {
       if (sp.player || !window.Spotify || !window.Spotify.Player) return;
       if (sp.engineMode === "librespot" && sp.librespotAuth) return;
-      el("spDeviceStatus").textContent = "Se conectează SDK...";
+      setSpDeviceStatusText("Se conectează SDK...");
 
       sp.player = new window.Spotify.Player({
-        name: "Aura Music",
+        name: "NOXTRIX",
         getOAuthToken: async (cb) => {
           try {
             const r = await fetch("/api/spotify/token");
@@ -1475,21 +1557,21 @@
 
       sp.player.addListener("not_ready", () => {
         sp.sdkReady = false;
-        el("spDeviceStatus").textContent = "Dispozitiv offline";
+        setSpDeviceStatusText("Dispozitiv offline");
       });
 
       sp.player.addListener("initialization_error", ({ message }) => {
-        el("spDeviceStatus").textContent = "DRM/SDK indisponibil";
+        setSpDeviceStatusText("DRM/SDK indisponibil");
         console.warn("Spotify SDK init error:", message);
       });
 
       sp.player.addListener("authentication_error", ({ message }) => {
-        el("spDeviceStatus").textContent = "Reautentifică contul";
+        setSpDeviceStatusText("Reautentifică contul");
         console.warn("Spotify SDK auth error:", message);
       });
 
       sp.player.addListener("account_error", () => {
-        el("spDeviceStatus").textContent = "Necesită Spotify Premium";
+        setSpDeviceStatusText("Necesită Spotify Premium");
         if (el("spFreeAccountWarn")) el("spFreeAccountWarn").hidden = false;
       });
 
@@ -1615,7 +1697,7 @@
 
     // If user clicked a song before Web Playback SDK finished registering device_id, wait seamlessly!
     if ((!sp.sdkReady || !sp.deviceId) && (!sp.user || sp.user.is_premium)) {
-      el("spDeviceStatus").textContent = "Pornire SDK...";
+      setSpDeviceStatusText("Pornire SDK...");
       await waitForSpotifySdkDevice(7000);
     } else if (sp.transferPromise) {
       await sp.transferPromise;
@@ -1709,7 +1791,7 @@
       const djCols = sp.djMix
         ? `<span class="dj-bpm-cell">${dj.bpm || "..."}</span><span>${
             dj.camelot
-              ? `<span class="dj-camelot-badge" style="background:${dj.color || "#6ee7b7"}">${dj.camelot}</span>`
+              ? `<span class="dj-camelot-badge" style="background:${dj.color || "var(--accent-2)"}">${dj.camelot}</span>`
               : `<span class="dj-bpm-cell">—</span>`
           }</span>`
         : "";
@@ -1939,7 +2021,7 @@
         autoRow.querySelector("button").onclick = () => {
           const seq = [5, 3, 8, 0];
           sp.djFadeSec = seq[(seq.indexOf(sp.djFadeSec) + 1) % seq.length];
-          renderSpTrackTable(sp.currentTracks, sp._lastRenderOpts || {});
+          renderSpTrackTable(sp.allTracks, sp._lastRenderOpts || {}, false);
           showToast(sp.djFadeSec ? `Tranziție DJ Auto: ${sp.djFadeSec}s` : "Tranziție DJ: Direct (fără fade)");
         };
         frag.appendChild(autoRow);
@@ -2043,17 +2125,18 @@
       window.AuraSpLyrics.openLyricsStage(false);
     }
     sp.activeTab = tabKey;
+    sp.homeTableExpanded = false;
     const isStats = tabKey === "stats";
     const isWhatsNew = tabKey === "whatsnew";
     const isHome = tabKey === "home";
-    const hideMainStandard = isStats || isWhatsNew;
+    const hideMainStandard = isStats || isWhatsNew || (isHome && !sp.homeTableExpanded);
     if (el("spFilterInput")) el("spFilterInput").value = "";
-    el("btnSpTabHome").classList.toggle("active", isHome);
-    el("btnSpTabLiked").classList.toggle("active", tabKey === "liked");
-    el("btnSpTabSearch").classList.toggle("active", tabKey === "search");
+    if (el("btnSpTabHome")) el("btnSpTabHome").classList.toggle("active", isHome);
+    if (el("btnSpTabLiked")) el("btnSpTabLiked").classList.toggle("active", tabKey === "liked");
+    if (el("btnSpTabSearch")) el("btnSpTabSearch").classList.toggle("active", tabKey === "search");
     if (el("btnSpTabStats")) el("btnSpTabStats").classList.toggle("active", isStats);
     if (el("btnSpWhatsNew")) el("btnSpWhatsNew").classList.toggle("active", isWhatsNew);
-    el("spSearchForm").hidden = tabKey !== "search";
+    if (el("spSearchForm")) el("spSearchForm").hidden = true;
     if (el("spHomeRich")) el("spHomeRich").hidden = !isHome;
     if (el("spWhatsNewPane")) el("spWhatsNewPane").hidden = !isWhatsNew;
     if (el("spContentHero")) el("spContentHero").hidden = hideMainStandard;
@@ -2126,6 +2209,28 @@
     openWhatsNew() {
       return loadSpWhatsNew(false);
     },
+    isConnected() {
+      return Boolean(sp.connected);
+    },
+    isSearchActive() {
+      return sp.activeTab === "search";
+    },
+    runSearch(q) {
+      if (!q || !String(q).trim()) return;
+      const query = String(q).trim();
+      if (typeof window.switchView === "function" && document.getElementById("viewSpotify") && document.getElementById("viewSpotify").hidden) {
+        window.switchView("spotify");
+      }
+      const inp = el("spSearchInput");
+      if (inp) inp.value = query;
+      const gInp = el("globalSearchInput");
+      if (gInp && document.activeElement !== gInp) {
+        gInp.value = query;
+        const gClr = el("btnGlobalSearchClear");
+        if (gClr) gClr.hidden = false;
+      }
+      return runSpSearch(query);
+    },
     refreshPlaylists(forceFresh = true) {
       return loadSpPlaylistsSidebar(forceFresh);
     },
@@ -2168,6 +2273,221 @@
     },
   };
 
+  const SVG_REPEAT_ICO = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`;
+  const SVG_RADIO_ICO = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>`;
+
+  async function queueTrackSmart(tr, btnEl = null) {
+    if (!tr || !tr.uri) return;
+    if (btnEl && window.AuraFX) window.AuraFX.magic(btnEl, "#38bdf8");
+    if (window.AuraSpotifyJam && typeof window.AuraSpotifyJam.isInRoom === "function" && window.AuraSpotifyJam.isInRoom()) {
+      window.AuraSpotifyJam.addTrackToJamQueue(tr);
+      return;
+    }
+    try {
+      if (isUsingNative320()) {
+        const qRes = await sendLibrespotCmd("add_to_queue", tr.uri);
+        const qJson = qRes ? await qRes.json().catch(() => null) : null;
+        if (qRes && qRes.ok && qJson && qJson.ok) {
+          showToast(`Adăugat în coadă: ${tr.title || "Melodie"}`);
+          if (sp.drawerTab === "queue") {
+            setTimeout(() => loadSpotifyQueue(true), 280);
+            setTimeout(() => loadSpotifyQueue(true), 950);
+          }
+          return;
+        }
+      }
+      const r = await fetch("/api/spotify/queue/add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: tr.uri, device_id: sp.deviceId || "" }),
+      });
+      if (r.ok) {
+        showToast(`Adăugat în coadă: ${tr.title || "Melodie"}`);
+        if (sp.drawerTab === "queue") {
+          setTimeout(() => loadSpotifyQueue(true), 300);
+          setTimeout(() => loadSpotifyQueue(true), 950);
+        }
+      } else {
+        showToast("Pornește mai întâi o melodie ca să poți adăuga în coadă.");
+      }
+    } catch (_) {
+      showToast("Nu s-a putut adăuga melodia în coadă.");
+    }
+  }
+
+  function renderSpHomeContinue(d) {
+    const wrap = el("spHomeContinueWrap");
+    if (!wrap) return;
+    const showMusic = sp.homeFilter === "all" || sp.homeFilter === "music";
+    const source = (d && Array.isArray(d.recent) && d.recent.length ? d.recent : (d && Array.isArray(d.top) ? d.top : []));
+    const seen = new Set();
+    const fullList = [];
+    for (const rawTr of source) {
+      if (!rawTr) continue;
+      const uri = rawTr.uri || (rawTr.id ? `spotify:track:${rawTr.id}` : "");
+      if (!uri) continue;
+      const tr = rawTr.uri ? rawTr : { ...rawTr, uri };
+      const key = tr.id || tr.uri;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      fullList.push(tr);
+      if (fullList.length >= 30) break;
+    }
+
+    if (!showMusic || !fullList.length) {
+      wrap.hidden = true;
+      wrap.innerHTML = "";
+      return;
+    }
+
+    wrap.hidden = false;
+    wrap.innerHTML = "";
+
+    const head = document.createElement("div");
+    head.className = "sp-continue-head";
+
+    const h2 = document.createElement("h2");
+    h2.textContent = "Continuă ascultarea";
+    head.appendChild(h2);
+
+    const actions = document.createElement("div");
+    actions.className = "sp-continue-head-actions";
+
+    const playRecBtn = document.createElement("button");
+    playRecBtn.type = "button";
+    playRecBtn.className = "sp-cont-head-btn primary";
+    playRecBtn.textContent = "▶ Redă recente";
+    playRecBtn.onclick = () => {
+      const uris = fullList.slice(0, 30).map((t) => t.uri).filter(Boolean);
+      if (uris.length) playSpotifyTracks({ uris });
+    };
+    actions.appendChild(playRecBtn);
+
+    const toggleTblBtn = document.createElement("button");
+    toggleTblBtn.type = "button";
+    toggleTblBtn.className = `sp-cont-head-btn${sp.homeTableExpanded ? " active" : ""}`;
+    toggleTblBtn.textContent = sp.homeTableExpanded ? "Ascunde lista" : "Vezi lista & DJ Mix";
+    toggleTblBtn.onclick = () => {
+      sp.homeTableExpanded = !sp.homeTableExpanded;
+      toggleTblBtn.classList.toggle("active", sp.homeTableExpanded);
+      toggleTblBtn.textContent = sp.homeTableExpanded ? "Ascunde lista" : "Vezi lista & DJ Mix";
+      const hero = el("spContentHero");
+      const tbl = el("spTrackTableCard");
+      if (hero) hero.hidden = !sp.homeTableExpanded;
+      if (tbl) tbl.hidden = !sp.homeTableExpanded;
+      if (sp.homeTableExpanded && hero) {
+        const smooth = !document.body.classList.contains("eco-ram-mode");
+        hero.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+      }
+    };
+    actions.appendChild(toggleTblBtn);
+
+    head.appendChild(actions);
+    wrap.appendChild(head);
+
+    const grid = document.createElement("div");
+    grid.className = "sp-continue-grid";
+
+    const displayList = fullList.slice(0, 6);
+    const curUri = sp.currentTrack ? sp.currentTrack.uri : "";
+
+    displayList.forEach((tr, idx) => {
+      const row = document.createElement("div");
+      row.className = "sp-continue-row";
+      row.dataset.uri = tr.uri || "";
+      row.dataset.tid = tr.id || "";
+      if (curUri && tr.uri === curUri) row.classList.add("playing");
+
+      const artWrap = document.createElement("div");
+      artWrap.className = "sp-cont-art";
+      const img = document.createElement("img");
+      img.src = resolveSpImg(pickHdCover(tr));
+      img.alt = "";
+      img.loading = "eager";
+      img.decoding = "async";
+      const artOv = document.createElement("span");
+      artOv.className = "sp-cont-art-ov";
+      artOv.innerHTML = SVG_PLAY_TRI;
+      artWrap.appendChild(img);
+      artWrap.appendChild(artOv);
+
+      const meta = document.createElement("div");
+      meta.className = "sp-cont-meta";
+      const titleEl = document.createElement("div");
+      titleEl.className = "sp-cont-title";
+      titleEl.textContent = tr.title || "Melodie";
+      const artistEl = document.createElement("div");
+      artistEl.className = "sp-cont-artist";
+      populateArtistLinks(artistEl, tr.artists_meta, tr.artist);
+      meta.appendChild(titleEl);
+      meta.appendChild(artistEl);
+
+      const right = document.createElement("div");
+      right.className = "sp-cont-actions";
+
+      const isLiked = Boolean(tr.liked || (tr.id && sp.likedIds.has(tr.id)));
+      const likeBtn = document.createElement("button");
+      likeBtn.type = "button";
+      likeBtn.className = `sp-cont-ico-btn sp-cont-like-btn${isLiked ? " liked" : ""}`;
+      likeBtn.title = isLiked ? "Elimină din Melodii Apreciate" : "Apreciază melodia";
+      likeBtn.setAttribute("aria-label", likeBtn.title);
+      likeBtn.innerHTML = isLiked ? SVG_HEART_ON : SVG_HEART_OFF;
+      likeBtn.onclick = async (e) => {
+        e.stopPropagation();
+        if (!tr.id) return;
+        const nextLike = !likeBtn.classList.contains("liked");
+        if (window.AuraFX) window.AuraFX.like(likeBtn, nextLike);
+        try {
+          const r = await fetch("/api/spotify/like", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ track_id: tr.id, like: nextLike }),
+          });
+          if (r.ok) {
+            syncTrackLikeStateEverywhere(tr.id, nextLike);
+            showToast(nextLike ? "Adăugat la Melodii Apreciate pe Spotify!" : "Eliminat din Melodii Apreciate.");
+          }
+        } catch (_) {}
+      };
+
+      const qBtn = document.createElement("button");
+      qBtn.type = "button";
+      qBtn.className = "sp-cont-ico-btn sp-cont-q-btn";
+      qBtn.title = "Adaugă în coadă";
+      qBtn.setAttribute("aria-label", "Adaugă în coadă");
+      qBtn.innerHTML = SVG_QUEUE_ADD;
+      qBtn.onclick = (e) => {
+        e.stopPropagation();
+        queueTrackSmart(tr, qBtn);
+      };
+
+      const durEl = document.createElement("span");
+      durEl.className = "sp-cont-dur tnum";
+      durEl.textContent = formatDuration(tr.duration || 0);
+
+      right.appendChild(likeBtn);
+      right.appendChild(qBtn);
+      right.appendChild(durEl);
+
+      row.appendChild(artWrap);
+      row.appendChild(meta);
+      row.appendChild(right);
+
+      row.onclick = (e) => {
+        if (e.target.closest("button") || e.target.closest(".sp-link-inline")) return;
+        const queueUris = fullList.slice(idx, idx + 30).map((t) => t.uri).filter(Boolean);
+        if (queueUris.length) playSpotifyTracks({ uris: queueUris });
+      };
+      row.oncontextmenu = (e) => {
+        if (window.AuraSpContextMenu) window.AuraSpContextMenu.openTrackMenu(e, [tr], {});
+      };
+
+      grid.appendChild(row);
+    });
+
+    wrap.appendChild(grid);
+  }
+
   function buildHomeCarouselSection(title, items, kind) {
     if (!items || !items.length) return null;
     const sec = document.createElement("div");
@@ -2186,34 +2506,103 @@
     const row = sec.querySelector(".sp-carousel-row");
     sec.querySelectorAll(".sp-sec-scroll-btn").forEach((b) => {
       b.onclick = () => {
-        row.scrollBy({ left: Number(b.dataset.dir) * 460, behavior: "smooth" });
+        const smooth = !document.body.classList.contains("eco-ram-mode");
+        row.scrollBy({ left: Number(b.dataset.dir) * 460, behavior: smooth ? "smooth" : "auto" });
       };
     });
+
+    const curUri = sp.currentTrack ? sp.currentTrack.uri : "";
 
     for (let idx = 0; idx < items.length; idx++) {
       const item = items[idx];
       const card = document.createElement("div");
-      card.className = `sp-carousel-card ${kind === "artist" ? "is-artist" : ""}`;
+      card.className = `sp-carousel-card${kind === "artist" ? " is-artist" : ""}${kind === "radio" ? " is-radio" : ""}`;
       const cov = pickHdCover(item);
-      const loadAttr = idx < 7 ? `loading="eager" fetchpriority="high"` : `loading="lazy"`;
-      card.innerHTML = `
-        <div class="sp-card-art-wrap">
-          <img src="${resolveSpImg(cov)}" alt="" ${loadAttr} decoding="async" />
-          <button type="button" class="sp-hover-play" title="Redă">${SVG_PLAY_TRI}</button>
-        </div>
-        <strong></strong>
-        <span></span>
-      `;
-      card.querySelector("strong").textContent = item.title || item.name || "";
-      const subEl = card.querySelector("span");
+
+      const artWrap = document.createElement("div");
+      artWrap.className = "sp-card-art-wrap";
+      const img = document.createElement("img");
+      img.src = resolveSpImg(cov);
+      img.alt = "";
+      img.decoding = "async";
+      if (idx < 7) {
+        img.loading = "eager";
+        img.setAttribute("fetchpriority", "high");
+      } else {
+        img.loading = "lazy";
+      }
+      artWrap.appendChild(img);
+
+      if (kind === "radio") {
+        const badge = document.createElement("span");
+        badge.className = "sp-radio-badge";
+        badge.textContent = "RADIO";
+        artWrap.appendChild(badge);
+      }
+
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "sp-hover-play";
+      playBtn.title = "Redă";
+      playBtn.innerHTML = SVG_PLAY_TRI;
+      artWrap.appendChild(playBtn);
+
+      const titleEl = document.createElement("strong");
+      titleEl.textContent = item.title || item.name || "";
+      const subEl = document.createElement("span");
+
+      card.appendChild(artWrap);
+      card.appendChild(titleEl);
+      card.appendChild(subEl);
+
       if (kind === "track") {
-        subEl.textContent = item.artist || "";
+        card.dataset.uri = item.uri || "";
+        if (curUri && item.uri === curUri) card.classList.add("is-playing-card");
+        populateArtistLinks(subEl, item.artists_meta, item.artist);
+        const playWithQueue = () => {
+          const queueUris = items.slice(idx, idx + 35).map((x) => x && x.uri).filter(Boolean);
+          if (queueUris.length) playSpotifyTracks({ uris: queueUris });
+        };
+        card.onclick = (e) => {
+          if (e.target.closest(".sp-hover-play") || e.target.closest(".sp-link-inline")) return;
+          playWithQueue();
+        };
+        playBtn.onclick = (e) => {
+          e.stopPropagation();
+          playWithQueue();
+        };
+        card.oncontextmenu = (e) => {
+          if (window.AuraSpContextMenu) window.AuraSpContextMenu.openTrackMenu(e, [item], {});
+        };
+      } else if (kind === "radio") {
+        subEl.textContent = item.sub || "Mix generat pe baza stilului tău";
+        const startRadio = () => {
+          if (window.AuraSpotifyRadio && typeof window.AuraSpotifyRadio.startArtistRadio === "function") {
+            window.AuraSpotifyRadio.startArtistRadio({
+              id: item.artist_id || "",
+              name: item.artist_name || item.name || "Artist",
+            });
+          } else if (item.artist_id) {
+            loadSpArtist(item.artist_id);
+          }
+        };
         card.onclick = (e) => {
           if (e.target.closest(".sp-hover-play")) return;
-          if (item.album_id) loadSpAlbum(item.album_id);
-          else if (item.uri) playSpotifyTracks({ uris: [item.uri] });
+          startRadio();
         };
-        card.querySelector(".sp-hover-play").onclick = (e) => {
+        playBtn.onclick = (e) => {
+          e.stopPropagation();
+          startRadio();
+        };
+      } else if (kind === "episode") {
+        card.dataset.uri = item.uri || "";
+        if (curUri && item.uri === curUri) card.classList.add("is-playing-card");
+        subEl.textContent = `${item.show_name || "Podcast"}${item.release_date ? " • " + formatSpReleaseDate(item.release_date) : ""}`;
+        card.onclick = (e) => {
+          if (e.target.closest(".sp-hover-play")) return;
+          if (item.uri) playSpotifyTracks({ uris: [item.uri] });
+        };
+        playBtn.onclick = (e) => {
           e.stopPropagation();
           if (item.uri) playSpotifyTracks({ uris: [item.uri] });
         };
@@ -2223,7 +2612,7 @@
           if (e.target.closest(".sp-hover-play")) return;
           loadSpArtist(item.id);
         };
-        card.querySelector(".sp-hover-play").onclick = async (e) => {
+        playBtn.onclick = async (e) => {
           e.stopPropagation();
           try {
             const r = await fetch(`/api/spotify/artist/${encodeURIComponent(item.id)}`);
@@ -2239,7 +2628,7 @@
           if (e.target.closest(".sp-hover-play")) return;
           loadSpAlbum(item.id);
         };
-        card.querySelector(".sp-hover-play").onclick = (e) => {
+        playBtn.onclick = (e) => {
           e.stopPropagation();
           playSpotifyTracks({ contextUri: item.uri || `spotify:album:${item.id}` });
         };
@@ -2249,16 +2638,19 @@
           if (e.target.closest(".sp-hover-play")) return;
           loadSpPlaylist(item.id);
         };
-        card.querySelector(".sp-hover-play").onclick = (e) => {
+        playBtn.onclick = (e) => {
           e.stopPropagation();
           playSpotifyTracks({ contextUri: item.uri || `spotify:playlist:${item.id}` });
+        };
+        card.oncontextmenu = (e) => {
+          if (window.AuraSpContextMenu) window.AuraSpContextMenu.openPlaylistMenu(e, item);
         };
       } else if (kind === "podcast") {
         subEl.textContent = item.publisher || `${item.total_episodes || 0} episoade`;
         card.onclick = () => {
           playSpotifyTracks({ contextUri: item.uri });
         };
-        card.querySelector(".sp-hover-play").onclick = (e) => {
+        playBtn.onclick = (e) => {
           e.stopPropagation();
           playSpotifyTracks({ contextUri: item.uri });
         };
@@ -2283,22 +2675,146 @@
       c.classList.toggle("active", c.dataset.homeFilter === sp.homeFilter);
     });
 
-    // Merge recent local visits with backend quick grid (up to 8 cards)
+    // Optional discreet missing-scopes banner at top of Home
+    const homeRichEl = el("spHomeRich");
+    let scopeBanner = el("spHomeScopeBanner");
+    const hasMissingScopes = Boolean(d.diagnostics && d.diagnostics.missing_scopes);
+    if (hasMissingScopes && homeRichEl) {
+      if (!scopeBanner) {
+        scopeBanner = document.createElement("div");
+        scopeBanner.id = "spHomeScopeBanner";
+        scopeBanner.className = "sp-home-scope-banner";
+        const msgEl = document.createElement("span");
+        msgEl.className = "sp-home-scope-msg";
+        msgEl.textContent = "Reconectează Spotify pentru toate permisiunile (Top Piese / Recente / Artiști urmăriți).";
+        const btnRe = document.createElement("button");
+        btnRe.type = "button";
+        btnRe.className = "sp-cont-head-btn primary";
+        btnRe.textContent = "Reconectează Spotify";
+        btnRe.onclick = async () => {
+          if (btnRe.disabled) return;
+          btnRe.disabled = true;
+          btnRe.textContent = "Se deschide Spotify...";
+          try {
+            const stRes = await fetch("/api/spotify/status");
+            const stData = await stRes.json().catch(() => ({}));
+            const cid = (stData.client_id || (el("spClientIdInput") ? el("spClientIdInput").value : "") || "").trim();
+            const redir = (stData.redirect_uri || (el("spRedirectUriText") ? el("spRedirectUriText").textContent : "") || "").trim();
+            if (cid.length < 16) {
+              showToast("Client ID Spotify lipsește — deschide setările de conectare.");
+              return;
+            }
+            const loginRes = await fetch("/api/spotify/login", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ client_id: cid, redirect_uri: redir }),
+            });
+            const loginData = await loginRes.json().catch(() => ({}));
+            if (!loginRes.ok) throw new Error(loginData.detail || "Nu s-a putut porni reconectarea Spotify.");
+            showToast("S-a deschis browserul — aprobă permisiunile Spotify, apoi revino aici!");
+            setTimeout(() => loadSpHome({ fromHistory: true, fresh: true }), 8000);
+          } catch (err) {
+            showToast(err.message || "Eroare la reconectarea Spotify.");
+          } finally {
+            setTimeout(() => {
+              btnRe.disabled = false;
+              btnRe.textContent = "Reconectează Spotify";
+            }, 2000);
+          }
+        };
+        scopeBanner.appendChild(msgEl);
+        scopeBanner.appendChild(btnRe);
+        homeRichEl.insertBefore(scopeBanner, quickWrap);
+      }
+      scopeBanner.hidden = false;
+    } else if (scopeBanner) {
+      scopeBanner.hidden = true;
+    }
+
+    // Pin special Quick Grid cards (liked, top_repeat, daily_radio) on positions 1, 2, 3 always
+    const SPECIAL_QUICK = new Set(["liked", "top_repeat", "daily_radio"]);
     const visits = getRecentVisits();
     const seenQuick = new Set();
     const quickItems = [];
+    const plById = new Map((sp.playlists || []).map((p) => [p.id, p]));
+    const backendQuick = Array.isArray(d.quick_grid) ? d.quick_grid : [];
+
+    const likedCard = backendQuick.find((q) => q && q.kind === "liked") || {
+      kind: "liked",
+      id: "liked",
+      name: "Melodii Apreciate",
+      sub: "Biblioteca ta",
+      thumbnail: (d.recent && d.recent[0] && d.recent[0].thumbnail) || "",
+      uri: "",
+    };
+    seenQuick.add(`liked:${likedCard.id}`);
+    quickItems.push(likedCard);
+
+    if (Array.isArray(d.top) && d.top.length) {
+      const repCard = backendQuick.find((q) => q && q.kind === "top_repeat") || {
+        kind: "top_repeat",
+        id: "top_repeat",
+        name: "Pe Repeat",
+        sub: "Top piese ultimele săptămâni",
+        thumbnail: pickHdCover(d.top[0]),
+        uri: "",
+      };
+      seenQuick.add(`top_repeat:${repCard.id}`);
+      quickItems.push(repCard);
+    }
+
+    if (Array.isArray(d.top_artists) && d.top_artists.length && d.top_artists[0].id) {
+      const ar0 = d.top_artists[0];
+      const radCard = backendQuick.find((q) => q && q.kind === "daily_radio") || {
+        kind: "daily_radio",
+        id: ar0.id,
+        artist_id: ar0.id,
+        artist_name: ar0.name || "Artist",
+        name: `Daily Radio • ${ar0.name || "Artist"}`,
+        sub: "Mix instant pe gustul tău",
+        thumbnail: ar0.avatar || ar0.thumbnail || "",
+        uri: "",
+      };
+      seenQuick.add(`daily_radio:${radCard.id}`);
+      quickItems.push(radCard);
+    }
+
     for (const v of visits) {
+      if (!v || SPECIAL_QUICK.has(v.kind)) continue;
       const k = `${v.kind}:${v.id}`;
       if (!seenQuick.has(k)) {
         seenQuick.add(k);
-        quickItems.push(v);
+        const fullPl = v.kind === "playlist" ? plById.get(v.id) : null;
+        quickItems.push(fullPl ? { ...fullPl, ...v, owner: fullPl.owner, owner_id: fullPl.owner_id, collaborative: fullPl.collaborative, total_tracks: fullPl.total_tracks } : v);
       }
     }
     for (const q of d.quick_grid || []) {
+      if (!q || SPECIAL_QUICK.has(q.kind)) continue;
       const k = `${q.kind}:${q.id}`;
       if (!seenQuick.has(k)) {
         seenQuick.add(k);
         quickItems.push(q);
+      }
+    }
+    if (quickItems.length < 8 && Array.isArray(sp.playlists)) {
+      for (const pl of sp.playlists) {
+        if (quickItems.length >= 8) break;
+        const k = `playlist:${pl.id}`;
+        if (!seenQuick.has(k)) {
+          seenQuick.add(k);
+          quickItems.push({
+            kind: "playlist",
+            id: pl.id,
+            name: pl.name,
+            sub: `${pl.total_tracks || 0} piese`,
+            owner: pl.owner || "",
+            owner_id: pl.owner_id || "",
+            collaborative: Boolean(pl.collaborative),
+            total_tracks: pl.total_tracks || 0,
+            thumbnail: pickHdCover(pl),
+            uri: pl.uri || `spotify:playlist:${pl.id}`,
+          });
+        }
       }
     }
 
@@ -2317,30 +2833,101 @@
     for (const item of filteredQuick) {
       const qc = document.createElement("div");
       qc.className = "sp-quick-card";
-      const artHtml = item.kind === "liked"
-        ? `<div class="sp-quick-liked-icon">${SVG_HEART_ON}</div>`
-        : `<img src="${resolveSpImg(pickHdCover(item))}" alt="" loading="eager" decoding="async" />`;
-      qc.innerHTML = `
-        ${artHtml}
-        <div class="sp-quick-meta">
-          <div class="sp-quick-title"></div>
-          <div class="sp-quick-sub"></div>
-        </div>
-        <button type="button" class="sp-hover-play" title="Redă">${SVG_PLAY_TRI}</button>
-      `;
-      qc.querySelector(".sp-quick-title").textContent = item.name;
-      qc.querySelector(".sp-quick-sub").textContent = item.sub || "";
+
+      if (item.kind === "liked") {
+        const ico = document.createElement("div");
+        ico.className = "sp-quick-liked-icon";
+        ico.innerHTML = SVG_HEART_ON;
+        qc.appendChild(ico);
+      } else if (item.kind === "top_repeat") {
+        const cov = pickHdCover(item);
+        const ico = document.createElement("div");
+        ico.className = "sp-quick-repeat-icon";
+        if (cov) {
+          const img = document.createElement("img");
+          img.src = resolveSpImg(cov);
+          img.alt = "";
+          img.loading = "eager";
+          img.decoding = "async";
+          ico.appendChild(img);
+        } else {
+          ico.innerHTML = SVG_REPEAT_ICO;
+        }
+        qc.appendChild(ico);
+      } else if (item.kind === "daily_radio") {
+        const cov = pickHdCover(item);
+        const ico = document.createElement("div");
+        ico.className = "sp-quick-radio-icon";
+        if (cov) {
+          const img = document.createElement("img");
+          img.src = resolveSpImg(cov);
+          img.alt = "";
+          img.loading = "eager";
+          img.decoding = "async";
+          ico.appendChild(img);
+        } else {
+          ico.innerHTML = SVG_RADIO_ICO;
+        }
+        qc.appendChild(ico);
+      } else {
+        const img = document.createElement("img");
+        img.src = resolveSpImg(pickHdCover(item));
+        img.alt = "";
+        img.loading = "eager";
+        img.decoding = "async";
+        qc.appendChild(img);
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "sp-quick-meta";
+      const tEl = document.createElement("div");
+      tEl.className = "sp-quick-title";
+      tEl.textContent = item.name || "";
+      const sEl = document.createElement("div");
+      sEl.className = "sp-quick-sub";
+      sEl.textContent = item.sub || "";
+      meta.appendChild(tEl);
+      meta.appendChild(sEl);
+      qc.appendChild(meta);
+
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "sp-hover-play";
+      playBtn.title = "Redă";
+      playBtn.innerHTML = SVG_PLAY_TRI;
+      qc.appendChild(playBtn);
+
+      const playTopRepeat = () => {
+        const uris = (d.top || []).slice(0, 35).map((t) => t && t.uri).filter(Boolean);
+        if (uris.length) playSpotifyTracks({ uris });
+      };
+      const startDailyRadio = () => {
+        const arId = item.artist_id || item.id || "";
+        const arName = item.artist_name || item.name || "Artist";
+        if (window.AuraSpotifyRadio && typeof window.AuraSpotifyRadio.startArtistRadio === "function") {
+          window.AuraSpotifyRadio.startArtistRadio({ id: arId, name: arName });
+        } else if (arId) {
+          loadSpArtist(arId);
+        }
+      };
+
       qc.onclick = (e) => {
         if (e.target.closest(".sp-hover-play")) return;
         if (item.kind === "liked") loadSpLiked(false);
+        else if (item.kind === "top_repeat") playTopRepeat();
+        else if (item.kind === "daily_radio") startDailyRadio();
         else if (item.kind === "playlist") loadSpPlaylist(item.id);
         else if (item.kind === "album") loadSpAlbum(item.id);
         else if (item.kind === "artist") loadSpArtist(item.id);
         else if (item.kind === "podcast" && item.uri) playSpotifyTracks({ contextUri: item.uri });
       };
-      qc.querySelector(".sp-hover-play").onclick = async (e) => {
+      playBtn.onclick = async (e) => {
         e.stopPropagation();
-        if (item.uri) {
+        if (item.kind === "top_repeat") {
+          playTopRepeat();
+        } else if (item.kind === "daily_radio") {
+          startDailyRadio();
+        } else if (item.uri) {
           playSpotifyTracks({ contextUri: item.uri });
         } else if (item.kind === "liked") {
           try {
@@ -2351,6 +2938,11 @@
           } catch (_) {}
         }
       };
+      if (item.kind === "playlist") {
+        qc.oncontextmenu = (e) => {
+          if (window.AuraSpContextMenu) window.AuraSpContextMenu.openPlaylistMenu(e, item);
+        };
+      }
       quickWrap.appendChild(qc);
     }
 
@@ -2358,19 +2950,26 @@
     const showMusic = sp.homeFilter === "all" || sp.homeFilter === "music";
     const showPodcasts = sp.homeFilter === "all" || sp.homeFilter === "podcasts";
 
+    renderSpHomeContinue(d);
+
     if (showMusic) {
-      const s1 = buildHomeCarouselSection("Ascultate recent", (d.recent || []).slice(0, 14), "track");
-      const s2 = buildHomeCarouselSection("Top Artiști", (d.top_artists || []).slice(0, 12), "artist");
-      const s3 = buildHomeCarouselSection("Albume salvate", (d.saved_albums || []).slice(0, 14), "album");
-      const s4 = buildHomeCarouselSection("Mixuri & Recomandate", (d.mixes || []).slice(0, 12), "playlist");
-      const s5 = buildHomeCarouselSection("Lansări noi", (d.new_releases || []).slice(0, 14), "album");
-      [s1, s2, s3, s4, s5].forEach((s) => { if (s) carWrap.appendChild(s); });
+      const homeMixes = (d.mixes || []).filter(Boolean).slice(0, 10);
+      const sections = [
+        buildHomeCarouselSection("Pe Repeat • Top Piese", (d.top || []).slice(0, 15), "track"),
+        buildHomeCarouselSection("Radio pentru tine", (d.radio_mixes || []).slice(0, 8), "radio"),
+        buildHomeCarouselSection("Top Artiștii tăi", (d.top_artists || []).slice(0, 12), "artist"),
+        buildHomeCarouselSection("Lansări noi", (d.new_releases || []).slice(0, 14), "album"),
+        homeMixes.length ? buildHomeCarouselSection("Mixuri & Playlist-uri", homeMixes, "playlist") : null,
+        buildHomeCarouselSection("Albume salvate", (d.saved_albums || []).slice(0, 14), "album"),
+      ];
+      sections.forEach((s) => { if (s) carWrap.appendChild(s); });
     }
     if (showPodcasts) {
+      const spEps = buildHomeCarouselSection("Episoade noi", (d.recent_episodes || []).slice(0, 14), "episode");
       const spPod = buildHomeCarouselSection("Podcast-urile tale", d.podcasts || [], "podcast");
-      if (spPod) {
-        carWrap.appendChild(spPod);
-      } else if (sp.homeFilter === "podcasts") {
+      if (spEps) carWrap.appendChild(spEps);
+      if (spPod) carWrap.appendChild(spPod);
+      if (!spEps && !spPod && sp.homeFilter === "podcasts") {
         const empty = document.createElement("div");
         empty.className = "empty-box";
         empty.textContent = "Nu ai podcast-uri salvate în biblioteca Spotify (sau reconectează contul pentru a le încărca).";
@@ -2378,9 +2977,9 @@
       }
     }
 
-    // Keep track table card visible on All/Music for quick full recent list access
-    if (el("spContentHero")) el("spContentHero").hidden = sp.homeFilter === "podcasts";
-    if (el("spTrackTableCard")) el("spTrackTableCard").hidden = sp.homeFilter === "podcasts";
+    const showExpandedTable = showMusic && sp.homeTableExpanded;
+    if (el("spContentHero")) el("spContentHero").hidden = !showExpandedTable;
+    if (el("spTrackTableCard")) el("spTrackTableCard").hidden = !showExpandedTable;
   }
 
   async function loadSpHome(navOpts = {}) {
@@ -2405,9 +3004,12 @@
       renderSpHomeRich();
       const merged = [...(d.recent || []), ...(d.top || []).filter((t) => !(d.recent || []).some((x) => x.id === t.id))];
       if (merged[0]) el("spHeroCover").src = resolveSpImg(merged[0].thumbnail);
+      else if (el("spHeroCover")) el("spHeroCover").src = DEFAULT_COVER_SVG;
       renderSpTrackTable(merged);
+      return true;
     } catch (err) {
-      el("spTracksContainer").innerHTML = `<div class="empty-box">${err.message}</div>`;
+      setEmptyBoxText(el("spTracksContainer"), err.message);
+      return false;
     }
   }
 
@@ -2499,7 +3101,7 @@
       }
       renderSpWhatsNewList();
     } catch (err) {
-      if (el("spWhatsNewList")) el("spWhatsNewList").innerHTML = `<div class="empty-box">${err.message}</div>`;
+      setEmptyBoxText(el("spWhatsNewList"), err.message);
     }
   }
 
@@ -2530,8 +3132,10 @@
       const r = await fetch(`/api/spotify/liked?offset=${sp.likedOffset}&limit=50`);
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Eroare la încărcare.");
-      const combined = append ? [...sp.currentTracks, ...(d.tracks || [])] : (d.tracks || []);
+      const baseList = append ? sp.allTracks : [];
+      const combined = [...baseList, ...(d.tracks || [])].map((t, i) => (t && t.index ? t : { ...t, index: i + 1 }));
       combined.forEach((t) => { if (t && t.id) sp.likedIds.add(t.id); });
+      sp.allTracks = combined;
       sp.likedOffset = combined.length;
       sp.likedHasMore = Boolean(d.has_more);
       el("spHeroSub").textContent = `${d.total} melodii apreciate • ${combined.length} încărcate`;
@@ -2551,15 +3155,21 @@
       el("btnSpSendToConverter").hidden = !combined.length;
       el("btnSpLoadMoreLiked").textContent = "Încarcă mai multe melodii apreciate";
       el("spLoadMoreRow").hidden = !sp.likedHasMore;
-      if (append && sp.renderOffset > 0) {
+      const hasActiveFilterOrSort = Boolean(
+        (el("spFilterInput") && el("spFilterInput").value.trim()) ||
+        (sp.sortState && sp.sortState.dir)
+      );
+      if (append && sp.renderOffset > 0 && !hasActiveFilterOrSort) {
         sp.currentTracks = combined;
         appendNextSpTrackBatch();
         if (sp.djMix) analyzeSpotifyDjTracks(d.tracks || []);
+      } else if (append) {
+        renderSpTrackTable(combined, { showDateAdded: true }, false);
       } else {
         renderSpTrackTable(combined, { showDateAdded: true });
       }
     } catch (err) {
-      el("spTracksContainer").innerHTML = `<div class="empty-box">${err.message}</div>`;
+      setEmptyBoxText(el("spTracksContainer"), err.message);
     }
   }
 
@@ -2601,7 +3211,7 @@
       }
       renderSpTrackTable(pl.tracks, { contextUri: pl.uri, allowPlayContext: true, showDateAdded: true, playlistId: pl.id || plId });
     } catch (err) {
-      el("spTracksContainer").innerHTML = `<div class="empty-box">${err.message}</div>`;
+      setEmptyBoxText(el("spTracksContainer"), err.message);
     }
   }
 
@@ -2666,17 +3276,31 @@
 
       const foot = el("spAlbumFooterWrap");
       if (foot) {
-        const parts = [];
-        if (al.release_date) parts.push(`<strong>Lansat: ${formatSpReleaseDate(al.release_date)}</strong>`);
-        if (al.label) parts.push(`<span>Casă de discuri: ${al.label}</span>`);
-        for (const cp of al.copyrights || []) {
-          parts.push(`<span>${cp.text}</span>`);
+        foot.innerHTML = "";
+        let count = 0;
+        if (al.release_date) {
+          const st = document.createElement("strong");
+          st.textContent = `Lansat: ${formatSpReleaseDate(al.release_date)}`;
+          foot.appendChild(st);
+          count++;
         }
-        foot.innerHTML = parts.join("");
-        foot.hidden = parts.length === 0;
+        if (al.label) {
+          const spLbl = document.createElement("span");
+          spLbl.textContent = `Casă de discuri: ${al.label}`;
+          foot.appendChild(spLbl);
+          count++;
+        }
+        for (const cp of al.copyrights || []) {
+          if (!cp || !cp.text) continue;
+          const spCp = document.createElement("span");
+          spCp.textContent = String(cp.text);
+          foot.appendChild(spCp);
+          count++;
+        }
+        foot.hidden = count === 0;
       }
     } catch (err) {
-      el("spTracksContainer").innerHTML = `<div class="empty-box">${err.message}</div>`;
+      setEmptyBoxText(el("spTracksContainer"), err.message);
     }
   }
 
@@ -2891,7 +3515,7 @@
     }
 
     if (!frag.childNodes.length) {
-      wrap.innerHTML = `<div class="empty-box" style="padding:14px;font-size:0.74rem">Niciun playlist găsit pentru „${sp.sidebarSearch}”.</div>`;
+      setEmptyBoxText(wrap, `Niciun playlist găsit pentru „${sp.sidebarSearch}”.`, "padding:14px;font-size:0.74rem");
       return;
     }
     wrap.appendChild(frag);
@@ -2936,6 +3560,9 @@
       const d = await r.json();
       sp.playlists = d.playlists || [];
       renderSpSidebar();
+      if (sp.activeTab === "home" && sp.homeData && el("spHomeQuickGrid") && el("spHomeQuickGrid").children.length < 8) {
+        renderSpHomeRich();
+      }
     } catch (_) {
       if (wrap) wrap.innerHTML = `<div class="empty-box" style="padding:14px;font-size:0.74rem">Nu s-au putut încărca playlist-urile.</div>`;
     }
@@ -3375,15 +4002,23 @@
         }
       }
     } catch (err) {
-      el("spTracksContainer").innerHTML = `<div class="empty-box">${err.message}</div>`;
+      setEmptyBoxText(el("spTracksContainer"), err.message);
     }
   }
 
   async function runSpSearch(q, navOpts = {}) {
-    if (!q.trim()) return;
-    pushNavRoute({ type: "search", q: q.trim(), label: `Căutare: ${q.trim()}` }, Boolean(navOpts.fromHistory));
+    const query = String(q || "").trim();
+    if (!query) return;
+    setActiveSpNav("search");
+    pushNavRoute({ type: "search", q: query, label: `Căutare: ${query}` }, Boolean(navOpts.fromHistory));
+    if (el("spSearchInput")) el("spSearchInput").value = query;
+    const gInp = el("globalSearchInput");
+    if (gInp && document.activeElement !== gInp && document.body.classList.contains("spotify-live-active")) {
+      gInp.value = query;
+      if (el("btnGlobalSearchClear")) el("btnGlobalSearchClear").hidden = false;
+    }
     el("spHeroType").textContent = "CĂUTARE SPOTIFY";
-    el("spHeroTitle").textContent = `Rezultate pentru „${q}”`;
+    el("spHeroTitle").textContent = `Rezultate pentru „${query}”`;
     el("spHeroSub").textContent = "Artiști, melodii, albume și playlist-uri din catalogul oficial Spotify";
     el("btnSpSendToConverter").hidden = true;
     if (el("spCardsToolbar")) el("spCardsToolbar").hidden = true;
@@ -3391,7 +4026,7 @@
     el("spLoadMoreRow").hidden = true;
     el("spTracksContainer").innerHTML = `<div class="empty-box">Se caută pe Spotify...</div>`;
     try {
-      const r = await fetch(`/api/spotify/search?q=${encodeURIComponent(q.trim())}`);
+      const r = await fetch(`/api/spotify/search?q=${encodeURIComponent(query)}`);
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Eroare la căutare.");
       const artists = d.artists || [];
@@ -3401,7 +4036,7 @@
 
       sp.cardsFilter = "all";
       sp.cardsData = {
-        query: q.trim(),
+        query,
         artists,
         albums,
         appears_on: [],
@@ -3416,7 +4051,7 @@
       else if (tracks[0]) el("spHeroCover").src = resolveSpImg(tracks[0].thumbnail);
       renderSpTrackTable(tracks);
     } catch (err) {
-      el("spTracksContainer").innerHTML = `<div class="empty-box">${err.message}</div>`;
+      setEmptyBoxText(el("spTracksContainer"), err.message);
     }
   }
 
@@ -3441,7 +4076,7 @@
   function finishAuraBootSplash() {
     if (_auraBootFinished) return;
     _auraBootFinished = true;
-    updateBootSplashUI(100, "Gata! Spotify Live & Contul Google sunt pregătite");
+    updateBootSplashUI(100, "Pregătit");
     fetch("/api/app/boot-ready", { method: "POST" }).catch(() => {});
     const overlay = el("auraWebBootSplash");
     if (overlay && !overlay.hidden) {
@@ -3473,7 +4108,10 @@
       if (sp.connected && sp.user) {
         el("spUserName").textContent = sp.user.display_name || "Spotify";
         el("spUserAvatar").src = resolveSpImg(sp.user.avatar);
-        el("spPlanBadge").textContent = sp.user.is_premium ? "PREMIUM" : (sp.user.product || "FREE").toUpperCase();
+        const prodRaw = String(sp.user.product || "free").trim();
+        el("spPlanBadge").textContent = sp.user.is_premium
+          ? "Premium"
+          : (prodRaw ? prodRaw.charAt(0).toUpperCase() + prodRaw.slice(1).toLowerCase() : "Free");
         el("spPlanBadge").classList.toggle("free", !sp.user.is_premium);
         el("spFreeAccountWarn").hidden = sp.user.is_premium;
 
@@ -3507,13 +4145,16 @@
         if (autoLoadContent && !sp.initialized) {
           sp.initialized = true;
           if (opts.isBootPreload) {
-            updateBootSplashUI(86, "Se pre-încarcă playlist-urile & Acasă Spotify Live...");
+            updateBootSplashUI(86, "Se încarcă biblioteca...");
           }
           await Promise.allSettled([
             loadSpPlaylistsSidebar(false),
             loadSpHome({ fromHistory: false, isBootPreload: Boolean(opts.isBootPreload) }),
             checkWhatsNewBadgeInBackground(),
           ]);
+          if (sp.currentTrack) {
+            window.AuraSpotifyJam?.onLocalPlaybackEvent?.("startup");
+          }
         }
       }
       return d;
@@ -3557,7 +4198,7 @@
     // Immediately pre-load Spotify Live AND synchronize Google / Firebase Cloud account in parallel
     // BEFORE the boot splash closes so both Spotify Live and your Cloud profile are 100% ready!
     sp.bootPreloadInFlight = true;
-    updateBootSplashUI(80, "Se încarcă Spotify Live & contul Google...");
+    updateBootSplashUI(80, "Se conectează serviciile...");
     const preloadPromise = refreshSpotifyStatus(true, { isBootPreload: true })
       .catch(() => null)
       .finally(() => {
@@ -3574,7 +4215,7 @@
 
     const bootCapTimer = new Promise((resolve) => setTimeout(resolve, 6800));
     Promise.race([Promise.allSettled([preloadPromise, cloudSyncPromise]), bootCapTimer]).then(() => {
-      updateBootSplashUI(98, "Spotify Live & Cont Google pregătite!");
+      updateBootSplashUI(98, "Se finalizează...");
       setTimeout(finishAuraBootSplash, 90);
     });
 
@@ -3656,6 +4297,7 @@
     };
 
     el("btnSpDisconnect").onclick = async () => {
+      if (sp.pollTimer) { clearInterval(sp.pollTimer); sp.pollTimer = null; }
       if (sp.librespotPairTimer) { clearInterval(sp.librespotPairTimer); sp.librespotPairTimer = null; }
       if (sp.librespotPollTimer) { clearInterval(sp.librespotPollTimer); sp.librespotPollTimer = null; }
       sp.librespotAuth = false;
@@ -3673,19 +4315,25 @@
     };
 
     if (el("spNowCover")) el("spNowCover").src = DEFAULT_COVER_SVG;
+    if (el("spHeroCover") && (!el("spHeroCover").getAttribute("src") || el("spHeroCover").dataset.placeholder === "1")) {
+      el("spHeroCover").src = DEFAULT_COVER_SVG;
+      delete el("spHeroCover").dataset.placeholder;
+    }
     if (el("spFilterInput")) {
       el("spFilterInput").oninput = () => {
         renderSpTrackTable(sp.allTracks, sp._lastRenderOpts || {}, false);
       };
     }
 
-    el("btnSpTabHome").onclick = () => loadSpHome();
-    el("btnSpTabLiked").onclick = () => loadSpLiked(false);
-    el("btnSpTabSearch").onclick = () => {
-      setActiveSpNav("search");
-      pushNavRoute({ type: "search", q: (el("spSearchInput") ? el("spSearchInput").value.trim() : ""), label: "Căutare Spotify" });
-      el("spSearchInput").focus();
-    };
+    if (el("btnSpTabHome")) el("btnSpTabHome").onclick = () => loadSpHome();
+    if (el("btnSpTabLiked")) el("btnSpTabLiked").onclick = () => loadSpLiked(false);
+    if (el("btnSpTabSearch")) {
+      el("btnSpTabSearch").onclick = () => {
+        setActiveSpNav("search");
+        pushNavRoute({ type: "search", q: (el("spSearchInput") ? el("spSearchInput").value.trim() : ""), label: "Căutare Spotify" });
+        if (el("globalSearchInput")) el("globalSearchInput").focus();
+      };
+    }
     if (el("btnSpTabStats")) {
       el("btnSpTabStats").onclick = () => {
         setActiveSpNav("stats");
@@ -3704,6 +4352,31 @@
         renderSpHomeRich();
       };
     });
+    if (el("btnSpHomeRefresh")) {
+      el("btnSpHomeRefresh").onclick = async (e) => {
+        if (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        const btn = el("btnSpHomeRefresh");
+        if (!btn || btn.disabled || sp.homeRefreshInFlight) return;
+        sp.homeRefreshInFlight = true;
+        btn.classList.add("is-spinning");
+        btn.disabled = true;
+        try {
+          const ok = await loadSpHome({ fromHistory: true, fresh: true });
+          const now = Date.now();
+          if (now - sp.lastHomeRefreshToastTs > 1500) {
+            sp.lastHomeRefreshToastTs = now;
+            showToast(ok ? "Pagina Acasă a fost actualizată!" : "Nu s-a putut actualiza pagina Acasă.");
+          }
+        } finally {
+          btn.classList.remove("is-spinning");
+          btn.disabled = false;
+          sp.homeRefreshInFlight = false;
+        }
+      };
+    }
     document.querySelectorAll("#spWhatsNewChips .sp-chip").forEach((chip) => {
       chip.onclick = () => {
         sp.whatsNewFilter = chip.dataset.wnFilter || "all";
@@ -3766,7 +4439,52 @@
     if (el("btnSpLibCreate")) {
       el("btnSpLibCreate").onclick = (e) => {
         e.stopPropagation();
-        if (window.AuraSpContextMenu) window.AuraSpContextMenu.openCreateMenu(el("btnSpLibCreate"));
+        if (window.AuraSpContextMenu && typeof window.AuraSpContextMenu.openPlaylistModal === "function") {
+          window.AuraSpContextMenu.openPlaylistModal("create");
+        } else if (window.AuraSpContextMenu) {
+          window.AuraSpContextMenu.openCreateMenu(el("btnSpLibCreate"));
+        }
+      };
+    }
+    if (el("btnSpLibNewFolder")) {
+      el("btnSpLibNewFolder").onclick = (e) => {
+        e.stopPropagation();
+        if (window.AuraSpContextMenu && typeof window.AuraSpContextMenu.openFolderModal === "function") {
+          window.AuraSpContextMenu.openFolderModal(null);
+        }
+      };
+    }
+    const setLibSearchOpen = (open) => {
+      const wrap = el("spLibSearchWrap");
+      const toggleBtn = el("btnSpLibSearchToggle");
+      const inp = el("spSidebarSearch");
+      if (!wrap) return;
+      wrap.classList.toggle("open", open);
+      wrap.setAttribute("aria-hidden", open ? "false" : "true");
+      if (toggleBtn) {
+        toggleBtn.classList.toggle("active", open);
+        toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+      if (open && inp) {
+        setTimeout(() => inp.focus(), 40);
+      } else if (!open && inp && inp.value) {
+        inp.value = "";
+        sp.sidebarSearch = "";
+        renderSpSidebar();
+      }
+    };
+    if (el("btnSpLibSearchToggle")) {
+      el("btnSpLibSearchToggle").onclick = (e) => {
+        e.stopPropagation();
+        const wrap = el("spLibSearchWrap");
+        const isOpen = Boolean(wrap && wrap.classList.contains("open"));
+        setLibSearchOpen(!isOpen);
+      };
+    }
+    if (el("btnSpLibSearchClose")) {
+      el("btnSpLibSearchClose").onclick = (e) => {
+        e.stopPropagation();
+        setLibSearchOpen(false);
       };
     }
     el("btnSpRefreshLib").onclick = () => loadSpSidebarTab(sp.sidebarTab, true);
@@ -3778,6 +4496,12 @@
         sp.sidebarSearch = el("spSidebarSearch").value || "";
         renderSpSidebar();
       };
+      el("spSidebarSearch").addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setLibSearchOpen(false);
+        }
+      });
     }
     if (el("spTableHeader")) {
       el("spTableHeader").querySelectorAll("[data-sort-col]").forEach((colEl) => {
@@ -3850,7 +4574,7 @@
         sp.djMix = !sp.djMix;
         el("btnSpDjMix").classList.toggle("active", sp.djMix);
         if (el("btnSpDjSort")) el("btnSpDjSort").hidden = !sp.djMix;
-        renderSpTrackTable(sp.currentTracks, sp._lastRenderOpts || {});
+        renderSpTrackTable(sp.allTracks, sp._lastRenderOpts || {}, false);
         showToast(sp.djMix ? "DJ Mix activat (BPM, Camelot Key & Tranziții Auto)" : "DJ Mix dezactivat");
       };
     }
@@ -3858,13 +4582,25 @@
     if (el("btnSpDjSort")) {
       el("btnSpDjSort").onclick = () => {
         const camVal = (c) => (!c || c.length < 2 ? 999 : parseInt(c.slice(0, -1), 10) * 2 + (c.endsWith("B") ? 1 : 0));
-        sp.currentTracks.sort((a, b) => {
+        const sorted = [...sp.currentTracks].sort((a, b) => {
           const da = sp.djMeta[a.id] || {};
           const db = sp.djMeta[b.id] || {};
           const diff = camVal(da.camelot) - camVal(db.camelot);
           return diff !== 0 ? diff : (da.bpm || 0) - (db.bpm || 0);
         });
-        renderSpTrackTable(sp.currentTracks, { contextUri: "", allowPlayContext: false });
+        const prevOpts = sp._lastRenderOpts || {};
+        sp.sortState = { col: "", dir: 0 };
+        renderSpTrackTable(
+          sorted,
+          {
+            ...prevOpts,
+            showDateAdded: Boolean(prevOpts.showDateAdded),
+            playlistId: prevOpts.playlistId || "",
+            contextUri: "",
+            allowPlayContext: false,
+          },
+          false
+        );
         showToast("Melodiile au fost ordonate armonic (Camelot Key + BPM)!");
       };
     }
@@ -3916,7 +4652,7 @@
       if (!sp.currentTrack) return;
       if (window.AuraFX) window.AuraFX.magic(el("btnSpNowDsp"), "#e879f9");
       window.routeCurrentSpotifyTrackToAuraDsp();
-      showToast("Redare pornită prin Aura Live DSP — poți schimba profilul audio în timp real!");
+      showToast("Procesarea DSP este activă — poți schimba profilul audio în timp real.");
     };
 
     if (el("btnSpBoostOverdrive")) {

@@ -209,6 +209,7 @@ class SpotifySoloistManager:
         self._ws_task: Optional[asyncio.Task] = None
         self._queue_fill_task: Optional[asyncio.Task] = None
         self._lock = asyncio.Lock()
+        self._queue_lock = asyncio.Lock()
         self._job_guard = _WinJobGuard()
 
         # Real-time state pushed by Soloist WebSocket events
@@ -449,6 +450,7 @@ class SpotifySoloistManager:
         if not self.has_api_key():
             return await self.get_status()
 
+        needs_retry = False
         async with self._lock:
             if not self.is_running():
                 SOLOIST_DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -500,11 +502,17 @@ class SpotifySoloistManager:
                 while time.monotonic() < deadline:
                     rc = self._proc.poll()
                     if rc is not None:
+                        if self._log_fh:
+                            try:
+                                self._log_fh.close()
+                            except Exception:
+                                pass
+                            self._log_fh = None
+                        self._proc = None
                         if rc == 10 and not _retried_expiry:
-                            # Official Soloist 90-day build expired -> auto-update & retry once!
-                            self._proc = None
-                            await self.ensure_binary(force_update=True)
-                            return await self.start(open_pair_browser=open_pair_browser, _retried_expiry=True)
+                            # Official Soloist 90-day build expired -> release lock, auto-update & retry once!
+                            needs_retry = True
+                            break
                         log_tail = ""
                         try:
                             if SOLOIST_LOG.exists():
@@ -528,6 +536,10 @@ class SpotifySoloistManager:
                     if self._ws_task and not self._ws_task.done():
                         self._ws_task.cancel()
                     self._ws_task = asyncio.create_task(self._ws_listen_loop(ws_port))
+
+        if needs_retry:
+            await self.ensure_binary(force_update=True)
+            return await self.start(open_pair_browser=open_pair_browser, _retried_expiry=True)
 
         # Wait briefly for initial auth_state frame
         deadline_ws = time.monotonic() + 2.2
@@ -754,7 +766,7 @@ class SpotifySoloistManager:
             ok = await self._send_ws({"type": "command", "command": cmd_name})
         elif act == "pause":
             ok = await self._send_ws({"type": "command", "command": "pause"})
-        elif act == "resume":
+        elif act in ("resume", "play"):
             ok = await self._send_ws({"type": "command", "command": "play"})
         elif act == "next":
             ok = await self._send_ws({"type": "command", "command": "skip_next"})
@@ -807,15 +819,16 @@ class SpotifySoloistManager:
     async def get_queue(self) -> Optional[list[dict[str, Any]]]:
         if not self.is_running() or not self._logged_in or self._ws_conn is None:
             return None
-        self._queue_event.clear()
-        sent = await self._send_ws({"type": "command", "command": "get_queue", "limit": 25})
-        if not sent:
-            return None
-        try:
-            await asyncio.wait_for(self._queue_event.wait(), timeout=0.9)
-            return list(self._upcoming_queue)
-        except asyncio.TimeoutError:
-            return list(self._upcoming_queue) if self._upcoming_queue else None
+        async with self._queue_lock:
+            self._queue_event.clear()
+            sent = await self._send_ws({"type": "command", "command": "get_queue", "limit": 25})
+            if not sent:
+                return None
+            try:
+                await asyncio.wait_for(self._queue_event.wait(), timeout=0.9)
+                return list(self._upcoming_queue)
+            except asyncio.TimeoutError:
+                return list(self._upcoming_queue) if self._upcoming_queue else None
 
 
 librespot_engine = SpotifySoloistManager()

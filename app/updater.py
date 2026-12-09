@@ -149,7 +149,7 @@ class AppUpdater:
 
         headers = {
             "Accept": "application/vnd.github+json",
-            "User-Agent": f"AuraMusic/{APP_VERSION}",
+            "User-Agent": f"NOXTRIX/{APP_VERSION}",
         }
         try:
             async with httpx.AsyncClient(follow_redirects=True, timeout=12.0, headers=headers) as client:
@@ -297,7 +297,7 @@ class AppUpdater:
     async def _download_and_apply(self) -> None:
         async with self._lock:
             dl_url = self.state["download_url"]
-            asset_name = self.state["asset_name"] or "Aura-Music-Pro-Setup.exe"
+            asset_name = self.state["asset_name"] or "NOXTRIX-Setup.exe"
             latest_ver = self.state["latest_version"]
 
             self.state.update(
@@ -321,7 +321,7 @@ class AppUpdater:
                     dest_file = dest_dir / f"{stem}{suf}"
 
                 part_file = dest_file.with_suffix(dest_file.suffix + ".part")
-                headers = {"User-Agent": f"AuraMusic/{APP_VERSION}"}
+                headers = {"User-Agent": f"NOXTRIX/{APP_VERSION}"}
                 last_emit = 0.0
 
                 async with httpx.AsyncClient(follow_redirects=True, timeout=None, headers=headers) as client:

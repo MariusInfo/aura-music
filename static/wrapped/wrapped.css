@@ -8,7 +8,7 @@
 .wr-overlay {
   position: fixed;
   inset: 0;
-  z-index: 125;
+  z-index: 9850;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -860,13 +860,16 @@
   animation: wrBobUp 4.5s ease-in-out infinite alternate;
 }
 
+.wr-stage:has(.wr-s-place360) {
+  padding: 0;
+}
 .wr-s-place360 {
-  position: absolute !important;
-  inset: -4px -18px;
-  width: auto !important;
-  height: auto !important;
-  max-height: none !important;
-  overflow: hidden !important;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  overflow: hidden;
   cursor: grab;
 }
 .wr-place-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -1204,3 +1207,52 @@
   box-shadow: 0 12px 32px color-mix(in srgb, var(--wr-accent) 44%, transparent);
 }
 .wr-remix-big-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
+
+/* ============================================================================
+ * ECO-RAM MODE & REDUCED MOTION ACCESSIBILITY
+ * ============================================================================ */
+body.eco-ram-mode .wr-film-grain {
+  animation: none !important;
+  display: none !important;
+}
+body.eco-ram-mode .wr-desktop-backdrop {
+  filter: none !important;
+  transform: none !important;
+  opacity: 0.45 !important;
+}
+body.eco-ram-mode .wr-overlay [class^="wr-"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.eco-ram-mode .wr-t1-halo,
+body.eco-ram-mode .wr-porthole-clouds {
+  animation: none !important;
+  filter: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wr-film-grain {
+    animation: none !important;
+  }
+  .wr-desktop-backdrop {
+    filter: none !important;
+    transform: none !important;
+  }
+  .wr-overlay [class^="wr-"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .wr-overlay,
+  .wr-slide.is-enter-from-bottom,
+  .wr-slide.is-enter-from-top,
+  .wr-slide.is-exit-up,
+  .wr-slide.is-exit-down,
+  .wr-anim-up,
+  .wr-pre-ring,
+  .wr-t1-halo,
+  .wr-porthole-clouds,
+  .wr-flash.is-boom {
+    animation: none !important;
+    transition: none !important;
+  }
+}

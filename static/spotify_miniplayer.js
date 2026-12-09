@@ -54,7 +54,7 @@
     const media = (video && video.src && !video.hidden) ? video : audio;
     return {
       engine: "local",
-      title: (el("playerTitle") ? el("playerTitle").textContent : "") || "Aura Music",
+      title: (el("playerTitle") ? el("playerTitle").textContent : "") || "NOXTRIX",
       artist: (el("playerArtist") ? el("playerArtist").textContent : "") || "",
       album: "",
       cover: (el("playerCover") ? el("playerCover").getAttribute("src") : "") || "",
@@ -113,7 +113,7 @@
         if (vr) {
           const next = Math.max(0, Math.min(1, Number(vr.value || 0) + value));
           vr.value = next;
-          if (typeof vr.oninput === "function") vr.oninput();
+          vr.dispatchEvent(new Event("input", { bubbles: true }));
         }
       } else {
         const vr = el("playerVolume");
@@ -121,7 +121,7 @@
           const maxV = Number(vr.max || 2);
           const next = Math.max(0, Math.min(maxV, Number(vr.value || 0) + value));
           vr.value = next;
-          if (typeof vr.oninput === "function") vr.oninput();
+          vr.dispatchEvent(new Event("input", { bubbles: true }));
         }
       }
     }
@@ -179,23 +179,27 @@
       }
       const win = await window.documentPictureInPicture.requestWindow({ width: 356, height: 132 });
       pipWindow = win;
-      win.document.title = "Aura Mini-Player";
+      win.document.title = "NOXTRIX Mini-Player";
+      const rootCs = getComputedStyle(document.documentElement);
+      const liveAccent = (rootCs.getPropertyValue("--accent") || "").trim() || "#10b981";
+      const liveRgb = (rootCs.getPropertyValue("--accent-rgb") || "").trim() || "16, 185, 129";
       win.document.head.innerHTML = `<style>
         *{box-sizing:border-box;margin:0;padding:0;user-select:none}
-        body{background:#0b0f17;color:#f1f5f9;font-family:Inter,system-ui,sans-serif;padding:10px 12px;height:100vh;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(135deg,rgba(29,185,84,.16),#0b0f17 60%)}
+        body{background:#0c0f15;color:#f1f5f9;font-family:Inter,system-ui,sans-serif;padding:10px 12px;height:100vh;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(135deg,rgba(${liveRgb},.14),#0c0f15 62%)}
         .top{display:flex;align-items:center;gap:10px;min-width:0}
-        img{width:50px;height:50px;border-radius:8px;object-fit:cover;background:#111622;flex-shrink:0}
+        img{width:50px;height:50px;border-radius:8px;object-fit:cover;background:#141923;flex-shrink:0}
         .meta{flex:1;min-width:0}.t{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.a{font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         .ctrls{display:flex;align-items:center;justify-content:space-between;margin-top:4px}.g{display:flex;gap:6px;align-items:center}
-        button{width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#f1f5f9;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
-        button.p{width:32px;height:32px;background:#1db954;color:#07090e;border-color:#1db954}
-        button.liked{color:#1db954}
-        input[type=range]{width:100%;height:4px;accent-color:#1db954;cursor:pointer}
+        button{width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.10);background:rgba(255,255,255,.05);color:#f1f5f9;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+        button.p{width:32px;height:32px;background:${liveAccent};color:#050608;border-color:${liveAccent}}
+        button.liked{color:${liveAccent}}
+        input[type=range]{width:100%;height:4px;accent-color:${liveAccent};cursor:pointer}
       </style>`;
+      const EMPTY_COV = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/%3E";
       win.document.body.innerHTML = `
         <div class="top">
-          <img id="pCov" src="" alt=""/>
-          <div class="meta"><div id="pTitle" class="t">Aura Music</div><div id="pArtist" class="a"></div></div>
+          <img id="pCov" src="${EMPTY_COV}" alt=""/>
+          <div class="meta"><div id="pTitle" class="t">NOXTRIX</div><div id="pArtist" class="a"></div></div>
           <button id="pBack" title="Revenire">⤢</button>
         </div>
         <div class="ctrls">
@@ -211,9 +215,39 @@
       q("pNext").onclick = () => dispatchPlayerAction("next");
       q("pLike").onclick = () => dispatchPlayerAction("like");
       q("pBack").onclick = () => { try { window.focus(); win.close(); } catch (_) {} };
-      q("pSeek").oninput = () => {
+
+      let pipSeeking = false;
+      let pipSeekTimer = null;
+      let pipLastSeekTs = 0;
+      const pSeekEl = q("pSeek");
+      const sendPipSeek = () => {
         const snap = readUnifiedSnapshot();
-        if (snap.duration_ms > 0) dispatchPlayerAction("seek", Math.round((Number(q("pSeek").value) / 100) * snap.duration_ms));
+        if (snap.duration_ms > 0) {
+          dispatchPlayerAction("seek", Math.round((Number(pSeekEl.value) / 100) * snap.duration_ms));
+        }
+      };
+      pSeekEl.addEventListener("pointerdown", () => { pipSeeking = true; });
+      const endPipSeek = () => { pipSeeking = false; };
+      win.addEventListener("pointerup", endPipSeek);
+      win.addEventListener("pointercancel", endPipSeek);
+      pSeekEl.oninput = () => {
+        const now = Date.now();
+        if (now - pipLastSeekTs >= 120) {
+          pipLastSeekTs = now;
+          if (pipSeekTimer) { clearTimeout(pipSeekTimer); pipSeekTimer = null; }
+          sendPipSeek();
+        } else if (!pipSeekTimer) {
+          pipSeekTimer = setTimeout(() => {
+            pipSeekTimer = null;
+            pipLastSeekTs = Date.now();
+            sendPipSeek();
+          }, Math.max(20, 120 - (now - pipLastSeekTs)));
+        }
+      };
+      pSeekEl.onchange = () => {
+        if (pipSeekTimer) { clearTimeout(pipSeekTimer); pipSeekTimer = null; }
+        pipLastSeekTs = Date.now();
+        sendPipSeek();
       };
 
       const syncPiP = () => {
@@ -226,16 +260,28 @@
         const s = readUnifiedSnapshot();
         q("pTitle").textContent = s.title;
         q("pArtist").textContent = s.artist;
-        if (s.cover) q("pCov").src = s.cover.startsWith("/") || s.cover.startsWith("data:") ? s.cover : `/api/proxy-image?url=${encodeURIComponent(s.cover)}`;
+        const pImg = q("pCov");
+        if (pImg) {
+          const covKey = s.cover || "";
+          if (covKey !== (pImg.dataset.src || "")) {
+            pImg.dataset.src = covKey;
+            pImg.src = covKey
+              ? (covKey.startsWith("/") || covKey.startsWith("data:") ? covKey : `/api/proxy-image?url=${encodeURIComponent(covKey)}`)
+              : EMPTY_COV;
+          }
+        }
         q("pPlay").textContent = s.playing ? "⏸" : "▶";
         q("pLike").style.visibility = s.can_like ? "visible" : "hidden";
         q("pLike").classList.toggle("liked", s.liked);
         q("pLike").textContent = s.liked ? "♥" : "♡";
-        if (s.duration_ms > 0) q("pSeek").value = ((s.position_ms / s.duration_ms) * 100).toFixed(2);
+        if (!pipSeeking) {
+          pSeekEl.value = s.duration_ms > 0 ? ((s.position_ms / s.duration_ms) * 100).toFixed(2) : "0";
+        }
       };
       syncPiP();
       pipSyncTimer = setInterval(syncPiP, 450);
       win.addEventListener("pagehide", () => {
+        if (pipSeekTimer) { clearTimeout(pipSeekTimer); pipSeekTimer = null; }
         if (pipSyncTimer) { clearInterval(pipSyncTimer); pipSyncTimer = null; }
         pipWindow = null;
       });
@@ -244,6 +290,9 @@
       return false;
     }
   }
+
+  let floatSeeking = false;
+  const EMPTY_FLOAT_COV = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/%3E";
 
   function toggleFloatingMiniOverlay(forceVal = null) {
     let box = el("spFloatingMiniPlayer");
@@ -254,9 +303,9 @@
       box.hidden = true;
       box.innerHTML = `
         <div class="sp-fm-drag" id="spFmDragHandle">
-          <img id="spFmCov" src="" alt="" />
+          <img id="spFmCov" src="${EMPTY_FLOAT_COV}" alt="" />
           <div class="sp-fm-meta">
-            <div class="sp-fm-title" id="spFmTitle">Aura Music</div>
+            <div class="sp-fm-title" id="spFmTitle">NOXTRIX</div>
             <div class="sp-fm-artist" id="spFmArtist"></div>
           </div>
           <button type="button" class="tb-icon-btn" id="spFmClose" title="Închide Mini-Player">✕</button>
@@ -302,9 +351,38 @@
       box.querySelector("#spFmPrev").onclick = () => dispatchPlayerAction("prev");
       box.querySelector("#spFmNext").onclick = () => dispatchPlayerAction("next");
       box.querySelector("#spFmLike").onclick = () => dispatchPlayerAction("like");
-      box.querySelector("#spFmSeek").oninput = () => {
+
+      const fmSeek = box.querySelector("#spFmSeek");
+      let fmSeekTimer = null;
+      let fmLastSeekTs = 0;
+      const sendFmSeek = () => {
         const s = readUnifiedSnapshot();
-        if (s.duration_ms > 0) dispatchPlayerAction("seek", Math.round((Number(box.querySelector("#spFmSeek").value) / 100) * s.duration_ms));
+        if (s.duration_ms > 0) {
+          dispatchPlayerAction("seek", Math.round((Number(fmSeek.value) / 100) * s.duration_ms));
+        }
+      };
+      fmSeek.addEventListener("pointerdown", () => { floatSeeking = true; });
+      const endFmSeek = () => { floatSeeking = false; };
+      window.addEventListener("pointerup", endFmSeek);
+      window.addEventListener("pointercancel", endFmSeek);
+      fmSeek.oninput = () => {
+        const now = Date.now();
+        if (now - fmLastSeekTs >= 120) {
+          fmLastSeekTs = now;
+          if (fmSeekTimer) { clearTimeout(fmSeekTimer); fmSeekTimer = null; }
+          sendFmSeek();
+        } else if (!fmSeekTimer) {
+          fmSeekTimer = setTimeout(() => {
+            fmSeekTimer = null;
+            fmLastSeekTs = Date.now();
+            sendFmSeek();
+          }, Math.max(20, 120 - (now - fmLastSeekTs)));
+        }
+      };
+      fmSeek.onchange = () => {
+        if (fmSeekTimer) { clearTimeout(fmSeekTimer); fmSeekTimer = null; }
+        fmLastSeekTs = Date.now();
+        sendFmSeek();
       };
     }
 
@@ -320,12 +398,23 @@
         const s = readUnifiedSnapshot();
         el("spFmTitle").textContent = s.title;
         el("spFmArtist").textContent = s.artist;
-        if (s.cover) el("spFmCov").src = typeof resolveCoverSrc === "function" ? resolveCoverSrc(s.cover) : s.cover;
+        const fmImg = el("spFmCov");
+        if (fmImg) {
+          const covKey = s.cover || "";
+          if (covKey !== (fmImg.dataset.src || "")) {
+            fmImg.dataset.src = covKey;
+            fmImg.src = covKey
+              ? (typeof resolveCoverSrc === "function" ? resolveCoverSrc(covKey) : covKey)
+              : EMPTY_FLOAT_COV;
+          }
+        }
         el("spFmPlay").textContent = s.playing ? "⏸" : "▶";
         el("spFmLike").hidden = !s.can_like;
         el("spFmLike").classList.toggle("liked", s.liked);
         el("spFmLike").textContent = s.liked ? "♥" : "♡";
-        if (s.duration_ms > 0) el("spFmSeek").value = ((s.position_ms / s.duration_ms) * 100).toFixed(2);
+        if (!floatSeeking) {
+          el("spFmSeek").value = s.duration_ms > 0 ? ((s.position_ms / s.duration_ms) * 100).toFixed(2) : "0";
+        }
       };
       syncFloat();
       floatSyncTimer = setInterval(syncFloat, 450);
@@ -398,6 +487,8 @@
 
     if (mediaSessionTimer) clearInterval(mediaSessionTimer);
     mediaSessionTimer = setInterval(() => {
+      // Avoid duplicate Windows Quick Settings cards when native WinRT SMTC is active
+      if (window.AURA_NATIVE_SMTC_ACTIVE) return;
       const snap = readUnifiedSnapshot();
       try {
         ms.playbackState = snap.playing ? "playing" : "paused";
@@ -417,8 +508,8 @@
             : [];
           ms.metadata = new MediaMetadata({
             title: snap.title,
-            artist: snap.artist || "Aura Music",
-            album: snap.album || "Aura Music",
+            artist: snap.artist || "NOXTRIX",
+            album: snap.album || "NOXTRIX",
             artwork,
           });
         }
@@ -445,10 +536,16 @@
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(active && active.isContentEditable)) {
         return;
       }
-      // Don't hijack when Fullscreen overlay or Wrapped story modal handles keys
+      // Don't hijack when Fullscreen overlay, Wrapped story modal, or any modal/popover handles keys
       const fsOpen = Boolean(window.AuraFullscreenNow && window.AuraFullscreenNow.isOpen());
-      const wrappedOpen = Boolean(el("spwOverlay") && !el("spwOverlay").hidden) || Boolean(el("spWrappedStoryModal") && !el("spWrappedStoryModal").hidden);
-      const modalOpen = Boolean(el("quickSearchModal") && !el("quickSearchModal").hidden) || Boolean(el("settingsModal") && !el("settingsModal").hidden);
+      const wrappedOpen =
+        Boolean(el("wrOverlay") && !el("wrOverlay").hidden) ||
+        Boolean(el("spwOverlay") && !el("spwOverlay").hidden) ||
+        Boolean(el("spWrappedStoryModal") && !el("spWrappedStoryModal").hidden);
+      const modalOpen =
+        Boolean(el("quickSearchModal") && !el("quickSearchModal").hidden) ||
+        Boolean(el("settingsModal") && !el("settingsModal").hidden) ||
+        Boolean(document.querySelector(".sp-modal-backdrop, .sp-jam-popover, .ap-popover"));
       if (wrappedOpen || modalOpen) return;
 
       const key = e.key;
